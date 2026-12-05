@@ -70,7 +70,7 @@ def test_run_reports_working_then_outcome(
         return result
 
     monkeypatch.setenv("RIO_PROGRAM_STATUS", "1")
-    monkeypatch.setattr(run_module, "run_persistent_session", fake_run)
+    monkeypatch.setattr(run_module, "run_session", fake_run)
     if code is None:
         app(["run", "do it"])
     else:
@@ -90,7 +90,7 @@ def test_run_reports_interrupt_and_failure(
         raise error
 
     monkeypatch.setenv("RIO_PROGRAM_STATUS", "1")
-    monkeypatch.setattr(run_module, "run_persistent_session", fake_run)
+    monkeypatch.setattr(run_module, "run_session", fake_run)
     with pytest.raises(SystemExit) as raised:
         app(["run", "do it"])
     assert raised.value.code == (130 if error is KeyboardInterrupt else 1)
@@ -107,6 +107,6 @@ def test_json_stdout_stays_clean(
         return True, "s"
 
     monkeypatch.setenv("RIO_PROGRAM_STATUS", "1")
-    monkeypatch.setattr(run_module, "run_persistent_session", fake_run)
+    monkeypatch.setattr(run_module, "run_session", fake_run)
     app(["run", "--output", "json", "do it"])
     assert "\x1b]7501" not in capsys.readouterr().out

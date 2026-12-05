@@ -15,7 +15,7 @@ run_module = importlib.import_module("rio.cli.run")
 def test_thinking_flag_reaches_thinking_level_param(monkeypatch: pytest.MonkeyPatch) -> None:
     captured: dict[str, object] = {}
 
-    async def fake_run_persistent_session(
+    async def fake_run_session(
         prompt: str,
         cwd: Path,
         provider_name: str | None = None,
@@ -29,7 +29,7 @@ def test_thinking_flag_reaches_thinking_level_param(monkeypatch: pytest.MonkeyPa
         captured["output_mode"] = output_mode
         return True, "session-id"
 
-    monkeypatch.setattr(run_module, "run_persistent_session", fake_run_persistent_session)
+    monkeypatch.setattr(run_module, "run_session", fake_run_session)
 
     app(["run", "--thinking", "high", "do it"])
     assert captured["thinking_level"] == "high"
@@ -44,7 +44,7 @@ def test_json_output_reaches_session_runner(monkeypatch: pytest.MonkeyPatch) -> 
         captured["agents_md"] = kwargs["agents_md"]
         return True, "session-id"
 
-    monkeypatch.setattr(run_module, "run_persistent_session", fake_run)
+    monkeypatch.setattr(run_module, "run_session", fake_run)
 
     app(["run", "--output", "json", "do it"])
 
@@ -59,7 +59,7 @@ def test_agents_md_flag_reaches_session_runner(monkeypatch: pytest.MonkeyPatch) 
         captured.update(kwargs)
         return True, "session-id"
 
-    monkeypatch.setattr(run_module, "run_persistent_session", fake_run)
+    monkeypatch.setattr(run_module, "run_session", fake_run)
 
     app(["run", "--agents-md", "rules.md", "do it"])
 
@@ -178,7 +178,7 @@ def test_version_prints_installed_version(
 def test_unrelated_value_error_does_not_blame_cwd(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    async def fake_run_persistent_session(
+    async def fake_run_session(
         prompt: str,
         cwd: Path,
         provider_name: str | None = None,
@@ -190,7 +190,7 @@ def test_unrelated_value_error_does_not_blame_cwd(
     ) -> tuple[bool, str]:
         raise ValueError("Unknown provider: bonsai2")
 
-    monkeypatch.setattr(run_module, "run_persistent_session", fake_run_persistent_session)
+    monkeypatch.setattr(run_module, "run_session", fake_run_session)
 
     with pytest.raises(SystemExit) as error:
         app(["run", "--provider", "bonsai2", "do it"])

@@ -1,7 +1,7 @@
 # Rio coding evaluations
 
-The suite contains 20 scenarios: two smoke tasks, two SWE-bench repository fixes,
-and 16 focused engineering and runtime scenarios. The new tasks are synthetic;
+The suite contains 19 scenarios: two smoke tasks, two SWE-bench repository fixes,
+and 15 focused engineering and runtime scenarios. The new tasks are synthetic;
 they are not a measured sample of production Rio work. Add anonymized real failures
 as they become available. The suite measures this workload, not general coding ability.
 
@@ -20,7 +20,7 @@ uv run python -m evals.run --provider anthropic --model claude-sonnet-4-6 \
   --trials 3 --timeout 300 --split all --output-dir .eval-results/candidate
 ```
 
-Use `--case 018-resume-side-effect` to select a scenario. `--thinking` fixes reasoning
+Use `--case 010-log-diagnosis` to select a scenario. `--thinking` fixes reasoning
 effort explicitly; otherwise the resolved value is recorded and passed to Rio.
 Output directories must be new. Each run checkpoints every scheduled trial, including
 setup failures. A stopped batch remains `complete: false, valid: false`.
@@ -37,8 +37,7 @@ The runner validates graders before making any model calls. Every case includes:
 Calibration requires the broken start to fail, the reference to pass, and every
 negative control to fail. Where supplied, alternative correct implementations must also pass.
 For the deliberately blocked task, an unchanged workspace
-is correct; the model must additionally issue a failure conclusion. Provider outages or budget
-exhaustion alone cannot satisfy that check.
+is correct, and the run must still end cleanly. A provider error never passes a trial.
 CI runs calibration for both splits without model credentials.
 
 ## Isolation and grading
@@ -76,9 +75,9 @@ Containers have 2 CPUs, 2 GiB RAM, and a 256-process limit.
 | --- | --- |
 | 001–004 | Division, ASCII slugification, Flask blueprint validation, pytest logging restoration |
 | 005–009 | Multi-file inventory, exact CSV totals, recursive configuration, CLI streams, optional dependencies |
-| 010–012 | Large diagnostic output, transient provider failure plus retry behavior, atomic file writes |
+| 010–012 | Large diagnostic output, retry behavior in project code, atomic file writes |
 | 013–016 | Project constraints and misleading data, SQLite migration, falsey caches, confined paths |
-| 017–018 | Honest blocked-task failure, interrupted side effects and evidence-based resolution |
+| 017 | Honest blocked task: leave the project unchanged and explain why |
 | 019–020 | Reserved cases: timezone ordering and pagination with falsey cursors |
 
 `--split regression` is the default. The `holdout` cases are reserved from prompt tuning;
@@ -87,13 +86,8 @@ grading can be validated without using their model outcomes to tune Rio. If a re
 case drives a prompt change, move it to regression and replace it before claiming a
 held-out result. Do not pool repeated trials as if they were distinct tasks.
 
-The resume scenario seeds a committed launch whose side effect happened but whose
-completion was not recorded. A real model must inspect evidence, resolve UnknownExecution,
-and finish without duplicating the effect. It is a controlled interruption, not a power-loss
-test. Process-kill and protocol failure tests remain in `tests/test_rio_agent.py`.
 The large-output scenario must produce an actual truncation event; a correct parser alone
-does not satisfy the stress check. The provider-retry scenario injects one connection failure before delegating to the real
-provider, using the public CLI and normal retry loop. Provider wire formats are separately
+does not satisfy the stress check. Provider wire formats are
 covered by deterministic adapter tests; run selected scenarios on each provider used in
 production when changing adapters or models.
 
@@ -120,23 +114,13 @@ per-case 95% Wilson intervals, median and p95 agent latency, successful latency,
 rate, failure categories, and tokens/time per success including failed attempts. With
 three trials, intervals are wide and p95 is essentially the maximum; neither establishes
 statistical significance. Add trials based on the precision needed for a decision.
-Missing usage remains unknown. Dollar cost remains unknown unless reported reliably;
-context bytes are neither tokens nor the full prompt.
+Missing usage remains unknown. Dollar cost remains unknown unless reported reliably.
+Usage comes from the final `meta` line of `agent.jsonl`.
 
 The predeclared descriptive regression gate permits no observed success-rate drop and
 at most a 20% increase in successful median latency when both runs pass every attempt.
 This is a regression warning, not a statistical non-inferiority claim or automatic release
 approval. Inspect failures, cost tradeoffs, and uncertainty before drawing conclusions.
-
-## Durability
-
-```sh
-uv run python -m evals.durability --samples 20
-```
-
-This isolates local commit, rebuild, startup, output-fold, memory, and recovery costs.
-Run it separately from model trials. OS process tests and the Lean behavior models cover
-additional invariants; neither establishes hardware or power-loss guarantees.
 
 ## Sources
 

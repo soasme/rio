@@ -27,7 +27,7 @@ def build_parser() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(title="commands", metavar="COMMAND", required=True)
 
     run_parser = commands.add_parser(
-        "run", help="execute a task", description="Execute a task in a durable session."
+        "run", help="execute a task", description="Execute a task in a session."
     )
     run_parser.add_argument(
         "task", nargs="*", metavar="TASK", help="Task text or a Markdown task file."
@@ -42,7 +42,9 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="PATH",
         help="Project instructions file (default: AGENTS.md in the working directory).",
     )
-    run_parser.add_argument("-r", "--resume", help="Session ID to resume.")
+    run_parser.add_argument(
+        "-r", "--resume", help="Session ID to continue; TASK becomes a new message."
+    )
     run_parser.add_argument(
         "--output",
         choices=("human", "json"),
@@ -81,7 +83,7 @@ def _run(args: argparse.Namespace) -> None:
         level = normalize_thinking_level(args.thinking) if args.thinking else None
         succeeded, session_id = anyio.run(
             functools.partial(
-                run_module.run_persistent_session,
+                run_module.run_session,
                 prompt,
                 cwd=args.cwd,
                 provider_name=args.provider,

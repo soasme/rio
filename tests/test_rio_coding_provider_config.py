@@ -30,6 +30,7 @@ from rio.coding.oauth_registry import get_oauth_provider
 from rio.coding.paths import RioPaths
 from rio.coding.provider_catalog import ProviderApi
 from rio.coding.provider_config import (
+    AGENT_TRANSPORT_RETRIES,
     DEFAULT_MODEL,
     ProviderConfig,
     ProviderConfigError,
@@ -622,8 +623,8 @@ def test_openai_compatible_config_from_provider_uses_configured_env_var(
     assert config.base_url == "http://localhost:11434/v1"
     assert config.headers == {}
     assert config.timeout_seconds == 60.0
-    # The durable runner owns retries for agent runs.
-    assert config.max_retries == 0
+    # The transport owns retries for agent runs.
+    assert config.max_retries == AGENT_TRANSPORT_RETRIES
     assert config.response_provider_header is None
 
 
@@ -1205,7 +1206,7 @@ def test_create_model_provider_applies_model_endpoint_overrides(
     assert isinstance(provider, HTTPProvider)
     assert provider._config.base_url == "https://model.example/v1"
     assert provider._config.headers == {"X-Provider": "p", "X-Model": "m", "X-Shared": "model"}
-    assert provider._config.max_retries == 0
+    assert provider._config.max_retries == AGENT_TRANSPORT_RETRIES
 
 
 def test_anthropic_config_from_provider_includes_compat(

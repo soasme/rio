@@ -9,85 +9,32 @@ from collections import Counter, defaultdict
 
 
 def trace_metrics(trace: str) -> dict:
-    turns = executions = errors = unknowns = 0
-    input_bytes = 0
-    usage = None
-    durability = {}
-    terminal = None
-    provider_errors = resolutions = 0
-    costs: list[float] = []
-    # Prompt tokens by cache outcome: uncached input, cache reads, and cache writes.
-    prompt = Counter[str]()
-    unknown_costs = 0
-    conclusions: list[str] = []
-    truncated_observations = 0
-    last_model_event = None
+    """Measure one `rio run --output json` trace; the final meta line carries usage."""
+    items = []
     for line in trace.splitlines():
         try:
-            event = json.loads(line)
+            item = json.loads(line)
         except (ValueError, TypeError):
             continue
-        kind = event.get("type")
-        if kind in ("provider_failed", "model_response"):
-            last_model_event = kind
-        changes = event.get("changes", {})
-        provider_errors += kind == "provider_failed"
-        truncated_observations += kind == "output_truncated"
-        resolutions += len(changes.get("resolutions", {}))
-        for control in changes.get("controls", {}).values():
-            request = control.get("control", {})
-            if request.get("type") == "conclusion":
-                conclusions.append(request["result"])
-        ending = changes.get("meta", {}).get("terminal")
-        if ending:
-            terminal = ending["result"]
-        if kind == "turn_prepared":
-            turns += 1
-            turn = next(iter(changes["turns"].values()))
-            input_bytes += len(json.dumps(turn["state"]).encode())
-        elif kind == "execution_started":
-            executions += 1
-        elif kind == "execution_finished":
-            for execution in changes["executions"].values():
-                result = execution["result"]["type"]
-                errors += result == "error"
-                unknowns += result == "UnknownExecution"
-        if "usage" in changes.get("meta", {}):
-            usage = changes["meta"]["usage"]
-        if kind == "model_response":
-            for turn in changes.get("turns", {}).values():
-                reported = turn["response"].get("usage", {})
-                for key in ("input", "cacheRead", "cacheWrite"):
-                    prompt[key] += reported.get(key, 0)
-                cost = reported.get("cost", {}).get("total")
-                if isinstance(cost, int | float) and cost > 0:
-                    costs.append(float(cost))
-                else:
-                    unknown_costs += 1
-        durability.update(changes.get("metrics", {}))
+        if isinstance(item, dict):
+            items.append(item)
+    meta = next((item["meta"] for item in reversed(items) if "meta" in item), None)
+    outputs = [str(item.get("output", "")) for item in items if "bash" in item]
     return {
-        "model_turns": turns,
-        "executions": executions,
-        "execution_errors": errors,
-        "unknown_executions": unknowns,
-        "context_bytes": input_bytes,
-        "tokens": usage["tokens"] if usage and not usage["unknown_usage"] else None,
-        "known_tokens": usage["tokens"] if usage else None,
-        "unknown_usage_attempts": usage["unknown_usage"] if usage else None,
-        "commit_p50_seconds": durability.get("commit_p50_seconds"),
-        "rebuild_seconds": durability.get("rebuild_seconds"),
-        "terminal": terminal,
-        "provider_errors": provider_errors,
-        "provider_failure_unresolved": last_model_event == "provider_failed",
-        "resolutions": resolutions,
-        "conclusions": conclusions,
-        "truncated_observations": truncated_observations,
-        "dollars": sum(costs)
-        if costs and not unknown_costs and usage and not usage["unknown_usage"]
-        else None,
-        "input_tokens": prompt["input"],
-        "cache_read_tokens": prompt["cacheRead"],
-        "cache_write_tokens": prompt["cacheWrite"],
+        "model_turns": meta["turn"] if meta else 0,
+        "executions": len(outputs),
+        "execution_errors": sum(
+            not output.rsplit("\n", 1)[-1].startswith("[exit 0,") for output in outputs
+        ),
+        "context_tokens": meta["context"] if meta else None,
+        "tokens": meta["input"] + meta["output"] if meta else None,
+        "terminal": meta["status"] if meta else None,
+        "provider_errors": sum("error" in item for item in items),
+        "truncated_observations": sum("bytes omitted; full output:" in o for o in outputs),
+        "dollars": meta["cost"] if meta and meta["cost"] > 0 else None,
+        "input_tokens": meta["input"] - meta["cached"] if meta else 0,
+        "cache_read_tokens": meta["cached"] if meta else 0,
+        "cache_write_tokens": 0,
     }
 
 
@@ -136,7 +83,7 @@ def aggregate(results: list[dict]) -> dict:
             "p95_seconds": percentile(times, 0.95),
             "median_success_seconds": statistics.median(successful) if successful else None,
             "median_model_turns": statistics.median(turns),
-            "median_context_bytes": statistics.median(r.get("context_bytes", 0) for r in rows),
+            "median_context_tokens": statistics.median(r.get("context_tokens") or 0 for r in rows),
             "cache_hit_rate": cache_hit_rate(rows),
             "statuses": dict(
                 Counter(r.get("status", "passed" if r["passed"] else "incorrect") for r in rows)

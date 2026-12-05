@@ -1,18 +1,14 @@
-# Resume a session
+# Continue a session
 
-Each run prints a session ID. Resume it with:
+Each run prints a session ID. Continue it with:
 
 ```sh
-rio run --resume SESSION_ID
+rio run --resume SESSION_ID "Also update the changelog."
 ```
 
-The SQLite journal lives at `~/.rio/sessions/SESSION_ID.sqlite3`. Resume keeps the
-original goal, model, limits, cells, and results. Omit the task text. A finished
-run stays finished. Its transcript can be replayed without provider configuration
-or the original project directory. Recorded workers are cleaned up before replay;
-cleanup failures stop replay. An unfinished session needs its configured provider
-and project directory. Start a new run for another task or another attempt.
+The session lives in `~/.rio/sessions/SESSION_ID/`. `transcript.json` is the
+model's context, `meta.json` holds the settings and meter, and `out/` holds full
+command output. You can read or edit the transcript between runs.
 
-Interrupted scripts become `UnknownExecution` and are never replayed automatically.
-The model must inspect evidence and resolve them. Project files and external
-services are not restored. See [Architecture](../explanation/architecture.md).
+Omit the task to continue an interrupted or failed run. A finished session needs
+a task. Commands are not replayed; project files are not restored.

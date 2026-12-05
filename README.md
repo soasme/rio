@@ -1,8 +1,9 @@
 # rio
 
-Rio is a fully autonomous, one-shot coding agent.
-It has no built-in interactive TUI, no conversation history, no human steer in the middle and no follow-up turns.
-Start a task and Rio runs until the task completes or aborts.
+Rio is a dead simple, autonomous coding agent, based on
+[Freehand](https://microsoft.github.io/FreeHand/): give the model a shell, its own
+memory, and a meter, and let it decide everything else.
+Start a task and Rio runs until the model replies without a tool call.
 
 ## Getting Started
 
@@ -26,13 +27,13 @@ Run an ad hoc task:
 rio run "Fix gh issue 123."
 ```
 
-Rio keeps its State in SQLite and runs code cells in Small Python, a minimal interpreter
-with builtins only.
-Committed work survives restart; interrupted scripts return `UnknownExecution` for
-inspection. See [Architecture](docs/explanation/architecture.md).
+The model gets a runtime description of about 200 words and one `bash` tool. Its
+context is `transcript.json` in the session directory, which it can edit to drop or
+shorten anything. After each turn Rio appends a meter: context size, tokens, cost,
+and elapsed time. See [Architecture](docs/explanation/architecture.md).
 
-Code cells can search and call MCP server tools configured in `~/.rio/mcp.json` or
-`.mcp.json`. See [Use MCP tools](docs/guides/mcp.md).
+Rio has no sandbox: commands run with your permissions. Use a container or VM for
+code you do not trust.
 
 Run a predefined workflow:
 
@@ -53,8 +54,8 @@ uv run rio run "Follow feature.md, run the tests, and finish the implementation"
 Use `--provider NAME --model MODEL` to choose a provider and a model.
 
 Rio prints a compact human transcript by default. Use `--output json` for one JSON
-event per line. Each human-mode run prints a session id; continue it with
-`rio run --resume SESSION_ID`. Start a new run for a new task.
+item per line. Each human-mode run prints a session id; continue it with
+`rio run --resume SESSION_ID [TASK]`.
 
 ## Documentation
 
@@ -79,8 +80,7 @@ cd tests/lean && lake build
 See [the Lean behavior models](tests/lean/README.md) for their scope and limits.
 
 * [rio.ai](src/rio/ai/README.md) streams model responses from multiple providers.
-* [rio.agent](src/rio/agent/README.md) owns SQLite state, immutable cells, notes, controls,
-  workers, and recovery. Callers add runnable cell kinds.
-* [rio.coding](src/rio/coding/README.md) supplies code and cmd cells, provider
-  configuration and credentials.
+* [rio.agent](src/rio/agent.py) runs the loop: one bash tool, an editable transcript,
+  and a meter.
+* [rio.coding](src/rio/coding/README.md) supplies provider configuration and credentials.
 * [rio.cli](src/rio/cli/README.md) runs coding tasks.

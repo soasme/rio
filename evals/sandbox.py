@@ -29,8 +29,7 @@ class Case(BaseModel):
     category: str
     editable: list[str]
     tests: list[str] = Field(min_length=1)
-    expected_terminal: Literal["success", "failure"] = "success"
-    scenario: Literal["coding", "resume", "provider_retry", "large_output"] = "coding"
+    scenario: Literal["coding", "large_output"] = "coding"
 
     @field_validator("tests")
     @classmethod

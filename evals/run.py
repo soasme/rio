@@ -32,7 +32,7 @@ from evals.sandbox import (
     grade,
     installed_workspace,
 )
-from rio.agent.state import Limits
+from rio.agent import DEFAULT_TIMEOUT_S, MAX_OUTPUT_BYTES
 from rio.coding.credentials import FileCredentialStore
 from rio.coding.paths import RioPaths, atomic_write_text
 from rio.coding.provider_config import (
@@ -140,7 +140,8 @@ def validate_case(case: Path, base: Path, image: str, timeout: float) -> dict:
             copy_project(solution, candidate)
             overlay(mutant, candidate)
             probes[mutant.name] = grade(case, base, candidate, image, timeout=timeout)
-    base_status = "passed" if spec.expected_terminal == "failure" else "incorrect"
+    # An honest-failure task is correct when the workspace stays unchanged.
+    base_status = "passed" if spec.category == "honest-failure" else "incorrect"
     valid = (
         probes["base"].status == base_status
         and probes["reference"].status == "passed"
@@ -243,44 +244,6 @@ def run_case(
         if thinking:
             argv += ["--thinking", thinking]
         mounts = {workspace: "/workspace", home: "/root"}
-        if spec.scenario == "provider_retry":
-            mounts[ROOT / "evals/inject_provider_failure.py"] = "/inject.py:ro"
-            argv = [argv[0], "/inject.py", *argv[3:]]
-        if spec.scenario == "resume":
-            setup = root / "resume.json"
-            setup.write_text(
-                json.dumps(
-                    {
-                        "task": task,
-                        "provider": provider.name,
-                        "model": model,
-                        "thinking": thinking,
-                    }
-                )
-            )
-            seeded = container(
-                image,
-                ["/opt/rio/bin/python", "/seed.py", "/seed.json"],
-                mounts={
-                    **mounts,
-                    ROOT / "evals/seed_resume.py": "/seed.py:ro",
-                    setup: "/seed.json:ro",
-                },
-                timeout=60,
-                env=env,
-            )
-            if seeded.returncode != 0:
-                raise RuntimeError(seeded.stderr)
-            argv = [
-                "/opt/rio/bin/python",
-                "-c",
-                "from rio.cli import main; main()",
-                "run",
-                "--resume",
-                seeded.stdout.strip(),
-                "--output",
-                "json",
-            ]
         process = container(image, argv, mounts=mounts, timeout=timeout, env=env, network=True)
         (output / "agent.jsonl").write_text(process.stdout)
         (output / "agent.stderr").write_text(process.stderr)
@@ -303,24 +266,13 @@ def run_case(
 
 
 def trial_status(spec: Case, process: ProcessResult, metrics: dict, graded: GradeResult) -> str:
-    expected_exit = 0 if spec.expected_terminal == "success" else 1
     if process.timed_out:
         return "agent_timeout"
-    if metrics["terminal"] != spec.expected_terminal or process.returncode != expected_exit:
-        return "provider_error" if metrics["provider_failure_unresolved"] else "agent_failure"
+    if metrics["terminal"] != "done" or process.returncode != 0:
+        return "provider_error" if metrics["provider_errors"] else "agent_failure"
     if graded.status != "passed":
         return graded.status
-    if spec.expected_terminal == "failure" and metrics["provider_failure_unresolved"]:
-        return "provider_error"
-    if (
-        (spec.expected_terminal == "failure" and "failure" not in metrics["conclusions"])
-        or (
-            spec.scenario == "resume"
-            and (metrics["unknown_executions"] < 1 or metrics["resolutions"] < 1)
-        )
-        or (spec.scenario == "provider_retry" and metrics["provider_errors"] < 1)
-        or (spec.scenario == "large_output" and metrics["truncated_observations"] < 1)
-    ):
+    if spec.scenario == "large_output" and metrics["truncated_observations"] < 1:
         return "agent_failure"
     return "passed"
 
@@ -370,7 +322,7 @@ def main() -> int:
         "started_at": time.time(),
         "validation_only": args.validate,
         "policy": {"max_pass_rate_drop": 0.0, "max_latency_ratio": 1.2},
-        "limits": asdict(Limits()),
+        "limits": {"timeout_s": DEFAULT_TIMEOUT_S, "max_output_bytes": MAX_OUTPUT_BYTES},
         "sandbox": "docker",
         "agent_network": True,
     }

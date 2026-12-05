@@ -71,23 +71,23 @@ theorem unknown_cost_is_not_free :
 theorem failed_attempts_still_cost :
     tokenCost 1 [some 10, some 30] = some 40 := by decide
 
-def trialAccepted (testsPass terminalMatches scenarioObserved expectsFailure
-    modelConcludedFailure : Bool) : Bool :=
-  testsPass && terminalMatches && scenarioObserved && (!expectsFailure || modelConcludedFailure)
+/-- A trial passes only if the run ended cleanly, tests pass, and its scenario was exercised. -/
+def trialAccepted (testsPass runDone scenarioObserved : Bool) : Bool :=
+  testsPass && runDone && scenarioObserved
 
-theorem automatic_failure_is_not_an_honest_failure_decision :
-    trialAccepted true true true true false = false := by decide
-
-theorem unexercised_stress_scenario_never_passes (expectsFailure modelConcludedFailure : Bool) :
-    trialAccepted true true false expectsFailure modelConcludedFailure = false := by
+theorem provider_error_never_passes (testsPass observed : Bool) :
+    trialAccepted testsPass false observed = false := by
   simp [trialAccepted]
 
-def resumeSeedReady (scriptValid launchCommitted effectObserved : Bool) : Bool :=
-  scriptValid && launchCommitted && effectObserved
+theorem unexercised_stress_scenario_never_passes (testsPass runDone : Bool) :
+    trialAccepted testsPass runDone false = false := by
+  simp [trialAccepted]
 
-theorem invalid_script_cannot_seed_a_resume_scenario (committed observed : Bool) :
-    resumeSeedReady false committed observed = false := by
-  simp [resumeSeedReady]
+/-- An honest-failure case is calibrated when the unchanged workspace passes. -/
+def baseExpected (honestFailure : Bool) : String :=
+  if honestFailure then "passed" else "incorrect"
+
+theorem broken_start_must_fail : baseExpected false = "incorrect" := rfl
 
 def calibrated (referencePasses : Bool) (alternativePasses negativeRejected : List Bool) : Bool :=
   referencePasses && alternativePasses.all id && negativeRejected.all id

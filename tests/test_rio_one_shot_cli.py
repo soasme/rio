@@ -6,7 +6,6 @@ import json
 import subprocess
 import sys
 from pathlib import Path
-from typing import Any, NoReturn
 
 import httpx
 import pytest
@@ -93,7 +92,7 @@ async def test_provider_errors_do_not_load_extensions(
     )
     monkeypatch.setattr(cli, "load_provider_settings", lambda: settings)
     with pytest.raises(ProviderConfigError, match=message):
-        await cli.run_persistent_session("task", cwd=tmp_path, provider_name=provider, model=model)
+        await cli.run_session("task", cwd=tmp_path, provider_name=provider, model=model)
     assert not marker.exists()
 
 
@@ -101,7 +100,7 @@ async def test_provider_errors_do_not_load_extensions(
 async def test_run_uses_catalog_for_local_server(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    from rio.cli.run import run_persistent_session
+    from rio.cli.run import run_session
 
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("USERPROFILE", str(tmp_path))
@@ -131,33 +130,8 @@ async def test_run_uses_catalog_for_local_server(
                     {
                         "choices": [
                             {
-                                "delta": {
-                                    "tool_calls": [
-                                        {
-                                            "index": 0,
-                                            "id": "step-1",
-                                            "type": "function",
-                                            "function": {
-                                                "name": "step",
-                                                "arguments": json.dumps(
-                                                    {
-                                                        "ops": [
-                                                            {
-                                                                "op": "control",
-                                                                "control": {
-                                                                    "type": "conclusion",
-                                                                    "result": "success",
-                                                                    "reason": "hello",
-                                                                },
-                                                            }
-                                                        ]
-                                                    }
-                                                ),
-                                            },
-                                        }
-                                    ]
-                                },
-                                "finish_reason": "tool_calls",
+                                "delta": {"content": "hello"},
+                                "finish_reason": "stop",
                             }
                         ]
                     }
@@ -174,7 +148,7 @@ async def test_run_uses_catalog_for_local_server(
     import rio.ai.http as http
 
     monkeypatch.setattr(http, "create_async_client", fake_client)
-    ok, _ = await run_persistent_session(
+    ok, _ = await run_session(
         prompt="say hello",
         model="qwen-local",
         cwd=project,
@@ -207,20 +181,3 @@ def test_invalid_new_run_does_not_create_session(
     assert stderr.startswith("rio: error: ")
     assert "usage:" not in stderr
     assert not list((tmp_path / ".rio" / "sessions").glob("*"))
-
-
-def test_session_owner_error_is_reported_without_usage(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    from rio.agent.store import StorageFailure
-    from rio.cli import run as cli
-
-    async def owned(*args: Any, **kwargs: Any) -> NoReturn:
-        raise StorageFailure("Session already has an owner")
-
-    monkeypatch.setenv("RIO_PROGRAM_STATUS", "0")
-    monkeypatch.setattr(cli, "run_persistent_session", owned)
-    with pytest.raises(SystemExit) as error:
-        app(["run", "task"])
-    assert error.value.code == 1
-    assert capsys.readouterr().err == "rio: error: Session already has an owner\n"

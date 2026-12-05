@@ -2,13 +2,13 @@
 
 `rio.ai` sends one model request and returns one final assistant message.
 Callers supply user text and tool definitions for each request. The package
-works independently of the durable session runtime.
+works independently of the agent loop.
 
 ## Provider contract
 
 `await ModelProvider.complete(model=..., system=..., messages=..., tools=...)`
 returns an `AssistantMessage`. `messages` are `UserMessage`s of plain text: Rio
-sends each turn as fresh State, never a transcript, so providers serialize no
+sends its transcript file as user text, so providers serialize no
 assistant history, tool results, images or replay signatures. A provider failure
 is a message with `stop_reason == "error"`, an `error_message` and any partial
 content. Fragments are collected without copying the growing message. Pass
@@ -17,7 +17,7 @@ argument deltas; the returned message stays the only result. Normal task
 cancellation still stops an in-flight request.
 
 Providers describe tool calls; the caller decides how to execute them. Rio's
-agent runtime supplies the `step` tool and owns its acceptance protocol.
+agent loop supplies the `bash` tool and runs its commands.
 Close network providers with `await provider.aclose()` when finished.
 
 ## Design principles
@@ -25,7 +25,7 @@ Close network providers with `await provider.aclose()` when finished.
 Follow these when changing or reviewing this package.
 
 - **No upward imports.** `rio.ai` imports nothing from `rio.agent`, `rio.coding`
-  or `rio.cli`. It knows nothing about sessions, cells, catalogs or credentials.
+  or `rio.cli`. It knows nothing about sessions, catalogs or credentials.
 - **One request, one final message.** Providers do not loop, run tools or keep
   conversation state. Anything that needs memory across requests belongs to
   the caller.
@@ -50,10 +50,8 @@ Follow these when changing or reviewing this package.
 | [fake.py](fake.py) | Scripted responses for offline examples and tests. |
 
 Provider selection, catalog metadata and saved credentials belong to
-[rio.coding](../coding/README.md). Durable execution belongs to
-[rio.agent](../agent/README.md). See the
-[offline session example](../coding/data/examples/offline_session.py) for
-`FakeProvider` usage.
+[rio.coding](../coding/README.md). The agent loop is [rio.agent](../agent.py). See the
+[library guide](../../../docs/guides/library-usage.md) for `FakeProvider` usage.
 
 Tool definitions contain only `name`, `description`, and `parameters`; schemas are
 sent as supplied. Every adapter config extends `HTTPConfig`, which holds the shared
@@ -63,7 +61,6 @@ each adapter's own config: `OpenAICompatibleConfig`, `AnthropicConfig`,
 Responses parser while keeping subscription authentication and its retry rules.
 Mistral reuses the chat-completions SSE parse loop with its own payload and chunk parser.
 
-`max_retries` retries transient transport failures inside one `complete()` call, for
-standalone use. A caller that retries provider calls itself sets it to 0;
-`rio.coding` does, so the durable runner is the single retry owner for agent runs.
+`max_retries` retries transient transport failures inside one `complete()` call.
+`rio.coding` raises it for agent runs, since the loop stops on a provider error.
 A transient error still carries `retry_after_seconds` when the server sent `Retry-After`.

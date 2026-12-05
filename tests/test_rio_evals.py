@@ -30,7 +30,7 @@ def row(case: str, seconds: float, passed: bool = True) -> dict[str, Any]:
         "seconds": seconds,
         "passed": passed,
         "model_turns": 2,
-        "context_bytes": 100,
+        "context_tokens": 100,
     }
 
 
@@ -91,30 +91,40 @@ def test_comparison_rejects_unmatched_cases_or_trials() -> None:
         compare(summary(row("001", 10)), summary(row("001", 5), row("001", 6)))
 
 
-def test_unknown_tokens_are_never_reported_as_zero() -> None:
+def meta(**fields: Any) -> str:
+    base = {"status": "done", "turn": 2, "context": 50, "input": 100, "cached": 90}
+    return json.dumps({"meta": {**base, "output": 5, "cost": 0.0, **fields}})
+
+
+def test_unknown_cost_is_never_reported_as_zero() -> None:
     assert trace_metrics("")["tokens"] is None
-    trace = json.dumps(
-        {
-            "type": "model_attempt",
-            "changes": {"meta": {"usage": {"tokens": 123, "unknown_usage": 1}}},
-        }
-    )
-    assert trace_metrics(trace)["known_tokens"] == 123
-    assert trace_metrics(trace)["tokens"] is None
+    assert trace_metrics(meta())["dollars"] is None
+    assert trace_metrics(meta(cost=0.5))["dollars"] == 0.5
+    assert trace_metrics(meta())["tokens"] == 105
 
 
 def test_prompt_tokens_are_split_by_cache_outcome() -> None:
-    def answered(input: int, read: int, write: int) -> str:
-        usage = {"input": input, "cacheRead": read, "cacheWrite": write}
-        return json.dumps(
-            {"type": "model_response", "changes": {"turns": {"t": {"response": {"usage": usage}}}}}
-        )
-
-    metrics = trace_metrics("\n".join([answered(10, 0, 90), answered(5, 90, 5)]))
-    assert (metrics["input_tokens"], metrics["cache_read_tokens"]) == (15, 90)
-    assert metrics["cache_write_tokens"] == 95
-    assert aggregate([{**row("001", 10), **metrics}])["001"]["cache_hit_rate"] == 0.45
+    metrics = trace_metrics(meta())
+    assert (metrics["input_tokens"], metrics["cache_read_tokens"]) == (10, 90)
+    assert aggregate([{**row("001", 10), **metrics}])["001"]["cache_hit_rate"] == 0.9
     assert aggregate([row("001", 10)])["001"]["cache_hit_rate"] is None
+
+
+def test_trace_counts_turns_commands_and_truncation() -> None:
+    trace = "\n".join(
+        [
+            json.dumps({"bash": "ls", "output": "a\n[exit 0, 0.1s]"}),
+            json.dumps({"bash": "false", "output": "[exit 1, 0.1s]"}),
+            json.dumps(
+                {"bash": "cat", "output": "x\n[9 bytes omitted; full output: o]\n[exit 0, 1s]"}
+            ),
+            meta(),
+        ]
+    )
+    metrics = trace_metrics(trace)
+    assert (metrics["model_turns"], metrics["executions"]) == (2, 3)
+    assert (metrics["execution_errors"], metrics["truncated_observations"]) == (1, 1)
+    assert metrics["terminal"] == "done"
 
 
 def test_success_time_excludes_failed_attempts_but_latency_keeps_them() -> None:
@@ -122,24 +132,6 @@ def test_success_time_excludes_failed_attempts_but_latency_keeps_them() -> None:
     assert result["median_seconds"] == 5.5
     assert result["median_success_seconds"] == 10
     assert result["pass_rate"] == 0.5
-
-
-def test_turn_metrics_count_preparations_and_compare_legacy_results() -> None:
-    trace = "\n".join(
-        json.dumps(event)
-        for event in [
-            {"type": "turn_prepared", "changes": {"turns": {"one": {"state": {}}}}},
-            {"type": "model_attempt", "changes": {}},
-            {"type": "patch_rejected", "changes": {}},
-            {"type": "model_attempt", "changes": {}},
-        ]
-    )
-    assert trace_metrics(trace)["model_turns"] == 1
-    old = row("001", 10)
-    old["model_rounds"] = old.pop("model_turns")
-    result = compare(summary(old), summary(row("001", 10)))["cases"]["001"]
-    assert result["baseline"]["median_model_turns"] == 2
-    assert result["baseline"] == result["candidate"]
 
 
 def test_environment_changes_report_new_lockfiles_and_venv_upgrades(tmp_path: Path) -> None:
@@ -404,99 +396,25 @@ def test_executable_mode_change_is_part_of_submission(tmp_path: Path) -> None:
     assert check_submission(base, candidate, spec) == ["app.py"]
 
 
-def test_blocked_task_requires_an_agent_failure_decision() -> None:
+def test_large_output_scenario_must_be_exercised() -> None:
     from evals.run import trial_status
     from evals.sandbox import GradeResult
 
-    spec = Case(category="blocked", editable=[], tests=["test"], expected_terminal="failure")
-    process = ProcessResult(returncode=1, seconds=1)
-    graded = GradeResult(status="passed", process=ProcessResult(returncode=0, seconds=1))
-    metrics = {**trace_metrics(""), "terminal": "failure", "provider_errors": 8}
-    assert trial_status(spec, process, metrics, graded) == "agent_failure"
-    metrics["conclusions"] = ["failure"]
-    assert trial_status(spec, process, metrics, graded) == "passed"
-
-
-@pytest.mark.parametrize(
-    "scenario,observations",
-    [
-        ("large_output", {"truncated_observations": 1}),
-        ("provider_retry", {"provider_errors": 1}),
-        ("resume", {"unknown_executions": 1, "resolutions": 1}),
-    ],
-)
-def test_runtime_scenario_must_actually_be_exercised(scenario: str, observations: dict) -> None:
-    from evals.run import trial_status
-    from evals.sandbox import GradeResult
-
-    spec = Case.model_validate(
-        {
-            "category": "runtime",
-            "editable": [],
-            "tests": ["test"],
-            "scenario": scenario,
-        }
-    )
+    spec = Case(category="runtime", editable=[], tests=["test"], scenario="large_output")
     process = ProcessResult(returncode=0, seconds=1)
     graded = GradeResult(status="passed", process=process)
-    metrics = {**trace_metrics(""), "terminal": "success"}
+    metrics = trace_metrics(meta())
     assert trial_status(spec, process, metrics, graded) == "agent_failure"
-    assert trial_status(spec, process, {**metrics, **observations}, graded) == "passed"
+    assert trial_status(spec, process, {**metrics, "truncated_observations": 1}, graded) == "passed"
 
 
-async def test_resume_fixture_seeds_a_valid_interrupted_execution(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from evals.seed_resume import main
-
-    from rio.agent.session import Session
-    from rio.agent.store import Store
-    from rio.coding.cells import KINDS
-    from rio.coding.owner import ProcessOwner
-
-    home, workspace = tmp_path / "home", tmp_path / "workspace"
-    workspace.mkdir()
-    config = tmp_path / "seed.json"
-    config.write_text(
-        json.dumps(
-            {
-                "task": "Finish the charge",
-                "provider": "fake",
-                "model": "fake",
-                "thinking": None,
-            }
-        )
-    )
-    monkeypatch.setattr(Path, "home", lambda: home)
-    monkeypatch.chdir(workspace)
-    monkeypatch.setattr(sys, "argv", ["seed_resume.py", str(config)])
-    main()
-    path = home / ".rio/sessions" / ("a" * 32 + ".sqlite3")
-    with Store(path) as store:
-        session = Session(store, KINDS)
-        assert session.data.executions["1"].phase == "started"
-        async with ProcessOwner(session):
-            result = session.data.executions["1"].result
-            assert result is not None and result.type == "UnknownExecution"
-            assert session.meta.pause is not None
-    assert (workspace / "ledger.txt").read_text() == "charge-1\n"
-
-
-def test_recovered_provider_error_does_not_mask_an_agent_failure() -> None:
+def test_provider_error_is_reported_as_provider_error() -> None:
     from evals.run import trial_status
     from evals.sandbox import GradeResult
 
-    metrics = trace_metrics(
-        "\n".join(
-            json.dumps(event)
-            for event in [
-                {"type": "provider_failed", "changes": {}},
-                {"type": "model_response", "changes": {"turns": {}}},
-            ]
-        )
-    )
-    assert metrics["provider_errors"] == 1 and not metrics["provider_failure_unresolved"]
+    metrics = trace_metrics("\n".join([json.dumps({"error": "boom"}), meta(status="error")]))
     spec = Case(category="coding", editable=[], tests=["test"])
     process = ProcessResult(returncode=1, seconds=1)
     grade = GradeResult(status="passed", process=process)
-    assert trial_status(spec, process, metrics, grade) == "agent_failure"
+    assert trial_status(spec, process, metrics, grade) == "provider_error"
+    assert trial_status(spec, process, trace_metrics(meta()), grade) == "agent_failure"

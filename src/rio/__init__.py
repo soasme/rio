@@ -1,7 +1,7 @@
-"""Rio: a coding agent with durable state.
+"""Rio: a dead simple coding agent.
 
 - ``rio.ai`` sends one model request and returns the final message.
-- ``rio.agent`` owns SQLite state, journaling, and recovery.
-- ``rio.coding`` provides coding cells, process execution, model configuration, and credentials.
+- ``rio.agent`` runs the loop: one bash tool, an editable transcript, and a meter.
+- ``rio.coding`` provides model configuration, credentials, and project instructions.
 - ``rio.cli`` runs coding tasks.
 """

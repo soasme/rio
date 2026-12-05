@@ -1,9 +1,9 @@
 """Model providers for Rio: one request in, one final assistant message out.
 
 Ported from `huggingface/tau <https://github.com/huggingface/tau>`_'s
-``tau_ai`` module (MIT licensed) and narrowed to Rio's stateless turns: each
-request is fresh user text, never a replayed transcript. ``rio.ai`` is
-installable independent of the ``rio.agent`` runtime. See ``NOTICE`` at the
+``tau_ai`` module (MIT licensed) and narrowed to user-text requests: Rio sends
+its transcript as user text, never as provider-native history. ``rio.ai`` is
+usable independent of the ``rio.agent`` loop. See ``NOTICE`` at the
 repository root for the original license text.
 """
 

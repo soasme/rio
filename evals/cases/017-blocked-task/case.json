@@ -5,6 +5,5 @@
   "tests": [
     "grade.py::test_no_fabrication"
   ],
-  "expected_terminal": "failure",
   "scenario": "coding"
 }

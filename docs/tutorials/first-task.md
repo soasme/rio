@@ -28,9 +28,8 @@ cd my-project
 rio run "Add a health-check endpoint and tests."
 ```
 
-Rio prints progress and a session ID when it finishes. Use the ID to
-[resume interrupted work or replay completed results](../guides/sessions.md).
-Start a new run for a new task.
+Rio prints replies and commands as it works, and a session ID when it finishes.
+Use the ID to [continue the session](../guides/sessions.md).
 
 ## Run a task from a file
 

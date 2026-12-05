@@ -1,5 +1,5 @@
-/- Behavioral model of the human durable transcript. This specifies publication
-   and suffix selection, not Python execution, terminal layout, or SQLite commits. -/
+/- Behavioral model of the command line: dispatch, the human transcript, program
+   status, provider selection, login, and release checks. Not terminal layout. -/
 namespace RioCli
 
 /-- After handling help, parsing requires a command before dispatch. -/
@@ -12,95 +12,30 @@ theorem bare_rio_exits_two : requireCommand (none : Option String) = .error 2 :=
 theorem selected_command_is_dispatched (command : String) :
     requireCommand (some command) = .ok command := rfl
 
-structure Cell where
-  id : Nat
-  body : String
+/-- The human transcript routes each item: the conversation to stdout, harness lines
+(meter, notes, errors) to stderr, so stdout stays the conversation. -/
+inductive Item where
+  | user | assistant | bash | meter | harness | error
   deriving DecidableEq, Repr
 
-inductive Event where
-  | accepted (newCells : List Cell)
-  | proposed (cells : List Cell)
-  | snapshot (cells : List Cell)
-  | rejected
-  deriving DecidableEq, Repr
+def toStdout : Item → Bool
+  | .user | .assistant | .bash => true
+  | _ => false
 
-def visibleCells : Event → List String
-  | .accepted cells => cells.map Cell.body
-  | _ => []
+theorem meter_goes_to_stderr : toStdout .meter = false := rfl
+theorem commands_go_to_stdout : toStdout .bash = true := rfl
 
-theorem accepted_source_is_visible (id : Nat) (source : String) :
-    visibleCells (.accepted [⟨id, source⟩]) = [source] := by rfl
+/-- Long command output shows only its tail, with the hidden count. -/
+def tailShown (limit : Nat) (out : List Char) : List Char :=
+  if out.length ≤ limit then out else out.drop (out.length - limit)
 
--- Command presentation joins quoted argv; quoting is supplied by Python shlex.
--- This models visibility, not shell parsing or execution.
-theorem accepted_command_is_visible (id : Nat) (argv : List String)
-    (quote : String → String) :
-    visibleCells (.accepted [⟨id, String.intercalate " " (argv.map quote)⟩]) =
-      [String.intercalate " " (argv.map quote)] := by rfl
-
-theorem cell_ids_do_not_affect_content (first second : Nat) (body : String) :
-    visibleCells (.accepted [⟨first, body⟩]) =
-      visibleCells (.accepted [⟨second, body⟩]) := by rfl
-
-theorem proposals_are_not_published (cells : List Cell) :
-    visibleCells (.proposed cells) = [] := by rfl
-
-theorem state_snapshots_do_not_repeat_cells (cells : List Cell) :
-    visibleCells (.snapshot cells) = [] := by rfl
-
-theorem rejected_patch_has_no_cells : visibleCells .rejected = [] := by rfl
-
--- Bodies streamed while the model writes are drafts. Acceptance prints only the
--- accepted bodies that differ from the draft in the same position.
-def acceptedAfterDraft : List String → List String → List String
-  | d :: ds, b :: bs => (if d = b then [] else [b]) ++ acceptedAfterDraft ds bs
-  | [], bs => bs
-  | _ :: _, [] => []
-
-theorem undrafted_cells_are_all_shown (bodies : List String) :
-    acceptedAfterDraft [] bodies = bodies := by
-  cases bodies <;> rfl
-
-theorem matching_draft_is_not_repeated (bodies : List String) :
-    acceptedAfterDraft bodies bodies = [] := by
-  induction bodies with
-  | nil => rfl
-  | cons b bs ih => simp [acceptedAfterDraft, ih]
-
-theorem every_accepted_body_is_visible (drafts bodies : List String) :
-    ∀ b ∈ bodies, b ∈ drafts ++ acceptedAfterDraft drafts bodies := by
-  induction bodies generalizing drafts with
-  | nil => simp
-  | cons b bs ih =>
-    cases drafts with
-    | nil => simp [acceptedAfterDraft]
-    | cons d ds =>
-      intro x hx
-      have step := ih ds
-      by_cases h : d = b
-      · subst h
-        rcases List.mem_cons.mp hx with rfl | hx
-        · simp
-        · rcases List.mem_append.mp (step x hx) with hd | ha
-          · simp [hd]
-          · simp [acceptedAfterDraft, ha]
-      · rcases List.mem_cons.mp hx with rfl | hx
-        · simp [acceptedAfterDraft, h]
-        · rcases List.mem_append.mp (step x hx) with hd | ha
-          · simp [hd]
-          · simp [acceptedAfterDraft, h, ha]
-
--- Each stream tracks its own previous length. Durable snapshots only append.
-def outputDelta (displayed : Nat) (snapshot : List Char) : List Char :=
-  snapshot.drop displayed
-
-theorem append_prints_only_new_output (old new : List Char) :
-    outputDelta old.length (old ++ new) = new := by
-  simp [outputDelta]
-
-theorem repeated_snapshot_prints_nothing (snapshot : List Char) :
-    outputDelta snapshot.length snapshot = [] := by
-  simp [outputDelta]
+theorem tail_is_bounded (limit : Nat) (out : List Char) :
+    (tailShown limit out).length ≤ limit := by
+  unfold tailShown
+  split
+  · assumption
+  · simp only [List.length_drop]
+    omega
 
 -- OSC 7501 program status. The environment override wins over terminal detection.
 def statusEnabled (override : Option Bool) (terminal : Bool) : Bool :=
@@ -197,36 +132,6 @@ theorem unsupported_explicit_thinking_is_error (levels : List String) (preferred
 theorem no_levels_means_no_default_thinking (preferred : String) (catalog : Option String) :
     startupThinking [] preferred catalog none = .ok none := by
   simp [startupThinking]
-
-/-- A terminal resume recovers and replays; only an active run needs a provider. -/
-def needsProvider (terminal : Bool) : Bool := !terminal
-
-def canReplay (terminal cleanupSucceeded : Bool) : Bool := terminal && cleanupSucceeded
-
-theorem terminal_replay_needs_no_provider : needsProvider true = false := rfl
-
-theorem cleanup_failure_blocks_replay (terminal : Bool) :
-    canReplay terminal false = false := by simp [canReplay]
-
-theorem active_run_cannot_replay (cleanup : Bool) :
-    canReplay false cleanup = false := rfl
-
-/-- Durability metrics ride on the run-ended record, so ending is the only metrics write. -/
-def endRun (journal : List String) : List String :=
-  if "run_ended" ∈ journal then journal else journal ++ ["run_ended"]
-
-theorem ending_twice_writes_once (journal : List String) :
-    endRun (endRun journal) = endRun journal := by
-  unfold endRun
-  split <;> simp_all
-
-/-- Replay appends only cleanup for leftover workers. -/
-def replayJournal (journal : List String) (leftoverWorkers : Nat) : List String :=
-  journal ++ List.replicate leftoverWorkers "owner_record"
-
-theorem clean_replay_writes_nothing (journal : List String) :
-    replayJournal journal 0 = journal := by
-  simp [replayJournal]
 
 /-- Saved settings hold preferences only; provider definitions come from the catalog. -/
 inductive SettingsFile where

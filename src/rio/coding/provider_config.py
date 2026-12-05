@@ -57,10 +57,9 @@ class CredentialReader(Protocol):
 
 
 DEFAULT_PROVIDER_NAME = "openai"
-# The durable runner owns retries for agent runs (``Limits.provider_attempts``),
-# journaling each failure and its backoff. Transport retries stay off here so one
-# turn does not multiply attempts; standalone ``rio.ai`` use keeps its defaults.
-AGENT_TRANSPORT_RETRIES = 0
+# The agent loop stops on a provider error, so the transport owns retries and
+# rides out transient failures with backoff before giving up.
+AGENT_TRANSPORT_RETRIES = 8
 DEFAULT_MODEL = "gpt-5.4"
 
 # Protocol defaults are provider-independent; catalog compat declares exceptions.

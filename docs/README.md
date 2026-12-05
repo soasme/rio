@@ -1,7 +1,7 @@
 # Rio documentation
 
-Rio is a one-shot coding agent. Give it a task, let it run, and inspect or
-resume its durable session when needed.
+Rio is a dead simple coding agent. It gives the model one `bash` tool and a
+context file the model edits, and runs until the model replies without a tool call.
 
 ## Tutorials
 
@@ -12,8 +12,7 @@ resume its durable session when needed.
 - [Configure providers and models](guides/providers.md)
 - [Use Rio as a library](guides/library-usage.md)
 - [Use a local llama-server model](guides/local-llama-server.md)
-- [Resume a session](guides/sessions.md)
-- [Use MCP tools](guides/mcp.md)
+- [Continue a session](guides/sessions.md)
 
 ## Reference
 
@@ -26,7 +25,6 @@ resume its durable session when needed.
 
 ## Packages
 
-- [rio.agent](../src/rio/agent/README.md): durable sessions and cell execution.
 - [rio.ai](../src/rio/ai/README.md): provider requests and response streams.
-- [rio.coding](../src/rio/coding/README.md): coding cells and service configuration.
+- [rio.coding](../src/rio/coding/README.md): providers, credentials, and project instructions.
 - [rio.cli](../src/rio/cli/README.md): task startup, resume, and command dispatch.

@@ -20,8 +20,8 @@ Saves credentials for a provider.
 
 ## `rio run`
 
-Executes a task in a durable session. A sole Markdown file is read as task
-text; otherwise the positional arguments are joined into the task.
+Runs a task until the model replies without a tool call. A sole Markdown file is
+read as task text; otherwise the positional arguments are joined into the task.
 Providers come from the configured catalog; each run selects one provider and model.
 
 | Option | Description |
@@ -31,19 +31,19 @@ Providers come from the configured catalog; each run selects one provider and mo
 | `--cwd PATH` | Project directory. |
 | `-t`, `--thinking LEVEL` | Reasoning-effort level. |
 | `--agents-md PATH` | Project instructions file. Defaults to `AGENTS.md` in the working directory when present. |
-| `-r`, `--resume SESSION_ID` | Resume a durable session. |
+| `-r`, `--resume SESSION_ID` | Continue a session. TASK, if given, becomes a new message. |
 | `--output human\|json` | Output format; defaults to `human`. |
 
-Omit TASK when resuming. Resume keeps the original goal, project instructions,
-and model configuration. An unfinished session needs its configured provider and
-project directory. A completed session cleans up recorded workers and replays its
-journal without provider setup or the original directory. Cleanup failures stop
-replay. See [sessions](https://github.com/soasme/rio/blob/main/docs/guides/sessions.md).
+A resumed session keeps its directory, provider, model, and thinking level
+unless options override them. A finished session needs a TASK to continue. See
+[sessions](https://github.com/soasme/rio/blob/main/docs/guides/sessions.md).
 
-`human` prints accepted content (notes, commands, Python source, and control reasons), execution output and
-outcomes, and the session ID. Cell labels and numbers are not displayed. Resume replays the committed
-transcript before showing new progress. See the [message design](https://github.com/soasme/rio/blob/main/docs/design/coding-tui-messages.md).
-`json` emits one JSON event per line and is intended for programmatic consumers.
+`human` prints the task, replies, and commands with their output to stdout, and
+meter lines and notes to stderr, followed by the session ID.
+`json` prints one transcript item per line with `session_id`, then a final
+`{"session_id": ..., "meta": ...}` line with the status, final reply, and meter.
+
+`rio run` exits 0 when the model finishes, and 1 on an error.
 
 `rio run` reports its status to the terminal with
 [OSC 7501](https://mitchellh.com/writing/program-status-osc7501) on stderr:
