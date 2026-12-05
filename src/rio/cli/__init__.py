@@ -3,17 +3,17 @@
 from __future__ import annotations
 
 import argparse
-import functools
+import os
+import subprocess
 import sys
+import uuid
 from collections.abc import Sequence
+from contextlib import suppress
 from pathlib import Path
 
-import anyio
-
-from rio.cli import run as run_module
+from rio import mcp
+from rio.agents import AGENTS, Launch, Run
 from rio.cli import status
-from rio.coding.auth_commands import login_provider
-from rio.coding.thinking import normalize_thinking_level
 from rio.version import current_version
 
 
@@ -21,46 +21,29 @@ def build_parser() -> argparse.ArgumentParser:
     """Build Rio's command-line parser."""
     parser = argparse.ArgumentParser(
         prog="rio",
-        description="Run autonomous coding tasks.",
-        formatter_class=argparse.RawDescriptionHelpFormatter,
+        description="Run coding tasks with an agent CLI and Rio's bash tool.",
     )
     commands = parser.add_subparsers(title="commands", metavar="COMMAND", required=True)
 
     run_parser = commands.add_parser(
-        "run", help="execute a task", description="Execute a task in a session."
+        "run", help="execute a task", description="Execute a task with an agent CLI."
     )
     run_parser.add_argument(
         "task", nargs="*", metavar="TASK", help="Task text or a Markdown task file."
     )
-    run_parser.add_argument("--provider", help="Provider name.")
-    run_parser.add_argument("-m", "--model", help="Model name.")
+    run_parser.add_argument(
+        "-a", "--agent", choices=list(AGENTS), default="claude", help="Agent CLI (default: claude)."
+    )
+    run_parser.add_argument("-m", "--model", help="Model name, passed to the agent CLI.")
     run_parser.add_argument("--cwd", type=Path, help="Working directory.")
-    run_parser.add_argument("-t", "--thinking", help="Reasoning effort level.")
-    run_parser.add_argument(
-        "--agents-md",
-        type=Path,
-        metavar="PATH",
-        help="Project instructions file (default: AGENTS.md in the working directory).",
-    )
-    run_parser.add_argument(
-        "-r", "--resume", help="Session ID to continue; TASK becomes a new message."
-    )
-    run_parser.add_argument(
-        "--output",
-        choices=("human", "json"),
-        default="human",
-        help="Output format (default: human).",
-    )
     run_parser.set_defaults(handler=_run, parser=run_parser)
 
-    login_parser = commands.add_parser(
-        "login",
-        help="log in to a provider",
-        description="Log in to a provider and save its credentials.",
+    mcp_parser = commands.add_parser(
+        "mcp", help="serve the bash tool over MCP", description="Serve the bash tool over stdio."
     )
-    login_parser.add_argument("provider", help="Provider name.")
-    login_parser.add_argument("--method", help="Authentication method.")
-    login_parser.set_defaults(handler=_login, parser=login_parser)
+    mcp_parser.add_argument("--cwd", type=Path, help="Working directory for commands.")
+    mcp_parser.add_argument("--out", type=Path, help="Directory for full command output.")
+    mcp_parser.set_defaults(handler=_mcp)
 
     version_parser = commands.add_parser("version", help="print the installed version")
     version_parser.set_defaults(handler=_version)
@@ -75,47 +58,62 @@ def app(argv: Sequence[str] | None = None) -> None:
 
 
 def _run(args: argparse.Namespace) -> None:
-    prompt = _resolve_task(args.task)
-    if not prompt and not args.resume:
+    task = _resolve_task(args.task)
+    if not task:
         args.parser.error("a task or Markdown task file is required")
+    cwd = (args.cwd or Path.cwd()).resolve()
+    if not cwd.is_dir():
+        print(f"rio: error: Working directory does not exist: {cwd}", file=sys.stderr)
+        raise SystemExit(1)
+    home = runs_dir() / uuid.uuid4().hex
+    home.mkdir(parents=True)
+    run = Run(task=task, cwd=cwd, home=home, model=args.model)
     status.report("working")
     try:
-        level = normalize_thinking_level(args.thinking) if args.thinking else None
-        succeeded, session_id = anyio.run(
-            functools.partial(
-                run_module.run_session,
-                prompt,
-                cwd=args.cwd,
-                provider_name=args.provider,
-                model=args.model,
-                thinking_level=level,
-                resume=args.resume,
-                output_mode=args.output,
-                agents_md=args.agents_md,
-            ),
-        )
-    except (ValueError, RuntimeError, OSError) as exc:
-        status.report("error")
-        print(f"rio: error: {exc}", file=sys.stderr)
-        raise SystemExit(1) from None
+        code = launch(AGENTS[args.agent](run), cwd)
     except KeyboardInterrupt:
         status.report("idle")
         raise SystemExit(130) from None
-    except BaseException:
+    except OSError as exc:
         status.report("error")
-        raise
-    status.report("done" if succeeded else "error")
-    if args.output == "human":
-        print(f"\nSession: {session_id}")
-    if not succeeded:
-        raise SystemExit(1)
+        print(f"rio: error: {exc}", file=sys.stderr)
+        raise SystemExit(1) from None
+    status.report("done" if code == 0 else "error")
+    print(f"Run: {home}", file=sys.stderr)
+    if code:
+        raise SystemExit(code)
 
 
-def _login(args: argparse.Namespace) -> None:
+def runs_dir() -> Path:
+    """Where each run keeps its command output and generated agent configuration."""
+    return Path.home() / ".rio" / "runs"
+
+
+def launch(spec: Launch, cwd: Path) -> int:
+    """Write the launch files, run the CLI, then restore whatever the files replaced."""
+    saved = {path: path.read_bytes() if path.exists() else None for path in spec.files}
     try:
-        print(anyio.run(functools.partial(login_provider, args.provider, method=args.method)))
-    except ValueError as exc:
-        args.parser.error(str(exc))
+        for path, text in spec.files.items():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
+        try:
+            return subprocess.run(spec.argv, cwd=cwd, env={**os.environ, **spec.env}).returncode
+        except FileNotFoundError:
+            raise OSError(f"{spec.argv[0]} is not installed or not on PATH") from None
+    finally:
+        for path, old in saved.items():
+            if old is None:
+                path.unlink(missing_ok=True)
+                with suppress(OSError):
+                    path.parent.rmdir()  # only if Rio's file was all it held
+            else:
+                path.write_bytes(old)
+
+
+def _mcp(args: argparse.Namespace) -> None:
+    cwd = (args.cwd or Path.cwd()).resolve()
+    out = args.out or runs_dir() / uuid.uuid4().hex / "out"
+    mcp.serve(mcp.Server(cwd, out.resolve()))
 
 
 def _version(args: argparse.Namespace) -> None:
@@ -138,4 +136,4 @@ def main() -> None:
     app(sys.argv[1:])
 
 
-__all__ = ["app", "build_parser", "main"]
+__all__ = ["app", "build_parser", "launch", "main"]

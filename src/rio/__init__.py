@@ -1,7 +1,7 @@
-"""Rio: a dead simple coding agent.
+"""Rio: run agent CLIs headless with one bash tool over MCP.
 
-- ``rio.ai`` sends one model request and returns the final message.
-- ``rio.agent`` runs the loop: one bash tool, an editable transcript, and a meter.
-- ``rio.coding`` provides model configuration, credentials, and project instructions.
-- ``rio.cli`` runs coding tasks.
+- ``rio.tools`` runs the bash tool.
+- ``rio.mcp`` serves it over stdio MCP.
+- ``rio.agents`` builds the headless command for each agent CLI.
+- ``rio.cli`` runs tasks and serves MCP.
 """

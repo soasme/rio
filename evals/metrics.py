@@ -2,47 +2,23 @@
 
 from __future__ import annotations
 
-import json
 import math
 import statistics
 from collections import Counter, defaultdict
+from pathlib import Path
+
+from rio.tools import MAX_OUTPUT_BYTES
 
 
-def trace_metrics(trace: str) -> dict:
-    """Measure one `rio run --output json` trace; the final meta line carries usage."""
-    items = []
-    for line in trace.splitlines():
-        try:
-            item = json.loads(line)
-        except (ValueError, TypeError):
-            continue
-        if isinstance(item, dict):
-            items.append(item)
-    meta = next((item["meta"] for item in reversed(items) if "meta" in item), None)
-    outputs = [str(item.get("output", "")) for item in items if "bash" in item]
+def run_metrics(runs: Path, max_output_bytes: int = MAX_OUTPUT_BYTES) -> dict:
+    """Count Rio bash calls from their output files; agent CLIs report usage themselves."""
+    outputs = sorted(runs.glob("*/out/*.txt"))
     return {
-        "model_turns": meta["turn"] if meta else 0,
         "executions": len(outputs),
-        "execution_errors": sum(
-            not output.rsplit("\n", 1)[-1].startswith("[exit 0,") for output in outputs
-        ),
-        "context_tokens": meta["context"] if meta else None,
-        "tokens": meta["input"] + meta["output"] if meta else None,
-        "terminal": meta["status"] if meta else None,
-        "provider_errors": sum("error" in item for item in items),
-        "truncated_observations": sum("bytes omitted; full output:" in o for o in outputs),
-        "dollars": meta["cost"] if meta and meta["cost"] > 0 else None,
-        "input_tokens": meta["input"] - meta["cached"] if meta else 0,
-        "cache_read_tokens": meta["cached"] if meta else 0,
-        "cache_write_tokens": 0,
+        "truncated_observations": sum(o.stat().st_size > max_output_bytes for o in outputs),
+        "tokens": None,
+        "dollars": None,
     }
-
-
-def cache_hit_rate(rows: list[dict]) -> float | None:
-    """Share of prompt tokens read from cache; None without reported prompt tokens."""
-    read = sum(r.get("cache_read_tokens", 0) for r in rows)
-    total = read + sum(r.get("input_tokens", 0) + r.get("cache_write_tokens", 0) for r in rows)
-    return read / total if total else None
 
 
 def wilson(passed: int, trials: int) -> list[float]:
@@ -71,7 +47,6 @@ def aggregate(results: list[dict]) -> dict:
         passed = sum(r["passed"] for r in rows)
         times = [r["seconds"] for r in rows if "seconds" in r]
         successful = [r["seconds"] for r in rows if r["passed"] and "seconds" in r]
-        turns = [r.get("model_turns", r.get("model_rounds", 0)) for r in rows]
         tokens = [r.get("tokens") for r in rows]
         dollars = [r.get("dollars") for r in rows]
         output[case] = {
@@ -82,9 +57,7 @@ def aggregate(results: list[dict]) -> dict:
             "median_seconds": statistics.median(times) if times else None,
             "p95_seconds": percentile(times, 0.95),
             "median_success_seconds": statistics.median(successful) if successful else None,
-            "median_model_turns": statistics.median(turns),
-            "median_context_tokens": statistics.median(r.get("context_tokens") or 0 for r in rows),
-            "cache_hit_rate": cache_hit_rate(rows),
+            "median_executions": statistics.median(r.get("executions", 0) for r in rows),
             "statuses": dict(
                 Counter(r.get("status", "passed" if r["passed"] else "incorrect") for r in rows)
             ),
@@ -107,14 +80,12 @@ def compare(baseline: dict, candidate: dict) -> dict:
     """Report each case separately. Never label a faster failed trial an improvement."""
     required = (
         "schema_version",
-        "provider",
+        "agent",
         "model",
-        "thinking",
         "timeout",
         "fixtures_sha256",
         "harness_sha256",
         "dependencies_sha256",
-        "endpoint_sha256",
         "platform",
         "python",
         "limits",

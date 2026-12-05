@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from evals.metrics import aggregate, compare, trace_metrics
+from evals.metrics import aggregate, compare, run_metrics
 from evals.run import environment, environment_changes
 from evals.sandbox import (
     Case,
@@ -29,8 +29,7 @@ def row(case: str, seconds: float, passed: bool = True) -> dict[str, Any]:
         "case": case,
         "seconds": seconds,
         "passed": passed,
-        "model_turns": 2,
-        "context_tokens": 100,
+        "executions": 2,
     }
 
 
@@ -44,14 +43,12 @@ def summary(*rows: dict[str, Any]) -> dict[str, Any]:
         "schema_version": 2,
         "complete": True,
         "valid": True,
-        "provider": "fake",
+        "agent": "claude",
         "model": "fake",
-        "thinking": None,
         "timeout": 600,
         "fixtures_sha256": "fixtures",
         "harness_sha256": "harness",
         "dependencies_sha256": "dependencies",
-        "endpoint_sha256": "endpoint",
         "platform": "fake",
         "python": "3.12",
         "limits": {},
@@ -76,7 +73,7 @@ def test_comparison_reports_all_four_cases_and_failed_speedup_is_not_a_win() -> 
     assert result["cases"]["004"]["successful_latency_ratio"] is None
 
 
-@pytest.mark.parametrize("field", ["provider", "model", "timeout"])
+@pytest.mark.parametrize("field", ["agent", "model", "timeout"])
 def test_comparison_rejects_different_settings(field: str) -> None:
     baseline, candidate = summary(row("001", 10)), summary(row("001", 5))
     candidate[field] = "changed"
@@ -91,40 +88,23 @@ def test_comparison_rejects_unmatched_cases_or_trials() -> None:
         compare(summary(row("001", 10)), summary(row("001", 5), row("001", 6)))
 
 
-def meta(**fields: Any) -> str:
-    base = {"status": "done", "turn": 2, "context": 50, "input": 100, "cached": 90}
-    return json.dumps({"meta": {**base, "output": 5, "cost": 0.0, **fields}})
+def outputs(runs: Path, *sizes: int) -> Path:
+    out = runs / "run" / "out"
+    out.mkdir(parents=True)
+    for n, size in enumerate(sizes, 1):
+        (out / f"{n:04d}.txt").write_bytes(b"x" * size)
+    return runs
 
 
-def test_unknown_cost_is_never_reported_as_zero() -> None:
-    assert trace_metrics("")["tokens"] is None
-    assert trace_metrics(meta())["dollars"] is None
-    assert trace_metrics(meta(cost=0.5))["dollars"] == 0.5
-    assert trace_metrics(meta())["tokens"] == 105
+def test_run_metrics_count_calls_and_truncation(tmp_path: Path) -> None:
+    metrics = run_metrics(outputs(tmp_path, 1, 5, 2), max_output_bytes=4)
+    assert (metrics["executions"], metrics["truncated_observations"]) == (3, 1)
 
 
-def test_prompt_tokens_are_split_by_cache_outcome() -> None:
-    metrics = trace_metrics(meta())
-    assert (metrics["input_tokens"], metrics["cache_read_tokens"]) == (10, 90)
-    assert aggregate([{**row("001", 10), **metrics}])["001"]["cache_hit_rate"] == 0.9
-    assert aggregate([row("001", 10)])["001"]["cache_hit_rate"] is None
-
-
-def test_trace_counts_turns_commands_and_truncation() -> None:
-    trace = "\n".join(
-        [
-            json.dumps({"bash": "ls", "output": "a\n[exit 0, 0.1s]"}),
-            json.dumps({"bash": "false", "output": "[exit 1, 0.1s]"}),
-            json.dumps(
-                {"bash": "cat", "output": "x\n[9 bytes omitted; full output: o]\n[exit 0, 1s]"}
-            ),
-            meta(),
-        ]
-    )
-    metrics = trace_metrics(trace)
-    assert (metrics["model_turns"], metrics["executions"]) == (2, 3)
-    assert (metrics["execution_errors"], metrics["truncated_observations"]) == (1, 1)
-    assert metrics["terminal"] == "done"
+def test_unknown_usage_is_never_reported_as_zero(tmp_path: Path) -> None:
+    metrics = run_metrics(tmp_path)
+    assert metrics["tokens"] is metrics["dollars"] is None
+    assert metrics["executions"] == 0
 
 
 def test_success_time_excludes_failed_attempts_but_latency_keeps_them() -> None:
@@ -154,7 +134,7 @@ def test_environment_changes_report_new_lockfiles_and_venv_upgrades(tmp_path: Pa
     }
 
 
-@pytest.mark.parametrize("field", ["harness_sha256", "dependencies_sha256", "thinking", "policy"])
+@pytest.mark.parametrize("field", ["harness_sha256", "dependencies_sha256", "agent", "policy"])
 def test_comparison_requires_complete_matching_metadata(field: str) -> None:
     baseline = summary(row("001", 10))
     candidate = summary(row("001", 10))
@@ -396,25 +376,44 @@ def test_executable_mode_change_is_part_of_submission(tmp_path: Path) -> None:
     assert check_submission(base, candidate, spec) == ["app.py"]
 
 
-def test_large_output_scenario_must_be_exercised() -> None:
+def test_large_output_scenario_must_be_exercised(tmp_path: Path) -> None:
     from evals.run import trial_status
     from evals.sandbox import GradeResult
 
     spec = Case(category="runtime", editable=[], tests=["test"], scenario="large_output")
     process = ProcessResult(returncode=0, seconds=1)
     graded = GradeResult(status="passed", process=process)
-    metrics = trace_metrics(meta())
+    metrics = run_metrics(tmp_path)
     assert trial_status(spec, process, metrics, graded) == "agent_failure"
     assert trial_status(spec, process, {**metrics, "truncated_observations": 1}, graded) == "passed"
 
 
-def test_provider_error_is_reported_as_provider_error() -> None:
+def test_agent_exit_failure_never_passes(tmp_path: Path) -> None:
     from evals.run import trial_status
     from evals.sandbox import GradeResult
 
-    metrics = trace_metrics("\n".join([json.dumps({"error": "boom"}), meta(status="error")]))
     spec = Case(category="coding", editable=[], tests=["test"])
     process = ProcessResult(returncode=1, seconds=1)
     grade = GradeResult(status="passed", process=process)
-    assert trial_status(spec, process, metrics, grade) == "provider_error"
-    assert trial_status(spec, process, trace_metrics(meta()), grade) == "agent_failure"
+    assert trial_status(spec, process, run_metrics(tmp_path), grade) == "agent_failure"
+
+
+def test_trial_home_copies_only_the_agent_login(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from evals.run import trial_home
+
+    home = tmp_path / "home"
+    (home / ".codex").mkdir(parents=True)
+    (home / ".codex" / "auth.json").write_text("token")
+    (home / ".codex" / "history.jsonl").write_text("private")
+    (home / ".claude.json").write_text("other")
+    monkeypatch.setattr(Path, "home", lambda: home)
+    for name in ("ANTHROPIC_API_KEY", "CODEX_API_KEY", "GEMINI_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("OPENAI_API_KEY", "key")
+    env = trial_home(tmp_path / "trial", "codex")
+    assert env == {"HOME": "/root", "OPENAI_API_KEY": "key"}
+    assert (tmp_path / "trial" / ".codex" / "auth.json").read_text() == "token"
+    assert not (tmp_path / "trial" / ".codex" / "history.jsonl").exists()
+    assert not (tmp_path / "trial" / ".claude.json").exists()

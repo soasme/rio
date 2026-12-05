@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prepare a release by updating the changelog, version, lockfile, and bundled models."""
+"""Prepare a release by updating the changelog, version, and lockfile."""
 
 from __future__ import annotations
 
@@ -16,7 +16,6 @@ RELEASE_FILES = (
     "CHANGELOG.md",
     "pyproject.toml",
     "uv.lock",
-    "src/rio/coding/data/models-dev-catalog.json",
 )
 
 
@@ -104,7 +103,7 @@ def update_changelog(path: Path, version: str, entries: list[str]) -> None:
     path.write_text(f"# {version}\n\n{entries_text}\n\n{content}", encoding="utf-8")
 
 
-def prepare_release(root: Path, part: str, *, refresh_models: bool = True) -> str:
+def prepare_release(root: Path, part: str) -> str:
     version = bumped_version(root / "pyproject.toml", part)
     release_commit = latest_release_commit(root)
     entries = changelog_entries(root, release_commit)
@@ -115,10 +114,6 @@ def prepare_release(root: Path, part: str, *, refresh_models: bool = True) -> st
     update_pyproject(root / "pyproject.toml", version)
     run_checked("uv", "lock", cwd=root)
     run_checked("uv", "sync", "--locked", "--dev", cwd=root)
-    if refresh_models:
-        run_checked(
-            "uv", "run", "--no-sync", "python", "scripts/vendor_bundled_models.py", cwd=root
-        )
     run_checked("uv", "run", "--no-sync", "ruff", "check", ".", cwd=root)
     run_checked("uv", "run", "--no-sync", "mypy", cwd=root)
     run_checked("uv", "run", "--no-sync", "pytest", cwd=root)
@@ -157,12 +152,6 @@ def main() -> None:
         action="store_true",
         help="commit, tag, and push the planned release",
     )
-    parser.add_argument(
-        "--refresh-models",
-        action=argparse.BooleanOptionalAction,
-        default=True,
-        help="refresh the bundled model catalog before verification (default: enabled)",
-    )
     args = parser.parse_args()
 
     root = repository_root()
@@ -170,7 +159,7 @@ def main() -> None:
         clone = Path(temporary_directory) / "rio"
         run_checked("git", "clone", "--quiet", origin_url(root), str(clone), cwd=root)
         run_checked("git", "checkout", args.commit, cwd=clone)
-        version = prepare_release(clone, args.part, refresh_models=args.refresh_models)
+        version = prepare_release(clone, args.part)
         print_plan(clone)
         if args.yes:
             commit_release(clone, version)

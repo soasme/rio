@@ -1,75 +1,49 @@
 # Architecture
 
-Rio leaves the decisions to the model. It gives the model a short runtime
-description, one `bash` tool, a transcript file it can edit, and a meter. The
-design follows [Freehand](https://microsoft.github.io/FreeHand/).
-
-## Packages
-
-| Package | Job |
-| --- | --- |
-| `rio.ai` | Send one request to a model provider and return the final message. |
-| `rio.agent` | The loop: call the model, run its commands, save the transcript. |
-| `rio.coding` | Configure providers, models, credentials, and project instructions. |
-| `rio.cli` | Parse commands, start or continue a session, and print items. |
-
-## The loop
+Rio follows [Freehand](https://microsoft.github.io/FreeHand/): give a frontier model
+a short runtime description and one shell tool, and leave the decisions to it.
+Rio does not call models itself. Each agent CLI keeps its own harness, login and
+model client; Rio only shapes what the model sees and provides the tool.
 
 ```mermaid
 flowchart LR
-    T[transcript.json] --> M[Model]
-    M -->|bash calls| B[Run commands]
-    B -->|output and meter| T
-    M -->|reply, no call| D[Done]
+    R[rio run] -->|headless argv, prompt, MCP config| A[Agent CLI]
+    A -->|tools/call bash| M[rio mcp]
+    M -->|process group, timeout| S[bash]
+    M -->|full output| O[run dir/out]
 ```
 
-Each turn:
+## Modules
 
-1. Load `transcript.json`. If the model edited it, the edited version is sent.
-2. Send the transcript as one cached user message, one text block per item.
-3. Run each `bash` call in its own process group in the working directory.
-4. Append the reply, each command with its output, and a meter line. Save.
-5. A reply without a tool call ends the run. A reply cut off at the output token
-   limit does not; the model gets another turn.
-
-The model chooses each command's timeout (`timeout_s`, default 120 seconds, at
-most one day) and can start long jobs detached with `nohup`. Output above 40,000
-bytes shows its head and tail; the full output stays in `out/` in the session
-directory.
-
-## What the model sees
-
-The system prompt describes the runtime in about 200 words. It has no rules about
-how to approach the task. Project instructions (`AGENTS.md`) follow it.
-
-The transcript is a JSON array of items:
-
-| Item | Meaning |
+| Module | Job |
 | --- | --- |
-| `{"user": ...}` | The task, or a message added on resume. |
-| `{"assistant": ...}` | The model's text. |
-| `{"bash": ..., "timeout_s": ..., "output": ...}` | One command and its result, ending in `[exit N, Ts]` or `[killed after Ns timeout]`. |
-| `{"meter": ...}` | Turn number, context size, tokens, cost, and elapsed time. |
-| `{"harness": ...}` | A note from the loop, such as a broken transcript edit. |
+| `rio.tools` | Run one bash command: model-chosen timeout, process-group kill, bounded output. |
+| `rio.mcp` | Serve `bash` over stdio MCP (newline-delimited JSON-RPC). |
+| `rio.agents` | Build the headless command, environment, and config files for each CLI. |
+| `rio.cli` | `rio run`, `rio mcp`, `rio version`. |
 
-The model manages its own context: it can remove, shorten, or reorganize items
-by writing the file. An edit that is not a JSON array of objects is ignored and
-reported. Items added during the current turn follow the edited ones.
+## Per agent
 
-## Sessions
+| Agent | Headless | Prompt | Built-in tools | Rio's tool |
+| --- | --- | --- | --- | --- |
+| `claude` | `-p` | `--system-prompt` | off (`--tools ""`) | `--mcp-config`, `--strict-mcp-config`, `--allowedTools mcp__rio__bash` |
+| `codex` | `exec`, approvals and sandbox bypassed | `developer_instructions` | shell off (`features.shell_tool`, `features.unified_exec`) | `-c mcp_servers.rio.*` |
+| `gemini` | `--prompt`, `--yolo`, `--skip-trust` | `GEMINI_SYSTEM_MD` | excluded in settings | settings file via `GEMINI_CLI_SYSTEM_SETTINGS_PATH` |
+| `agy` | `-p`, `--dangerously-skip-permissions` | prepended to the task | kept | `.agents/mcp_config.json` in the workspace |
 
-A session is a directory under `~/.rio/sessions/SESSION_ID/`:
+Each CLI's MCP tool timeout is raised to one day, so the model's `timeout_s` decides.
 
-| File | Content |
-| --- | --- |
-| `transcript.json` | The editable context. |
-| `meta.json` | Working directory, provider, model, status, final reply, and meter. |
-| `out/` | Full output of each command. |
+For `agy`, Rio writes `.agents/mcp_config.json` for the run and restores the
+previous file (or removes its own) when the CLI exits. Gemini's system settings
+file replaces any admin system settings for that run.
 
-Provider errors are retried with backoff inside `rio.ai`. An error that remains
-stops the run with status `error`; resume continues it.
+## Runs
+
+Each run gets `~/.rio/runs/RUN_ID/`. `out/` holds the full output of each bash
+call, numbered in call order; generated settings and prompt files sit beside it.
+Conversation history, resume and usage belong to the agent CLI.
 
 ## Safety
 
-Rio has no sandbox and no approval prompt. Commands run with your permissions.
-Run Rio in a container or VM for code you do not trust.
+Rio has no sandbox and turns off approval prompts. Commands run with your
+permissions. Run Rio in a container or VM for code you do not trust.

@@ -1,18 +1,15 @@
 [project]
 name = "rio"
 version = "0.10.0"
-description = "A dead simple coding agent: one bash tool and a context the model edits."
+description = "Run agent CLIs (Claude Code, Codex, Gemini, Antigravity) with one bash tool over MCP."
 readme = "README.md"
 authors = [
     { name = "Ju Lin", email = "soasme@gmail.com" }
 ]
 requires-python = ">=3.12"
 license = "MIT"
-license-files = ["LICENSE", "NOTICE"]
+license-files = ["LICENSE"]
 dependencies = [
-    "anyio>=4.0",
-    "httpx[socks]>=0.27",
-    "packaging>=24.0",
     "pydantic>=2.11",
 ]
 
@@ -33,7 +30,6 @@ packages = ["src/rio"]
 testpaths = ["tests"]
 pythonpath = ["."]
 addopts = "-ra"
-asyncio_mode = "auto"
 
 [tool.ruff]
 line-length = 100
@@ -66,7 +62,6 @@ dev = [
     "mypy>=2.4.0",
     "psutil>=7.0",
     "pytest>=8.0",
-    "pytest-asyncio>=0.24",
     "ruff>=0.5",
     "types-psutil>=7.2.2.20260906",
 ]

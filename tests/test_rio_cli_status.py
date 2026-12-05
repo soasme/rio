@@ -2,15 +2,14 @@
 
 from __future__ import annotations
 
-import importlib
 import io
+from pathlib import Path
 from typing import Any
 
 import pytest
 
+import rio.cli
 from rio.cli import app, status
-
-run_module = importlib.import_module("rio.cli.run")
 
 
 class Tty(io.StringIO):
@@ -55,58 +54,42 @@ def test_report_writes_osc_7501(monkeypatch: pytest.MonkeyPatch) -> None:
     assert stream.getvalue() == osc("working")
 
 
-@pytest.mark.parametrize(
-    ("result", "final", "code"),
-    [((True, "s"), "done", None), ((False, "s"), "error", 1)],
-)
+@pytest.mark.parametrize(("code", "final"), [(0, "done"), (3, "error")])
 def test_run_reports_working_then_outcome(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
-    result: tuple[bool, str],
+    tmp_path: Path,
+    code: int,
     final: str,
-    code: int | None,
 ) -> None:
-    async def fake_run(*args: Any, **kwargs: Any) -> tuple[bool, str]:
-        return result
-
     monkeypatch.setenv("RIO_PROGRAM_STATUS", "1")
-    monkeypatch.setattr(run_module, "run_session", fake_run)
-    if code is None:
+    monkeypatch.setattr(rio.cli, "runs_dir", lambda: tmp_path)
+    monkeypatch.setattr(rio.cli, "launch", lambda spec, cwd: code)
+    if code == 0:
         app(["run", "do it"])
     else:
-        with pytest.raises(SystemExit):
+        with pytest.raises(SystemExit) as raised:
             app(["run", "do it"])
-    assert capsys.readouterr().err == osc("working") + osc(final)
+        assert raised.value.code == code
+    err = capsys.readouterr().err
+    assert err.startswith(osc("working") + osc(final) + "Run: ")
 
 
-@pytest.mark.parametrize(("error", "final"), [(KeyboardInterrupt, "idle"), (RuntimeError, "error")])
+@pytest.mark.parametrize(("error", "final"), [(KeyboardInterrupt, "idle"), (OSError, "error")])
 def test_run_reports_interrupt_and_failure(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
-    error: Exception,
+    tmp_path: Path,
+    error: type[BaseException],
     final: str,
 ) -> None:
-    async def fake_run(*args: Any, **kwargs: Any) -> tuple[bool, str]:
+    def fail(*args: Any) -> int:
         raise error
 
     monkeypatch.setenv("RIO_PROGRAM_STATUS", "1")
-    monkeypatch.setattr(run_module, "run_session", fake_run)
+    monkeypatch.setattr(rio.cli, "runs_dir", lambda: tmp_path)
+    monkeypatch.setattr(rio.cli, "launch", fail)
     with pytest.raises(SystemExit) as raised:
         app(["run", "do it"])
     assert raised.value.code == (130 if error is KeyboardInterrupt else 1)
-    expected = osc("working") + osc(final)
-    if error is RuntimeError:
-        expected += "rio: error: \n"
-    assert capsys.readouterr().err == expected
-
-
-def test_json_stdout_stays_clean(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    async def fake_run(*args: Any, **kwargs: Any) -> tuple[bool, str]:
-        return True, "s"
-
-    monkeypatch.setenv("RIO_PROGRAM_STATUS", "1")
-    monkeypatch.setattr(run_module, "run_session", fake_run)
-    app(["run", "--output", "json", "do it"])
-    assert "\x1b]7501" not in capsys.readouterr().out
+    assert capsys.readouterr().err.startswith(osc("working") + osc(final))

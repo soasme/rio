@@ -12,4 +12,3 @@
 * When adding parameters, ensure API's simplicity and Orthogonality.
 * When writing issues, follow the templates under `.github/ISSUE_TEMPLATE/`.
 * To bump a version, run `python3 scripts/bumpversion.py [major|minor|patch] -y`.
-* To update vendor bundled models, run `scripts/vendor_bundled_models.py` and send a PR for the code change.

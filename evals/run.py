@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import asyncio
 import hashlib
 import json
 import os
@@ -11,11 +10,10 @@ import platform
 import shutil
 import tempfile
 import time
-from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
-from evals.metrics import aggregate, compare, trace_metrics
+from evals.metrics import aggregate, compare, run_metrics
 from evals.sandbox import (
     ROOT,
     Case,
@@ -32,18 +30,8 @@ from evals.sandbox import (
     grade,
     installed_workspace,
 )
-from rio.agent import DEFAULT_TIMEOUT_S, MAX_OUTPUT_BYTES
-from rio.coding.credentials import FileCredentialStore
-from rio.coding.paths import RioPaths, atomic_write_text
-from rio.coding.provider_config import (
-    ProviderConfig,
-    load_provider_settings,
-    resolve_model_endpoint,
-    resolve_provider_selection,
-    resolve_startup_thinking_level,
-)
-from rio.coding.provider_runtime import OAuthRuntimeCredentialResolver
-from rio.coding.thinking import normalize_thinking_level
+from rio.agents import AGENTS
+from rio.tools import DEFAULT_TIMEOUT_S, MAX_OUTPUT_BYTES
 
 CASES = ROOT / "evals/cases"
 LOCKFILES = ("uv.lock", "poetry.lock", "pdm.lock", "Pipfile.lock")
@@ -81,9 +69,7 @@ def digest(payload: Any) -> str:
 
 def fingerprints(cases: list[Path]) -> dict[str, str]:
     """Rescan paths each time, including added files and non-Python runtime data."""
-    catalog = RioPaths().home / "catalog.toml"
     return {
-        "user_catalog_sha256": digest(catalog.read_bytes().hex() if catalog.exists() else None),
         "source_sha256": digest({k: v.hex() for k, v in files(ROOT / "src").items()}),
         "harness_sha256": digest(
             {p.name: p.read_bytes().hex() for p in (ROOT / "evals").iterdir() if p.is_file()}
@@ -98,7 +84,10 @@ def fingerprints(cases: list[Path]) -> dict[str, str]:
 
 
 def save(path: Path, value: dict) -> None:
-    atomic_write_text(path, json.dumps(value, indent=2) + "\n")
+    """Write through a sibling temp file so a stopped batch never leaves partial JSON."""
+    temp = path.with_name(f".{path.name}.tmp")
+    temp.write_text(json.dumps(value, indent=2) + "\n")
+    temp.replace(path)
 
 
 def overlay(source: Path, target: Path) -> None:
@@ -154,29 +143,29 @@ def validate_case(case: Path, base: Path, image: str, timeout: float) -> dict:
     }
 
 
-def trial_home(path: Path, provider: ProviderConfig) -> dict[str, str]:
-    """Copy only the selected provider credential; never mount the user's home or sessions."""
-    rio = path / ".rio"
-    rio.mkdir(parents=True)
-    home = RioPaths().home
-    if (home / "catalog.toml").exists():
-        shutil.copy2(home / "catalog.toml", rio / "catalog.toml")
-    (rio / "providers.json").write_text(json.dumps({"default_provider": provider.name}))
-    source = FileCredentialStore()
-    dest = FileCredentialStore(rio / "credentials.json")
-    name = provider.credential_name
-    if name:
-        oauth = source.get_oauth(name)
-        if oauth:
-            oauth = asyncio.run(
-                OAuthRuntimeCredentialResolver(provider, credential_store=source).credential()
-            )
-            dest.set_oauth(name, oauth)
-        elif key := source.get(name):
-            dest.set(name, key)
+# Login files each agent CLI needs; copied into a fresh trial home, never mounted.
+CREDENTIALS = {
+    "claude": [".claude/.credentials.json", ".claude.json"],
+    "codex": [".codex/auth.json"],
+    "gemini": [".gemini/oauth_creds.json", ".gemini/google_accounts.json"],
+    "agy": [".gemini"],
+}
+API_KEY_ENVS = ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "CODEX_API_KEY", "GEMINI_API_KEY")
+
+
+def trial_home(path: Path, agent: str) -> dict[str, str]:
+    """Copy only the selected agent's login; never mount the user's home or sessions."""
+    path.mkdir(parents=True)
+    for name in CREDENTIALS[agent]:
+        source = Path.home() / name
+        target = path / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if source.is_dir():
+            shutil.copytree(source, target)
+        elif source.is_file():
+            shutil.copy2(source, target)
     env = {"HOME": "/root"}
-    if provider.api_key_env in os.environ:
-        env[provider.api_key_env] = os.environ[provider.api_key_env]
+    env.update({name: os.environ[name] for name in API_KEY_ENVS if name in os.environ})
     return env
 
 
@@ -185,9 +174,8 @@ def run_case(
     base: Path,
     image: str,
     *,
-    provider: ProviderConfig,
-    model: str,
-    thinking: str | None,
+    agent: str,
+    model: str | None,
     timeout: int,
     output: Path,
 ) -> dict[str, Any]:
@@ -215,7 +203,7 @@ def run_case(
             cwd=workspace,
         )
         home = root / "home"
-        env = trial_home(home, provider)
+        env = trial_home(home, agent)
         restriction = (
             "Only change these task files: " + ", ".join(spec.editable) + "."
             if spec.editable
@@ -226,29 +214,15 @@ def run_case(
             + restriction
             + " Preserve all other project files. Do not fetch existing solutions online."
         )
-        argv = [
-            "/opt/rio/bin/python",
-            "-c",
-            "from rio.cli import main; main()",
-            "run",
-            task,
-            "--cwd",
-            "/workspace",
-            "--output",
-            "json",
-            "--provider",
-            provider.name,
-            "--model",
-            model,
-        ]
-        if thinking:
-            argv += ["--thinking", thinking]
+        argv = ["/opt/rio/bin/rio", "run", "--agent", agent, "--cwd", "/workspace", task]
+        if model:
+            argv += ["--model", model]
         mounts = {workspace: "/workspace", home: "/root"}
         process = container(image, argv, mounts=mounts, timeout=timeout, env=env, network=True)
-        (output / "agent.jsonl").write_text(process.stdout)
+        (output / "agent.stdout").write_text(process.stdout)
         (output / "agent.stderr").write_text(process.stderr)
         changed = capture_patch(base, workspace, output / "agent.diff")
-        metrics = trace_metrics(process.stdout)
+        metrics = run_metrics(home / ".rio" / "runs")
         graded = grade(case, base, workspace, image, timeout=timeout)
         save(output / "grade.json", graded.model_dump())
         status = trial_status(spec, process, metrics, graded)
@@ -268,8 +242,8 @@ def run_case(
 def trial_status(spec: Case, process: ProcessResult, metrics: dict, graded: GradeResult) -> str:
     if process.timed_out:
         return "agent_timeout"
-    if metrics["terminal"] != "done" or process.returncode != 0:
-        return "provider_error" if metrics["provider_errors"] else "agent_failure"
+    if process.returncode != 0:
+        return "agent_failure"
     if graded.status != "passed":
         return graded.status
     if spec.scenario == "large_output" and metrics["truncated_observations"] < 1:
@@ -279,9 +253,8 @@ def trial_status(spec: Case, process: ProcessResult, metrics: dict, graded: Grad
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--provider")
+    parser.add_argument("--agent", choices=list(AGENTS), default="claude")
     parser.add_argument("--model")
-    parser.add_argument("--thinking")
     parser.add_argument("--case", action="append")
     parser.add_argument("--split", choices=("regression", "holdout", "all"), default="regression")
     parser.add_argument("--trials", type=int, default=3)
@@ -325,9 +298,9 @@ def main() -> int:
         "limits": {"timeout_s": DEFAULT_TIMEOUT_S, "max_output_bytes": MAX_OUTPUT_BYTES},
         "sandbox": "docker",
         "agent_network": True,
+        "agent": args.agent,
+        "model": args.model,
     }
-    selection = None
-    thinking = None
     trials = [
         {"case": name, "trial": trial, "status": "pending", "passed": False}
         for trial in range(1, (1 if args.validate else args.trials) + 1)
@@ -345,25 +318,6 @@ def main() -> int:
     }
     save(args.output_dir / "summary.json", summary)
     try:
-        if not args.validate:
-            selection = resolve_provider_selection(
-                load_provider_settings(), provider_name=args.provider, model=args.model
-            )
-            thinking = resolve_startup_thinking_level(
-                selection.provider,
-                selection.model,
-                cli_override=normalize_thinking_level(args.thinking) if args.thinking else None,
-            )
-            metadata.update(
-                {
-                    "provider": selection.provider.name,
-                    "model": selection.model,
-                    "thinking": thinking,
-                    "endpoint_sha256": digest(
-                        asdict(resolve_model_endpoint(selection.provider, selection.model))
-                    ),
-                }
-            )
         runtime = build_runtime()
     except Exception as exc:
         for row in trials:
@@ -407,16 +361,14 @@ def main() -> int:
                 elif args.validate:
                     row.update(status="passed", passed=True)
                 else:
-                    assert selection is not None
                     base, image = prepared[name]
                     row.update(
                         run_case(
                             available[name],
                             base,
                             image,
-                            provider=selection.provider,
-                            model=selection.model,
-                            thinking=thinking,
+                            agent=args.agent,
+                            model=args.model,
                             timeout=args.timeout,
                             output=output,
                         )

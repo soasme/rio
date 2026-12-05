@@ -1,0 +1,142 @@
+"""Agent CLIs launch headless with Rio's prompt and its bash tool over MCP."""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+from rio.agents import AGENTS, GEMINI_BUILTINS, Launch, Run
+from rio.cli import _resolve_task, app, launch
+from rio.tools import MAX_TIMEOUT_S
+
+
+def run(tmp_path: Path, model: str | None = None) -> Run:
+    return Run(task="fix it", cwd=tmp_path / "project", home=tmp_path / "run", model=model)
+
+
+def test_server_runs_rio_mcp_for_the_run(tmp_path: Path) -> None:
+    server = run(tmp_path).server
+    args = server["args"]
+    assert isinstance(args, list)
+    assert args[-5:] == [
+        "mcp",
+        "--cwd",
+        str(tmp_path / "project"),
+        "--out",
+        str(tmp_path / "run/out"),
+    ]
+    assert str(server["command"]).startswith(str(Path(sys.executable).parent))
+
+
+def test_prompt_names_the_working_directory(tmp_path: Path) -> None:
+    system = run(tmp_path).system
+    assert f"The working directory is {tmp_path / 'project'}." in system
+    assert "reply without calling a tool" in system
+
+
+def test_claude_uses_only_rio_bash(tmp_path: Path) -> None:
+    spec = AGENTS["claude"](run(tmp_path, model="opus"))
+    argv = spec.argv
+    assert argv[:3] == ["claude", "-p", "fix it"]
+    assert argv[argv.index("--system-prompt") + 1] == run(tmp_path).system
+    assert argv[argv.index("--tools") + 1] == ""
+    config = json.loads(argv[argv.index("--mcp-config") + 1])
+    assert config == {"mcpServers": {"rio": run(tmp_path).server}}
+    assert "--strict-mcp-config" in argv
+    assert argv[argv.index("--model") + 1] == "opus"
+    assert argv[-2:] == ["--allowedTools", "mcp__rio__bash"]
+    assert spec.env == {"MCP_TOOL_TIMEOUT": str(MAX_TIMEOUT_S * 1000)}
+
+
+def test_codex_turns_off_its_shell_and_adds_rio(tmp_path: Path) -> None:
+    argv = AGENTS["codex"](run(tmp_path)).argv
+    assert argv[:2] == ["codex", "exec"]
+    configs = [argv[i + 1] for i, arg in enumerate(argv) if arg == "-c"]
+    assert "features.shell_tool=false" in configs
+    assert f"mcp_servers.rio.tool_timeout_sec={MAX_TIMEOUT_S}" in configs
+    assert f"developer_instructions={json.dumps(run(tmp_path).system)}" in configs
+    assert argv[-2:] == ["--", "fix it"]
+    assert "-m" not in argv
+
+
+def test_gemini_settings_and_system_prompt_are_run_files(tmp_path: Path) -> None:
+    spec = AGENTS["gemini"](run(tmp_path))
+    settings = Path(spec.env["GEMINI_CLI_SYSTEM_SETTINGS_PATH"])
+    system = Path(spec.env["GEMINI_SYSTEM_MD"])
+    assert settings.parent == system.parent == tmp_path / "run"
+    config = json.loads(spec.files[settings])
+    assert config["mcpServers"]["rio"]["trust"] is True
+    assert config["tools"]["exclude"] == GEMINI_BUILTINS
+    assert spec.files[system] == run(tmp_path).system
+    assert spec.argv == ["gemini", "--yolo", "--skip-trust", "--prompt=fix it"]
+
+
+def test_agy_adds_rio_to_the_workspace_mcp_config(tmp_path: Path) -> None:
+    spec = AGENTS["agy"](run(tmp_path))
+    config = tmp_path / "project/.agents/mcp_config.json"
+    assert json.loads(spec.files[config]) == {"mcpServers": {"rio": run(tmp_path).server}}
+    assert spec.argv[:2] == ["agy", "-p"]
+    assert spec.argv[2].endswith("\nfix it")
+    assert "--dangerously-skip-permissions" in spec.argv
+
+
+def test_launch_restores_replaced_files_and_removes_new_ones(tmp_path: Path) -> None:
+    existing = tmp_path / "existing.json"
+    existing.write_text("mine")
+    created = tmp_path / ".agents" / "mcp_config.json"
+    script = f"cat {existing} {created} > {tmp_path / 'seen'}; exit 4"
+    spec = Launch(argv=["bash", "-c", script], files={existing: "rio", created: "new"})
+    assert launch(spec, tmp_path) == 4
+    assert (tmp_path / "seen").read_text() == "rionew"
+    assert existing.read_text() == "mine"
+    assert not created.parent.exists()
+
+
+def test_launch_passes_env(tmp_path: Path) -> None:
+    spec = Launch(argv=["bash", "-c", f"echo $RIO_X > {tmp_path / 'x'}"], env={"RIO_X": "1"})
+    assert launch(spec, tmp_path) == 0
+    assert (tmp_path / "x").read_text() == "1\n"
+
+
+def test_missing_cli_is_reported(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("PATH", str(tmp_path))
+    monkeypatch.setenv("RIO_PROGRAM_STATUS", "0")
+    with pytest.raises(SystemExit) as raised:
+        app(["run", "--agent", "codex", "--cwd", str(tmp_path), "task"])
+    assert raised.value.code == 1
+    assert capsys.readouterr().err == "rio: error: codex is not installed or not on PATH\n"
+
+
+def test_cli_requires_a_task() -> None:
+    with pytest.raises(SystemExit) as error:
+        app(["run"])
+    assert error.value.code == 2
+
+
+def test_unknown_agent_is_rejected() -> None:
+    with pytest.raises(SystemExit) as error:
+        app(["run", "--agent", "cursor", "task"])
+    assert error.value.code == 2
+
+
+def test_markdown_task_file_is_expanded(tmp_path: Path) -> None:
+    task_file = tmp_path / "task.md"
+    task_file.write_text("fix the parser", encoding="utf-8")
+    assert _resolve_task([str(task_file)]) == "fix the parser"
+
+
+def test_long_task_is_not_treated_as_a_file() -> None:
+    task = "Fix README.md " + "x" * 300 + " README.md"
+    assert _resolve_task([task]) == task
+
+
+def test_bare_rio_requires_a_command(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as error:
+        app([])
+    assert error.value.code == 2

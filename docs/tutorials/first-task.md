@@ -8,16 +8,15 @@ This tutorial runs Rio against a small task in a project directory.
 uv tool install rio
 ```
 
-## Log in to a provider
+## Install an agent CLI
 
-Choose a provider supported by your configuration, then save its credentials:
+Rio runs an agent CLI you already use. Install one and log in with it, for example
+Claude Code:
 
 ```bash
-rio login anthropic
+npm install -g @anthropic-ai/claude-code
+claude
 ```
-
-Use `rio login PROVIDER --method METHOD` when the provider offers more than
-one authentication method.
 
 ## Run a task
 
@@ -28,8 +27,9 @@ cd my-project
 rio run "Add a health-check endpoint and tests."
 ```
 
-Rio prints replies and commands as it works, and a session ID when it finishes.
-Use the ID to [continue the session](../guides/sessions.md).
+The agent CLI prints its progress. Rio then prints the run directory, which keeps
+the full output of every command. Pick another CLI with `--agent codex`,
+`--agent gemini` or `--agent agy`.
 
 ## Run a task from a file
 

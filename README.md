@@ -1,13 +1,17 @@
 # rio
 
-Rio is a dead simple, autonomous coding agent, based on
-[Freehand](https://microsoft.github.io/FreeHand/): give the model a shell, its own
-memory, and a meter, and let it decide everything else.
-Start a task and Rio runs until the model replies without a tool call.
+Rio runs coding agents the [Freehand](https://microsoft.github.io/FreeHand/) way:
+give the model a shell and let it decide everything else.
+
+Rio has no model client and handles no tokens. It starts an agent CLI you already
+use and are logged in to (Claude Code, Codex, Gemini CLI or Antigravity), in headless
+mode, with its own harness. Rio replaces the system prompt where the CLI allows it,
+turns off built-in tools where it can, and gives the model one tool over MCP:
+`bash`, served by `rio mcp`.
 
 ## Getting Started
 
-Install via `uv`:
+Install via `uv`, and install and log in to at least one agent CLI:
 
 ```bash
 uv tool install rio
@@ -15,51 +19,32 @@ uv tool install rio
 
 ## Usage
 
-Login to your preferred providers:
-
-* `rio login anthropic`
-* `rio login github-copilot`
-* `rio login codex`
-* ...
-
-Run an ad hoc task:
-```
-rio run "Fix gh issue 123."
-```
-
-The model gets a runtime description of about 200 words and one `bash` tool. Its
-context is `transcript.json` in the session directory, which it can edit to drop or
-shorten anything. After each turn Rio appends a meter: context size, tokens, cost,
-and elapsed time. See [Architecture](docs/explanation/architecture.md).
-
-Rio has no sandbox: commands run with your permissions. Use a container or VM for
-code you do not trust.
-
-Run a predefined workflow:
-
-```
-rio run task.md
-```
-
-The workflow is to write the task in a Markdown file, then run Rio
-against it.
-
-
-You can add a short instruction when invoking it:
-
 ```bash
-uv run rio run "Follow feature.md, run the tests, and finish the implementation"
+rio run "Fix gh issue 123."                      # Claude Code
+rio run --agent codex "Fix gh issue 123."
+rio run --agent gemini -m gemini-2.5-pro task.md
+rio run --agent agy "Add tests for the parser."
 ```
 
-Use `--provider NAME --model MODEL` to choose a provider and a model.
+A sole Markdown file argument is read as the task. The agent CLI prints its own
+output; Rio exits with the CLI's exit code and prints the run directory, which
+keeps the full output of every command.
 
-Rio prints a compact human transcript by default. Use `--output json` for one JSON
-item per line. Each human-mode run prints a session id; continue it with
-`rio run --resume SESSION_ID [TASK]`.
+The `bash` tool runs each command in its own process group with a model-chosen
+timeout (default 120 seconds, at most a day). Long output shows its head and tail,
+with the path of the full output. Use it from any MCP client:
+
+```json
+{"mcpServers": {"rio": {"command": "rio", "args": ["mcp", "--cwd", "/path/to/project"]}}}
+```
+
+Rio has no sandbox: commands run with your permissions, and approvals are turned
+off. Use a container or VM for code you do not trust. See
+[Architecture](docs/explanation/architecture.md).
 
 ## Documentation
 
-See the [documentation](docs/README.md) for tutorials, guides, command-line
+See the [documentation](docs/README.md) for a tutorial, the command-line
 reference, and an explanation of Rio's architecture.
 
 ## Development
@@ -79,8 +64,7 @@ cd tests/lean && lake build
 
 See [the Lean behavior models](tests/lean/README.md) for their scope and limits.
 
-* [rio.ai](src/rio/ai/README.md) streams model responses from multiple providers.
-* [rio.agent](src/rio/agent.py) runs the loop: one bash tool, an editable transcript,
-  and a meter.
-* [rio.coding](src/rio/coding/README.md) supplies provider configuration and credentials.
-* [rio.cli](src/rio/cli/README.md) runs coding tasks.
+* [rio.tools](src/rio/tools.py) runs the bash tool.
+* [rio.mcp](src/rio/mcp.py) serves it over stdio MCP.
+* [rio.agents](src/rio/agents.py) builds the headless command for each agent CLI.
+* [rio.cli](src/rio/cli/README.md) runs tasks and serves MCP.

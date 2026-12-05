@@ -71,11 +71,11 @@ theorem unknown_cost_is_not_free :
 theorem failed_attempts_still_cost :
     tokenCost 1 [some 10, some 30] = some 40 := by decide
 
-/-- A trial passes only if the run ended cleanly, tests pass, and its scenario was exercised. -/
-def trialAccepted (testsPass runDone scenarioObserved : Bool) : Bool :=
-  testsPass && runDone && scenarioObserved
+/-- A trial passes only if the agent exited 0, tests pass, and its scenario was exercised. -/
+def trialAccepted (testsPass agentExitedZero scenarioObserved : Bool) : Bool :=
+  testsPass && agentExitedZero && scenarioObserved
 
-theorem provider_error_never_passes (testsPass observed : Bool) :
+theorem agent_failure_never_passes (testsPass observed : Bool) :
     trialAccepted testsPass false observed = false := by
   simp [trialAccepted]
 

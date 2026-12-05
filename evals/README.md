@@ -16,12 +16,12 @@ uv run python -m evals.run --validate --split all --output-dir .eval-results/val
 Run repeated model trials (three per case by default):
 
 ```sh
-uv run python -m evals.run --provider anthropic --model claude-sonnet-4-6 \
+uv run python -m evals.run --agent claude --model sonnet \
   --trials 3 --timeout 300 --split all --output-dir .eval-results/candidate
 ```
 
-Use `--case 010-log-diagnosis` to select a scenario. `--thinking` fixes reasoning
-effort explicitly; otherwise the resolved value is recorded and passed to Rio.
+Use `--case 010-log-diagnosis` to select a scenario. `--agent` picks the agent CLI
+(default `claude`); `--model` is passed to it.
 Output directories must be new. Each run checkpoints every scheduled trial, including
 setup failures. A stopped batch remains `complete: false, valid: false`.
 
@@ -37,17 +37,18 @@ The runner validates graders before making any model calls. Every case includes:
 Calibration requires the broken start to fail, the reference to pass, and every
 negative control to fail. Where supplied, alternative correct implementations must also pass.
 For the deliberately blocked task, an unchanged workspace
-is correct, and the run must still end cleanly. A provider error never passes a trial.
+is correct, and the agent must still exit 0. A nonzero agent exit never passes a trial.
 CI runs calibration for both splits without model credentials.
 
 ## Isolation and grading
 
-The runtime image contains Rio and its locked dependencies, without eval fixtures.
+The runtime image contains Rio, its locked dependencies, and the Claude Code, Codex
+and Gemini CLIs, without eval fixtures. Antigravity is not installed in the image.
 Each agent runs in a new container with a fresh project and a separate home containing
-only the selected provider credential and provider configuration. Host home, sessions,
-reference solutions, graders, and Docker socket are not mounted. OAuth refresh happens
-on the host before copying the selected credential. Agent containers have network
-access for provider calls and normal development; public answer retrieval is not
+only the selected agent's login files and API key variables. Host home, other
+sessions, reference solutions, graders, and Docker socket are not mounted. Log in on
+the host first. Agent containers have network access for model calls and normal
+development; public answer retrieval is not
 technically blocked. This remains a limitation for public benchmark tasks.
 
 The grader uses a new container from the original task image, no network, a read-only
@@ -87,20 +88,19 @@ case drives a prompt change, move it to regression and replace it before claimin
 held-out result. Do not pool repeated trials as if they were distinct tasks.
 
 The large-output scenario must produce an actual truncation event; a correct parser alone
-does not satisfy the stress check. Provider wire formats are
-covered by deterministic adapter tests; run selected scenarios on each provider used in
-production when changing adapters or models.
+does not satisfy the stress check. Run selected scenarios on each agent CLI used in
+production when changing the prompt or launch settings.
 
 ## Results and comparisons
 
-Each trial retains `agent.jsonl`, `agent.stderr`, `agent.diff`, `grade.json`, and
+Each trial retains `agent.stdout`, `agent.stderr`, `agent.diff`, `grade.json`, and
 `result.json`. Per-case calibration artifacts include every probe and grader log.
 `summary.json` records the exact source, harness, fixtures, dependency hashes, revision,
 dirty status, resolved settings, image IDs, installed task packages, platform, budgets,
 all scheduled results, and input stability. Edits during a run invalidate the saved summary.
 
 ```sh
-uv run python -m evals.run --provider PROVIDER --model MODEL --trials 3 \
+uv run python -m evals.run --agent AGENT --model MODEL --trials 3 \
   --output-dir .eval-results/candidate --compare .eval-results/baseline/summary.json
 ```
 
@@ -114,8 +114,8 @@ per-case 95% Wilson intervals, median and p95 agent latency, successful latency,
 rate, failure categories, and tokens/time per success including failed attempts. With
 three trials, intervals are wide and p95 is essentially the maximum; neither establishes
 statistical significance. Add trials based on the precision needed for a decision.
-Missing usage remains unknown. Dollar cost remains unknown unless reported reliably.
-Usage comes from the final `meta` line of `agent.jsonl`.
+Token and dollar usage stay unknown: agent CLIs report them in their own formats.
+Rio counts bash calls and truncated outputs from the run directory.
 
 The predeclared descriptive regression gate permits no observed success-rate drop and
 at most a 20% increase in successful median latency when both runs pass every attempt.
