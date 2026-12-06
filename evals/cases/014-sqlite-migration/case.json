@@ -7,6 +7,5 @@
   "tests": [
     "grade.py::test_migration"
   ],
-  "expected_terminal": "success",
   "scenario": "coding"
 }

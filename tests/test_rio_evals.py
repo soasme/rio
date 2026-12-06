@@ -24,6 +24,13 @@ from evals.sandbox import (
 )
 
 
+@pytest.mark.parametrize(
+    "case", sorted((Path(__file__).parent.parent / "evals/cases").iterdir()), ids=lambda p: p.name
+)
+def test_every_case_file_loads(case: Path) -> None:
+    Case.load(case)
+
+
 def row(case: str, seconds: float, passed: bool = True) -> dict[str, Any]:
     return {
         "case": case,

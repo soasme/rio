@@ -7,6 +7,5 @@
   "tests": [
     "grade.py::test_offsets_and_stability"
   ],
-  "expected_terminal": "success",
   "scenario": "coding"
 }
