@@ -61,3 +61,6 @@ jobs:
 
       - name: Run tests
         run: uv run --no-sync pytest
+
+      - name: Check Temporal Typing specs
+        run: uv run --no-sync tanny check src/rio/tools.py specs
