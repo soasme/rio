@@ -11,6 +11,7 @@ license = "MIT"
 license-files = ["LICENSE"]
 dependencies = [
     "pydantic>=2.11",
+    "temporal-typing>=0.8.1",
 ]
 
 [project.scripts]
@@ -45,7 +46,7 @@ ignore = ["ANN401"]  # Dynamic JSON and forwarding keyword arguments may use Any
 "typing_extensions.TypedDict".msg = "Use a Pydantic model for structured records."
 
 [tool.mypy]
-files = ["src", "tests", "scripts", "evals"]
+files = ["src", "tests", "scripts", "evals", "specs"]
 exclude = ["^evals/cases/"]  # Independent grading fixtures include deliberately broken code.
 mypy_path = "src"
 explicit_package_bases = true
@@ -63,5 +64,6 @@ dev = [
     "psutil>=7.0",
     "pytest>=8.0",
     "ruff>=0.5",
+    "tanny>=0.5.0",
     "types-psutil>=7.2.2.20260906",
 ]

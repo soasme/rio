@@ -53,7 +53,12 @@ reference, and an explanation of Rio's architecture.
 uv run pytest
 uv run ruff check .
 uv run mypy
+uv run tanny check src/rio/tools.py specs
 ```
+
+[`specs/`](specs) models a run, a bash call and the MCP server with
+[Temporal Typing](https://pypi.org/project/temporal-typing/); Tanny model-checks them
+and the contracts in `src/rio/tools.py`.
 
 To run the Lean 4 verification, install [elan](https://github.com/leanprover/elan)
 and build the pinned toolchain from the repository root:
