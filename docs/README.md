@@ -1,6 +1,8 @@
 # Rio documentation
 
-Rio runs an agent CLI headless, with one `python` codemode tool (Small Python) served over MCP, plus an ACP v1 server for editors.
+Rio runs coding agent CLIs headless with Small Python codemode over MCP, official MCP extensions (`ext-auth`, `ext-tasks`, `ext-skills`), and an ACP v1 server for editors.
+
+Published site: [soasme.github.io/rio](https://soasme.github.io/rio/)
 
 ## Tutorials
 
@@ -9,10 +11,20 @@ Rio runs an agent CLI headless, with one `python` codemode tool (Small Python) s
 ## Reference
 
 - [Command-line interface](reference/cli.md)
+- [Agent CLIs](reference/agents.md)
+- [MCP configuration](reference/configuration.md)
 
-## Explanation
+## Protocols
 
-- [How Rio runs tasks](explanation/architecture.md)
+- [Small Python codemode](protocols/codemode.md)
+- [MCP extensions](protocols/mcp-extensions.md)
+- [ACP v1 (Editors)](protocols/acp.md)
+
+## Explanation & Verification
+
+- [Architecture](explanation/architecture.md)
+- [Formal verification (Temporal Typing & Lean 4)](verification/formal.md)
+- [Evaluations](../evals/README.md)
 
 ## Packages
 

@@ -1,0 +1,37 @@
+# Agent CLIs
+
+Rio does not bundle an LLM HTTP client or manage model credentials. Instead, it launches an installed agent CLI in headless mode, replaces its system prompt where supported, disables overlapping built-in tools where possible, and connects it to `rio mcp` for the single `python` codemode tool.
+
+## Supported CLIs
+
+| Agent | Flag | Headless invocation | System prompt | Built-in tools | Rio MCP wiring |
+| --- | --- | --- | --- | --- | --- |
+| Claude Code | `--agent claude` (default) | `claude -p <task>` | `--system-prompt` | Disabled (`--tools ""`) | `--mcp-config`, `--strict-mcp-config`, `--allowedTools mcp__rio__python` |
+| Codex CLI | `--agent codex` | `codex exec --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox -C <cwd> -- <task>` | `-c developer_instructions=...` | Shell disabled (`features.shell_tool=false`, `features.unified_exec=false`) | `-c mcp_servers.rio.command=...`, `-c mcp_servers.rio.args=...` |
+| Gemini CLI | `--agent gemini` | `gemini --yolo --skip-trust --prompt=<task>` | `GEMINI_SYSTEM_MD` file in run dir | Excluded in `tools.exclude` | `GEMINI_CLI_SYSTEM_SETTINGS_PATH` file in run dir |
+| Antigravity | `--agent agy` | `agy -p <prompt+task> --dangerously-skip-permissions --print-timeout 0s` | Prepended to task text | Kept (no CLI flag to disable) | Workspace `.agents/mcp_config.json` |
+
+## The System Prompt
+
+Rio sends a lean system prompt telling the model how the runtime behaves without prescribing step-by-step workflows:
+
+- Use the `python` tool from the `rio` MCP server.
+- Write code using only core Python 3 language features and builtins (no standard library imports).
+- Use `open()` for files in `{cwd}` and a per-call `/tmp`.
+- When external MCP servers are configured, their names are appended with `mcp_tools()` and `mcp_call(name, args)`.
+- Reply without calling a tool to end the task.
+
+## Tool Timeouts
+
+Because Small Python codemode lets the model pick `timeout_s` per call (up to 86,400 seconds / one day), Rio raises each CLI's MCP transport timeout so the CLI does not cut off a call prematurely:
+
+- **Claude Code**: `MCP_TOOL_TIMEOUT=86400000`
+- **Codex CLI**: `-c mcp_servers.rio.tool_timeout_sec=86400`
+- **Gemini CLI**: `"timeout": 86400000` in the generated MCP server entry
+- **Antigravity**: `--print-timeout 0s`
+
+## Launch File Restoration
+
+Some CLIs require configuration files on disk before startup (`gemini-settings.json` and `system.md` in the run directory for Gemini; `.agents/mcp_config.json` in the workspace for Antigravity). `rio.cli.launch` snapshots every target path before writing and restores the previous bytes — or removes newly created files and empty parent directories — in a `finally` block on normal exit, nonzero exit, or `KeyboardInterrupt`.
+
+This invariant is model-checked in `specs/agent_run.py` (`file_restored` and `rio_file_only_while_working`).

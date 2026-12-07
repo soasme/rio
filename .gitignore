@@ -16,7 +16,8 @@ wheels/
 .DS_Store
 .env
 
-# Worktrees
+# Worktrees and generated build output
 .worktrees/
 .eval-results/
 .eval-cache/
+.obj/

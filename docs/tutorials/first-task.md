@@ -1,6 +1,6 @@
 # Run your first task
 
-This tutorial runs Rio against a small task in a project directory.
+This tutorial walks through installing Rio, running a task with Small Python codemode, connecting an external MCP server, and wiring Rio into an ACP editor.
 
 ## Install Rio
 
@@ -10,8 +10,7 @@ uv tool install rio
 
 ## Install an agent CLI
 
-Rio runs an agent CLI you already use. Install one and log in with it, for example
-Claude Code:
+Rio runs an agent CLI you already use. Install one and log in with it, for example Claude Code or Codex:
 
 ```bash
 npm install -g @anthropic-ai/claude-code
@@ -24,40 +23,64 @@ Change to the project Rio should work in and describe the outcome:
 
 ```bash
 cd my-project
-rio run "Add a health-check endpoint and tests."
+rio run "Fix the rounding bug in calculator.py."
 ```
 
-The agent CLI prints its progress. Rio then prints the run directory, which keeps
-the full output of every command. Pick another CLI with `--agent codex`,
-`--agent gemini` or `--agent agy`.
+The agent CLI prints its progress while calling Rio's `python` codemode tool (`small-python`, core Python 3 + builtins only). When it finishes, Rio prints the run directory (`~/.rio/runs/<RUN_ID>/`), which keeps the full output of every codemode call.
 
-## Run a task from a file
+Pick another agent CLI with `--agent codex`, `--agent gemini`, or `--agent agy`, and optionally pass `-m MODEL`.
 
-For a longer request, put the instructions in a Markdown file:
+## Run a task from a Markdown file
+
+For a longer request, write the instructions in a Markdown file:
 
 ```markdown
 # Task
 
-Add a health-check endpoint and tests.
-Run the test suite before finishing.
+Fix calculator.divide so it returns the exact quotient.
+Only modify calculator.py.
 ```
 
-Then pass the file to `rio run`:
+Then pass the file directly to `rio run`:
 
 ```bash
 rio run task.md
 ```
 
-Rio reads a sole Markdown-file argument as the task text.
+When given a single existing `.md` file path, Rio reads its contents as the task text. If you pass additional words (for example `rio run "Follow task.md and double-check edge cases."`), Rio sends the joined arguments as the task text.
 
-## Follow a task file with an additional instruction
+## Connect an external MCP server
 
-Ask Rio to follow an existing task file and add a one-off instruction in the
-same request:
+To expose external tools or skills inside Small Python codemode, add `~/.rio/mcp.json` or `.mcp.json` in your project:
 
-```bash
-rio run "Follow task.md, run the tests, and finish the implementation."
+```json
+{
+  "mcpServers": {
+    "docs": {
+      "url": "https://mcp.example.com/mcp",
+      "headers": {
+        "Authorization": "Bearer ${DOCS_TOKEN}"
+      }
+    }
+  }
+}
 ```
 
-Because this invocation contains more than the file name, Rio receives it as
-task text and reads `task.md` as part of the work.
+Rio tells the model the configured server names in its system prompt; codemode can then inspect and call them lazily with `mcp_tools()`, `mcp_call("docs.search", {...})`, `mcp_skills()`, and `mcp_read_skill(...)`.
+
+## Use Rio from Zed or JetBrains (ACP)
+
+Point your editor's ACP external agent configuration at `rio acp`:
+
+```json
+{
+  "agent_servers": {
+    "Rio": {
+      "command": "/absolute/path/to/rio",
+      "args": ["acp", "--agent", "claude"]
+    }
+  }
+}
+```
+
+See [ACP v1 (Editors)](../protocols/acp.md) for full editor configuration and per-session MCP server support.

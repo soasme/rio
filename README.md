@@ -57,8 +57,8 @@ Or connect an ACP v1 editor client (such as Zed or JetBrains) to `rio acp`:
 
 ## Documentation
 
-See the [documentation](docs/README.md) for a tutorial, the command-line
-reference, and an explanation of Rio's architecture.
+Read the full documentation at [soasme.github.io/rio](https://soasme.github.io/rio/)
+or browse the Markdown sources in [docs/](docs/README.md).
 
 ## Development
 

@@ -1,0 +1,44 @@
+# Formal Verification
+
+Rio validates its runtime contracts, protocol state machines, and grading invariants with two complementary formal layers: **Temporal Typing** (checked statically by [Tanny](https://tanny.julin.ai/)) and **Lean 4** behavior models.
+
+## Temporal Typing (`specs/` + `src/rio/tools.py`)
+
+[Temporal Typing](https://temporal-typing.julin.ai/) declares TLA+ state machines and function contracts directly in Python type annotations. Run Tanny from the repository root:
+
+```bash
+uv run tanny check src/rio/tools.py specs
+```
+
+Tanny explores every reachable state of all 13 models without executing user code:
+
+| Model | Target | Checked invariants & liveness properties |
+| --- | --- | --- |
+| `src/rio/tools.py::timeout_model` | `timeout_ok` | `1 <= timeout <= 86400` across all boundary integers |
+| `src/rio/tools.py::window_model` | `window` | Middle truncation slice bounds (`0 <= head <= tail <= size`, shown bytes `<= limit`, full file when `size <= limit`) |
+| `specs/codemode_call.py::codemode_call_model` | `rio.tools.run_code` | `std=False` always; mounts happen before exec; elapsed bounded by timeout; worker closed and `/tmp` removed on exit, kill, or crash; every call terminates |
+| `specs/agent_run.py::no_prior_file_model`, `prior_file_model` | `rio.cli._run`, `launch` | Launch files written only while working and always restored on exit or interrupt; OSC 7501 reports exact 2-state lifecycle; every pending tool call is answered or run ends |
+| `specs/mcp_server.py::mcp_server_model` | `rio.mcp.serve` | One reply per request in arrival order; notifications get no reply; every request is answered |
+| `specs/mcp_client.py::mcp_client_model` | `rio.mcp_client.McpClient` | Only configured servers connect; lazy connect until called; `close()` disconnects all servers and stays closed |
+| `specs/mcp_oauth.py::mcp_oauth_model` | `rio.mcp_oauth`, `rio.mcp_client` | At most one token fetch per HTTP 401 challenge (no retry loops); retry requires token; challenge resolves |
+| `specs/mcp_tasks.py::mcp_tasks_model`, `mcp_tasks_without_cap_model` | `rio.mcp_tasks` | Task handles never created without client capability; `completed` has result, `failed` has error, disjoint; cancel leads to terminal state |
+| `specs/mcp_skills.py::mcp_skills_full_model`, `mcp_skills_no_dir_model` | `rio.mcp_skills`, `rio.mcp_client` | `skills/list` requires extension capability; `resources/directory/read` requires `directoryRead: true`; skill read accepted only when SHA-256 digest matches |
+| `specs/acp_server.py::acp_server_model` | `rio.acp.Server` | `initialize` before sessions; single active prompt per session; cancellation returns to `idle`; `close()` cleans sessions and removes private MCP config files |
+
+## Lean 4 Behavior Models (`tests/lean/`)
+
+Install [elan](https://github.com/leanprover/elan) and build the pinned Lean 4 toolchain:
+
+```bash
+cd tests/lean && lake build
+```
+
+| Module | Theorems |
+| --- | --- |
+| `RioAgent.lean` | MCP notification/request/error dispatch (`initialize`, `server/discover`, `tools/*`, `tasks/*`, `skills/*`, `resources/*`); only `python` is listed (`bash` and unknown tools are errors); distinct output files per call; task handles require client capability; tampered skill digests and ungated directory reads are rejected; session MCP name collisions rejected; ACP rejects sessions before `initialize`; every agent CLI receives the `rio` MCP server |
+| `RioCli.lean` | Bare `rio` exits 2; known `--agent` validation; OSC 7501 environment override beats TTY detection; 2-state lifecycle (`working` -> `done`/`error`/`idle`); exit codes (`0`, agent code, `1` missing CLI, `130` interrupt); release checks run before publishing |
+| `RioEvals.lean` | Timeouts, skipped tests, missing required tests, and zero exits without tests never pass grading; changed inputs or dropped trials block comparison; Git index staging/committing cannot hide file diffs; failed attempts contribute to cost and unknown usage is never treated as free |
+
+## Scope and Limits
+
+Temporal Typing and Lean models are independent behavioral specifications, not proofs extracted from CPython bytecode or OS syscalls. They verify protocol state machines, gating rules, and invariants; Python unit tests (`uv run pytest`) and isolated Docker evaluations cover real subprocess execution, network I/O, and failure paths.

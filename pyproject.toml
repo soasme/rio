@@ -43,6 +43,10 @@ src = ["src", "tests"]
 select = ["E", "F", "I", "UP", "B", "SIM", "ANN", "TID251"]
 ignore = ["ANN401"]  # Dynamic JSON and forwarding keyword arguments may use Any.
 
+[tool.ruff.lint.per-file-ignores]
+"scripts/build_docs.py" = ["E501"]
+"scripts/_docs_content.py" = ["E501"]
+
 [tool.ruff.lint.flake8-tidy-imports.banned-api]
 "typing.TypedDict".msg = "Use a Pydantic model for structured records."
 "typing_extensions.TypedDict".msg = "Use a Pydantic model for structured records."
@@ -62,10 +66,12 @@ indent-style = "space"
 
 [dependency-groups]
 dev = [
+    "markdown>=3.7",
     "mypy>=2.4.0",
     "psutil>=7.0",
     "pytest>=8.0",
     "ruff>=0.5",
     "tanny>=0.5.0",
+    "types-markdown>=3.7",
     "types-psutil>=7.2.2.20260906",
 ]
