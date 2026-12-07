@@ -66,7 +66,7 @@ To expose external tools or skills inside Small Python codemode, add `~/.rio/mcp
 }
 ```
 
-Rio tells the model the configured server names in its system prompt; codemode can then inspect and call them lazily with `mcp_tools()`, `mcp_call("docs.search", {...})`, `mcp_skills()`, and `mcp_read_skill(...)`.
+Rio notes the configured server names under `/rio/mcp/` in its system prompt; codemode can then discover tools lazily via `open("/rio/mcp/docs/").read()`, inspect a tool schema with `open("/rio/mcp/docs/search").read()`, call it via `open("/rio/mcp/docs/search", "r+")`, and read skills from `open("/rio/skills/").read()`.
 
 ## Use Rio from Zed or JetBrains (ACP)
 

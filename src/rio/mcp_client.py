@@ -410,6 +410,10 @@ class McpClient:
             self.connections[name] = _Connection(name, self.servers[name])
         return self.connections[name]
 
+    def server_tools(self, server_name: str) -> list[dict[str, Any]]:
+        """Return raw tool definitions from one external MCP server."""
+        return self._connect(server_name).tools()
+
     def tools(self, query: str = "") -> list[dict[str, Any]]:
         """Return ``server.tool`` metadata matching every query word."""
         words = query.lower().split()

@@ -11,8 +11,8 @@ flowchart LR
     P --> A[Agent CLI]
     R[rio run] -->|headless argv, prompt, MCP config| A
     A -->|tools/call python| M[rio mcp]
-    M -->|std=False, cwd + /tmp mounts| S[Small Python]
-    S -->|mcp_tools / mcp_call| X[External MCP servers]
+    M -->|std=False, cwd + /tmp + /rio/| S[Small Python]
+    S -->|open /rio/mcp & /rio/skills| X[External MCP servers]
     M -->|full output| O[run dir/out]
 ```
 
@@ -20,9 +20,10 @@ flowchart LR
 
 | Module | Job |
 | --- | --- |
-| `rio.tools` | Run one Small Python codemode call: `std=False` (builtins only), mounted `cwd` and `/tmp`, model-chosen timeout, bounded output. |
+| `rio.tools` | Run one Small Python codemode call: `std=False` (builtins only), closure-wrapped `open()`, model-chosen timeout, bounded output. |
+| `rio.vfs` | Virtual `/rio/` filesystem for progressive disclosure (`/rio/fs/`, `/rio/mcp/`, `/rio/skills/`) and `r+` MCP RPC. |
 | `rio.mcp` | Serve `python`, `io.modelcontextprotocol/tasks`, and `io.modelcontextprotocol/skills` over stdio MCP. |
-| `rio.mcp_client` | Connect external stdio and Streamable HTTP MCP servers into codemode (`mcp_tools`, `mcp_call`, `mcp_skills`, `mcp_read_skill`). |
+| `rio.mcp_client` | Connect external stdio and Streamable HTTP MCP servers behind `/rio/mcp/` and `/rio/skills/`. |
 | `rio.mcp_oauth` | MCP OAuth Client Credentials (`client_secret_basic`, `client_secret_post`, `private_key_jwt`). |
 | `rio.mcp_tasks` | Asynchronous task handles (`resultType: "task"`, `tasks/get`, `tasks/cancel`). |
 | `rio.mcp_skills` | Local skill catalog (`skills/list`, `skills/get`, `resources/read`, `resources/directory/read`) and SHA-256 verification. |

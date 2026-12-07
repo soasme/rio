@@ -43,10 +43,9 @@ Serves the `python` codemode tool over stdio MCP until stdin closes.
 
 `python` takes `code` and an optional `timeout_s` (1 to 86400, default 120). Code runs
 in a fresh Small Python runtime (`std=False`, core Python 3 language features and
-builtins only) with `cwd` and a per-call `/tmp` mounted, plus `mcp_tools(query='')`,
-`mcp_call(name, args=None)`, `mcp_skills(query='')`, and `mcp_read_skill(server, uri)`
-for configured external MCP servers. `rio mcp` also advertises the
-`io.modelcontextprotocol/tasks` (`tasks/get`, `tasks/cancel`) and
+builtins only — zero custom globals) with `open()` accessing `cwd`, a per-call `/tmp`,
+and virtual paths under `/rio/` (`/rio/fs/`, `/rio/mcp/`, `/rio/skills/`). `rio mcp`
+also advertises the `io.modelcontextprotocol/tasks` (`tasks/get`, `tasks/cancel`) and
 `io.modelcontextprotocol/skills` (`skills/list`, `skills/get`, `resources/read`,
 `resources/directory/read`) extensions. It returns
 captured output ending in `[exit N, Ts]`, `[killed after Ns timeout]`, or

@@ -49,7 +49,7 @@ Enables server-directed asynchronous task handles for long-running `tools/call` 
   - `tasks/get`: returns `{"resultType": "complete", ...DetailedTask}` including `result` when `completed` or `error` when `failed`. Unknown `taskId` returns `-32602`.
   - `tasks/cancel`: cooperatively cancels a working task and transitions it to `cancelled`; terminal states (`completed`, `failed`, `cancelled`) remain immutable.
   - `tasks/update`: rejects requests when a task is not in `input_required` (`-32602`).
-- **Client support**: `McpClient` advertises `io.modelcontextprotocol/tasks` on `initialize` and per-request `_meta`. When a remote server returns `resultType: "task"`, `mcp_call()` automatically polls `tasks/get` (honoring `pollIntervalMs`) until completion, failure, or cancellation. `task_get()` and `task_cancel()` are also exposed directly on `McpClient`.
+- **Client support**: `McpClient` advertises `io.modelcontextprotocol/tasks` on `initialize` and per-request `_meta`. When a remote server returns `resultType: "task"`, calling `/rio/mcp/<server>/<tool>` automatically polls `tasks/get` (honoring `pollIntervalMs`) until completion, failure, or cancellation. `task_get()` and `task_cancel()` are also exposed on `McpClient`.
 
 ## Skills (`ext-skills`)
 
@@ -63,4 +63,4 @@ Publishes local [Agent Skills](https://agentskills.io/) directories over MCP Res
   - `skills/get`: returns one `Skill` entry by `SKILL.md` URI, or `-32602` if unknown.
   - `resources/list` and `resources/read`: serves skill files as UTF-8 `text` or base64 `blob`.
   - `resources/directory/read`: returns direct children (`inode/directory` for subdirectories), gated by `directoryRead: true`.
-- **Client integrity**: `McpClient` only calls `skills/list` / `skills/get` when the server advertises `io.modelcontextprotocol/skills`, and only calls `resources/directory/read` when `directoryRead: true`. `mcp_read_skill(server, uri)` verifies every read against the held SHA-256 digest and raises `McpClientError` on mismatch (`specs/mcp_skills.py`).
+- **Client integrity**: `McpClient` only calls `skills/list` / `skills/get` when the server advertises `io.modelcontextprotocol/skills`, and only calls `resources/directory/read` when `directoryRead: true`. Reading `/rio/skills/<server>/<path>` verifies every read against the held SHA-256 digest and raises an error on mismatch (`specs/mcp_skills.py`).

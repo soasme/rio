@@ -86,6 +86,24 @@ def dirReadAllowed (skillsCap dirCap : Bool) : Bool := skillsCap && dirCap
 theorem dir_read_requires_flag (skillsCap : Bool) :
     dirReadAllowed skillsCap false = false := by cases skillsCap <;> rfl
 
+/-- Virtual `/rio/` paths: only `/rio/mcp/<server>/<tool>` is writable; all discovery
+    and skill paths are strictly read-only. -/
+inductive VfsPath where
+  | root | fs | mcpIndex | mcpServer | mcpTool | skills
+  deriving DecidableEq, Repr
+
+def vfsWritable : VfsPath → Bool
+  | .mcpTool => true
+  | _ => false
+
+theorem only_mcp_tool_is_writable :
+    vfsWritable .root = false ∧
+    vfsWritable .fs = false ∧
+    vfsWritable .mcpIndex = false ∧
+    vfsWritable .mcpServer = false ∧
+    vfsWritable .skills = false ∧
+    vfsWritable .mcpTool = true := by decide
+
 /-- Every launcher gives the CLI the rio server; Claude additionally gets only rio's python. -/
 structure Launch where
   hasRioServer : Bool

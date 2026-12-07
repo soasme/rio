@@ -61,15 +61,17 @@ def test_stdio_server_through_codemode(tmp_path: Path) -> None:
     )
     try:
         output = tools.run_code(
-            'ts = mcp_tools("echo")\n'
-            'print(len(ts), ts[0]["name"])\n'
-            'print(mcp_call("demo.echo", {"text": "hi"}))',
+            'listing = open("/rio/mcp/demo/").read()\n'
+            'assert "echo" in listing\n'
+            'with open("/rio/mcp/demo/echo", "r+") as f:\n'
+            '    f.write(repr({"text": "hi"}))\n'
+            "    print(eval(f.read()))",
             10,
             tmp_path,
             tmp_path / "out.txt",
             mcp_client=client,
         )
-        assert output.startswith("1 demo.echo\nhi:secret-val\n[exit 0, ")
+        assert output.startswith("hi:secret-val\n[exit 0, ")
     finally:
         client.close()
 

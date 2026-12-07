@@ -22,7 +22,8 @@ Nothing else is decided for you. How you approach the task and how you use your 
 yours to manage. Complete the task as efficiently and accurately as you can.
 
 Tool: python, from the rio MCP server. Write code using only core Python 3 language features \
-and builtins (no stdlib imports). Use open() for files in {cwd} and per-call /tmp. \
+and builtins (no stdlib imports). Use open() for files in {cwd}, per-call /tmp, and /rio/ \
+(read open("/rio/").read() to discover /rio/fs/, /rio/mcp/, and /rio/skills/). \
 {mcp_note}You choose each call's timeout_s.
 
 When the task is done, reply without calling a tool: that reply ends the task, so say what \
@@ -65,8 +66,7 @@ class Run(BaseModel):
     @property
     def system(self) -> str:
         mcp_note = (
-            f"Use mcp_tools() and mcp_call(name, args) for MCP servers: "
-            f"{', '.join(self.mcp_servers)}. "
+            f"Configured MCP servers under /rio/mcp/: {', '.join(self.mcp_servers)}. "
             if self.mcp_servers
             else ""
         )

@@ -11,6 +11,7 @@ import small_python
 from temporal_typing import Ensures, Model, Requires
 
 from rio.mcp_client import McpClient
+from rio.vfs import RioVfs
 
 DEFAULT_TIMEOUT_S = 120
 MAX_TIMEOUT_S = 86_400
@@ -20,15 +21,90 @@ IMPORT_HINT = (
     "Small Python provides core Python 3 language features and builtins only (no stdlib imports)."
 )
 
+# Closure-wrapped `open()` bootstrap: leaves zero custom globals in the runtime.
+_OPEN_BOOTSTRAP = """
+def __rio_make_open(_builtin_open, _read, _exec):
+    class _RioFile:
+        def __init__(self, path, mode="r"):
+            self._path = path
+            self._mode = mode
+            self._buf = []
+            self._data = None
+            self._pos = 0
+            self._writable = ("w" in mode) or ("a" in mode) or ("+" in mode)
+
+        def write(self, data):
+            if not self._writable:
+                raise PermissionError("Virtual file is not open for writing: " + self._path)
+            if not isinstance(data, str):
+                raise TypeError("write() argument must be str")
+            self._buf.append(data)
+            self._data = None
+            return len(data)
+
+        def flush(self):
+            pass
+
+        def seek(self, pos):
+            self._pos = pos
+            return pos
+
+        def _load(self):
+            if self._data is None:
+                if self._buf or self._writable:
+                    payload = "".join(self._buf)
+                    self._buf = []
+                    self._data = _exec(self._path, payload)
+                else:
+                    self._data = _read(self._path)
+                self._pos = 0
+            return self._data
+
+        def read(self, size=-1):
+            data = self._load()
+            if size is None or size < 0:
+                chunk = data[self._pos:]
+                self._pos = len(data)
+                return chunk
+            chunk = data[self._pos : self._pos + size]
+            self._pos += len(chunk)
+            return chunk
+
+        def readlines(self):
+            return self.read().splitlines(True)
+
+        def __iter__(self):
+            return iter(self.readlines())
+
+        def close(self):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            self.close()
+            return False
+
+    def open(path, mode="r", *args, **kwargs):
+        if isinstance(path, str) and (path == "/rio" or path.startswith("/rio/")):
+            return _RioFile(path, mode)
+        return _builtin_open(path, mode, *args, **kwargs)
+
+    return open
+
+open = __rio_make_open(open, __rio_read__, __rio_exec__)
+del __rio_make_open, __rio_read__, __rio_exec__
+"""
+
 PYTHON = {
     "name": "python",
     "description": (
         "Run Python 3 code in Small Python (core Python 3 language features and builtins only; "
-        "no stdlib imports). open() accesses files in the working directory and a fresh per-call "
-        "/tmp. Call mcp_tools(query=''), mcp_call(name, args=None), mcp_skills(query=''), and "
-        "mcp_read_skill(server, uri) for configured MCP servers. Execution stops after timeout_s "
-        "seconds (default 120). Long output shows its head and tail with the path of the full "
-        "output."
+        "no stdlib imports). open() accesses files in the working directory, a fresh per-call "
+        "/tmp, and virtual paths under /rio/ (read open('/rio/').read() to discover /rio/fs/, "
+        "/rio/mcp/, and /rio/skills/). Execution stops after timeout_s seconds (default 120). "
+        "Long output shows its head and tail with the path of the full output."
     ),
     "inputSchema": {
         "type": "object",
@@ -76,6 +152,7 @@ def run_code(
     killed = False
     worker_error = False
     client = mcp_client if mcp_client is not None else McpClient({})
+    vfs = RioVfs(cwd, client)
 
     with (
         out.open("wb") as file,
@@ -90,10 +167,9 @@ def run_code(
             with small_python.Runtime(std=False, timeout=timeout, output=_write) as runtime:
                 runtime.mount(str(cwd.resolve()))
                 runtime.mount(scratch, "/tmp")
-                runtime.define("mcp_tools", client.tools)
-                runtime.define("mcp_call", client.call)
-                runtime.define("mcp_skills", client.skills)
-                runtime.define("mcp_read_skill", client.read_skill)
+                runtime.define("__rio_read__", vfs.read)
+                runtime.define("__rio_exec__", vfs.exec_write)
+                runtime.exec(_OPEN_BOOTSTRAP, "<rio-bootstrap>")
                 try:
                     runtime.exec(code, "<codemode>")
                 except small_python.Error as exc:

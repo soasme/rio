@@ -2,15 +2,14 @@
 
 Instead of giving the model a raw shell (`bash`), Rio exposes one MCP tool: **`python`**, backed by [Small Python](https://pypi.org/project/small-python/) (`small-python >= 0.11.0`).
 
-## Why Codemode?
+## Why Codemode with Only Builtins?
 
-Each `python` call runs in a fresh, isolated Small Python worker process configured with `std=False`:
+Each `python` call runs in a fresh, isolated Small Python worker process configured with `std=False` and **zero custom globals**:
 
-- **Core Python 3 + builtins only**: no `os`, `sys`, `subprocess`, `socket`, or other standard library imports.
-- **Scoped file access**: `open()` can reach only the mounted working directory (`cwd`) and a fresh per-call `/tmp` directory created via `tempfile.TemporaryDirectory`.
-- **Ephemeral scratch space**: `/tmp` is automatically removed as soon as the call finishes, fails, or times out.
+- **Core Python 3 + builtins only**: no `os`, `sys`, `subprocess`, `socket`, or other standard library imports, and no custom host functions in `globals()`.
+- **One capability boundary (`open()`)**: `open()` accesses files in `cwd`, a fresh per-call `/tmp` scratch directory, and Rio's virtual `/rio/` namespace for progressive disclosure and MCP RPC.
+- **Ephemeral scratch space**: `/tmp` is automatically removed when the call finishes, fails, or times out.
 - **Model-chosen timeout**: every call chooses its own `timeout_s` (`1` to `86400`, default `120`).
-- **Explicit external capabilities**: anything outside local file manipulation goes through configured MCP servers via `mcp_tools`, `mcp_call`, `mcp_skills`, and `mcp_read_skill`.
 
 ## Tool Schema
 
@@ -33,28 +32,45 @@ Each `python` call runs in a fresh, isolated Small Python worker process configu
 
 Any other tool name (including `bash` or `edit`), a non-string `code`, or an out-of-range / boolean `timeout_s` returns an MCP tool error (`isError: true`) without starting a runtime.
 
-## Host Builtins Inside Codemode
+## Progressive Disclosure via `open("/rio/...")`
 
-Every Small Python runtime mounts `cwd` and `/tmp` before executing code and defines four host functions:
+Instead of injecting schemas or helper globals into the prompt, the model discovers capabilities on demand by reading virtual paths under `/rio/`:
 
-| Function | Signature | Behavior |
+| Path | Mode | Behavior |
 | --- | --- | --- |
-| `mcp_tools` | `mcp_tools(query: str = "") -> list[dict]` | Lazily lists `server.tool` definitions from configured external MCP servers matching all query words. |
-| `mcp_call` | `mcp_call(name: str, args: dict \| None = None) -> Any` | Calls `server.tool`. Automatically polls `io.modelcontextprotocol/tasks` handles when returned. |
-| `mcp_skills` | `mcp_skills(query: str = "") -> list[dict]` | Lists skills from external MCP servers declaring `io.modelcontextprotocol/skills` and records SHA-256 digests. |
-| `mcp_read_skill` | `mcp_read_skill(server: str, uri: str) -> str` | Reads a skill file via `resources/read` and verifies its SHA-256 digest against the held manifest. |
+| `/rio/` | `"r"` | Top-level index of available namespaces (`/rio/fs/`, `/rio/mcp/`, `/rio/skills/`). |
+| `/rio/fs/` or `/rio/fs/<dir>` | `"r"` | Sorted directory listing inside `cwd` (trailing `/` on subdirectories; traversal outside `cwd` raises `PermissionError`). |
+| `/rio/mcp/` | `"r"` | Configured external MCP server names (opens no connections). |
+| `/rio/mcp/<server>/` | `"r"` | Lazily connects and lists tool names with 1-line summaries. |
+| `/rio/mcp/<server>/<tool>` | `"r"` | Full description, `input_schema`, and call syntax for one tool. |
+| `/rio/mcp/<server>/<tool>` | `"r+"` | Write JSON or a Python dict literal with `f.write(...)`, then `f.read()` executes the MCP call (polling `ext-tasks` automatically) and returns `repr(result)` so `eval(f.read())` yields native Python values without `import json`. |
+| `/rio/skills/` | `"r"` | Lists local (`.agents/skills/`, `.claude/skills/`) and remote `ext-skills` entries. |
+| `/rio/skills/<source>/<path>` | `"r"` | Reads a skill file (SHA-256 verified for remote MCP servers) or lists a skill directory. |
 
-## Example
+All `/rio/` paths except `/rio/mcp/<server>/<tool>` are strictly read-only (`PermissionError` on write). Path traversal (`..` or NUL bytes) is always rejected with `PermissionError`.
+
+## Examples
 
 ```python
-# Read, inspect, and update a file in cwd using only Python 3 builtins
+# Explore and edit project files using only Python 3 builtins
+print(open("/rio/fs/").read())
 src = open("calculator.py").read()
-updated = src.replace("return a // b", "return a / b")
-open("calculator.py", "w").write(updated)
-print("updated", len(updated), "chars")
+open("calculator.py", "w").write(src.replace("return a // b", "return a / b"))
 ```
 
-Attempting a standard library import raises `ModuleNotFoundError` and appends a concise reminder:
+```python
+# Progressive MCP discovery and call via open()
+print(open("/rio/mcp/").read())           # server names only
+print(open("/rio/mcp/docs/").read())      # tool names + 1-line summaries
+print(open("/rio/mcp/docs/search").read())  # single tool schema
+
+with open("/rio/mcp/docs/search", "r+") as f:
+    f.write(repr({"query": "tasks"}))
+    result = eval(f.read())
+print(result)
+```
+
+Attempting a standard library import raises `ModuleNotFoundError` with a concise reminder:
 
 ```text
 File "<codemode>", line 1
@@ -65,13 +81,10 @@ Small Python provides core Python 3 language features and builtins only (no stdl
 
 ## Output Formatting & Truncation
 
-Every call streams its printed output to `~/.rio/runs/<RUN_ID>/out/NNNN.txt` (numbered `0001.txt`, `0002.txt`, ...).
+Every call streams its printed output to `~/.rio/runs/<RUN_ID>/out/NNNN.txt` (`0001.txt`, `0002.txt`, ...).
 
 - Output up to **40,000 bytes** is returned verbatim.
 - Output over **40,000 bytes** shows the first 20,000 bytes and last 20,000 bytes separated by `[N bytes omitted; full output: /path/to/0001.txt]`.
-- Every call ends with a single status line:
-  - `[exit N, Ts]` — normal completion or `SystemExit(N)`
-  - `[killed after Ns timeout]` — `small_python.Timeout`
-  - `[worker error, Ts]` — unexpected worker termination
+- Every call ends with a status line: `[exit N, Ts]`, `[killed after Ns timeout]`, or `[worker error, Ts]`.
 
-The bounds of `timeout_ok` and `window` are checked directly by Tanny (`src/rio/tools.py`), and the mount-before-exec and cleanup lifecycle is checked in `specs/codemode_call.py`.
+The bounds of `timeout_ok` and `window` are checked by Tanny (`src/rio/tools.py`), the mount-before-exec and cleanup lifecycle in `specs/codemode_call.py`, and `/rio/` VFS write gating and lazy connection in `specs/rio_vfs.py`.

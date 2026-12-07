@@ -359,17 +359,18 @@ def test_skills_extension_server_client_and_codemode(tmp_path: Path) -> None:
             "examples": "inode/directory",
         }
 
-        # Read through Small Python codemode!
+        # Read through Small Python codemode via open("/rio/skills/...")!
         out = tools.run_code(
-            's = mcp_skills("git-flow")[0]\n'
-            'print(s["name"])\n'
-            'print(mcp_read_skill(s["server"], s["uri"]).splitlines()[-1])',
+            'idx = open("/rio/skills/").read()\n'
+            'assert "local/git-flow/SKILL.md" in idx\n'
+            'body = open("/rio/skills/local/git-flow/SKILL.md").read()\n'
+            "print(body.splitlines()[-1])",
             10,
             tmp_path,
             tmp_path / "codemode.txt",
             mcp_client=client,
         )
-        assert out.startswith("git-flow\nUse short branches.\n[exit 0, ")
+        assert out.startswith("Use short branches.\n[exit 0, ")
 
         # Tampering after listing causes SHA-256 digest mismatch rejection.
         (skill_dir / "SKILL.md").write_text("TAMPERED", encoding="utf-8")

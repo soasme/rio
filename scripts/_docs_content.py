@@ -119,7 +119,7 @@ MD_PAGES: list[tuple[str, str, str, str, str, str, str | None]] = [
         "Formal Verification",
         "Verification",
         "verification",
-        "13 Temporal Typing models checked by Tanny and 3 Lean 4 behavior models.",
+        "14 Temporal Typing models checked by Tanny and 3 Lean 4 behavior models.",
         "verification/formal.md",
         None,
     ),
@@ -311,7 +311,7 @@ language features and builtins only.</p>
   <li><strong>MCP extensions &amp; ACP v1.</strong> Supports OAuth Client Credentials
   (<code>ext-auth</code>), async Tasks (<code>ext-tasks</code>), Agent Skills
   (<code>ext-skills</code>), and editor integration via <code>rio acp</code>.</li>
-  <li><strong>Formally checked behavior.</strong> 13 <a href="{TT}/" target="_blank" rel="noopener">Temporal Typing</a>
+  <li><strong>Formally checked behavior.</strong> 14 <a href="{TT}/" target="_blank" rel="noopener">Temporal Typing</a>
   models verified by <a href="{TANNY}/" target="_blank" rel="noopener">Tanny</a> plus Lean 4
   behavior models.</li>
 </ul>
@@ -339,19 +339,21 @@ $ rio run --agent agy "Add tests for the parser."''',
                 )
             }
 <p>Every tool call executes inside a fresh Small Python worker (<code>std=False</code>) with only
-Python 3 builtins, <code>open()</code> on <code>cwd</code> and <code>/tmp</code>, and configured
-external MCP servers:</p>
+Python 3 builtins (zero custom globals): <code>open()</code> reaches <code>cwd</code>, per-call
+<code>/tmp</code>, and <code>/rio/</code> for progressive disclosure and MCP RPC:</p>
 {
                 _code(
                     "python",
                     '''# Executed by the model via rio's single MCP tool: python
+print(open("/rio/fs/").read())  # list cwd without os.listdir
 src = open("calculator.py").read()
 open("calculator.py", "w").write(src.replace("a // b", "a / b"))
 
-# Optional: query external MCP servers configured in ~/.rio/mcp.json or ACP
-docs = mcp_tools("search")
-skills = mcp_skills("git")
-print("done", len(docs), len(skills))''',
+# Progressive disclosure & RPC for external MCP servers via open()
+print(open("/rio/mcp/docs/").read())
+with open("/rio/mcp/docs/search", "r+") as f:
+    f.write(repr({"query": "tasks"}))
+    result = eval(f.read())''',
                     title="codemode call",
                 )
             }
@@ -377,7 +379,7 @@ print("done", len(docs), len(skills))''',
   <tbody>
     <tr><td><strong>Headless runner</strong></td><td><code>rio run</code></td><td>Launches Claude, Codex, Gemini, or Antigravity with a lean prompt and <code>rio mcp</code>, restores launch files, reports OSC 7501 status</td></tr>
     <tr><td><strong>Codemode MCP server</strong></td><td><code>rio mcp</code></td><td>Serves <code>python</code> (Small Python), <code>io.modelcontextprotocol/tasks</code>, and <code>io.modelcontextprotocol/skills</code> over stdio JSON-RPC</td></tr>
-    <tr><td><strong>External MCP client</strong></td><td><code>mcp_tools</code>, <code>mcp_call</code>, <code>mcp_skills</code>, <code>mcp_read_skill</code></td><td>Lazily connects stdio &amp; Streamable HTTP servers with OAuth Client Credentials (<code>private_key_jwt</code> / client secret), task polling, and SHA-256 skill verification</td></tr>
+    <tr><td><strong>Virtual <code>/rio/</code> VFS</strong></td><td><code>open("/rio/...")</code></td><td>Progressive disclosure for <code>/rio/fs/</code>, <code>/rio/mcp/</code> (<code>r+</code> RPC with OAuth &amp; Tasks), and <code>/rio/skills/</code> (SHA-256 verified)</td></tr>
     <tr><td><strong>ACP v1 server</strong></td><td><code>rio acp</code></td><td>Exposes Rio to Zed, JetBrains, and other ACP clients with streaming updates, cancellation, and isolated per-session <code>mcpServers</code></td></tr>
   </tbody>
 </table>
@@ -417,10 +419,9 @@ running in <a href="{SMALL_PYTHON}" target="_blank" rel="noopener">Small Python<
   <li><strong>Explicit filesystem boundary.</strong> Only <code>cwd</code> and a fresh per-call
   <code>/tmp</code> are mounted for <code>open()</code>; <code>/tmp</code> disappears when the
   call ends.</li>
-  <li><strong>Composable MCP access.</strong> External tools and skills are called directly as
-  Python values via <code>mcp_tools()</code>, <code>mcp_call()</code>, <code>mcp_skills()</code>,
-  and <code>mcp_read_skill()</code>, without polluting the model's context with hundreds of tool
-  schemas.</li>
+  <li><strong>Progressive disclosure via <code>open("/rio/...")</code>.</strong> External MCP
+  servers, tool schemas, directory listings, and Agent Skills are read on demand through Python's
+  builtin <code>open()</code>, with zero custom globals and zero schema bloat in the prompt.</li>
 </ul>
 
 <h2 id="comparison">How It Compares</h2>
@@ -429,7 +430,7 @@ running in <a href="{SMALL_PYTHON}" target="_blank" rel="noopener">Small Python<
   <tbody>
     <tr><td>First-party CLIs</td><td>Many built-in tools + shell</td><td>Injected into prompt schemas</td><td>Unit tests</td></tr>
     <tr><td>Shell-only harnesses</td><td>Raw <code>bash</code></td><td>CLI wrapper via bash</td><td>Benchmarks &amp; tests</td></tr>
-    <tr><td><strong>Rio</strong></td><td>One Small Python <code>python</code> tool (builtins only)</td><td>Lazy codemode builtins + <code>ext-auth</code>, <code>ext-tasks</code>, <code>ext-skills</code></td><td>13 Temporal Typing models + Lean 4 + Docker evals</td></tr>
+    <tr><td><strong>Rio</strong></td><td>One Small Python <code>python</code> tool (builtins only)</td><td>Virtual <code>open("/rio/...")</code> + <code>ext-auth</code>, <code>ext-tasks</code>, <code>ext-skills</code></td><td>14 Temporal Typing models + Lean 4 + Docker evals</td></tr>
   </tbody>
 </table>
 

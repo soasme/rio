@@ -33,15 +33,16 @@ output; Rio exits with the CLI's exit code and prints the run directory, which
 keeps the full output of every codemode call.
 
 The `python` tool runs each call in a fresh [Small Python](https://pypi.org/project/small-python/)
-runtime (`std=False`, core Python 3 language features and builtins only — no stdlib
-imports), with the working directory and a per-call `/tmp` mounted for `open()`,
-and a model-chosen timeout (default 120 seconds, at most a day). Long output shows
-its head and tail, with the path of the full output. External MCP servers configured in `~/.rio/mcp.json`, `.mcp.json`, or via ACP
-`session/new` are reachable through `mcp_tools()`, `mcp_call(name, args)`,
-`mcp_skills()`, and `mcp_read_skill(server, uri)`. Rio implements the official
-MCP extensions for OAuth Client Credentials (`ext-auth`, including
-`private_key_jwt`), asynchronous Tasks (`io.modelcontextprotocol/tasks`), and
-Agent Skills (`io.modelcontextprotocol/skills`).
+runtime (`std=False`, core Python 3 language features and builtins only — zero
+custom globals and no stdlib imports). `open()` reaches the working directory, a
+per-call `/tmp`, and Rio's virtual `/rio/` namespace for progressive disclosure
+(`/rio/fs/` for directory listings, `/rio/mcp/` for MCP discovery and `r+` tool
+calls, `/rio/skills/` for local and remote skills). Calls run with a model-chosen
+timeout (default 120 seconds, at most a day); long output shows its head and tail
+with the path of the full output. Rio implements the official MCP extensions for
+OAuth Client Credentials (`ext-auth`, including `private_key_jwt`), asynchronous
+Tasks (`io.modelcontextprotocol/tasks`), and Agent Skills
+(`io.modelcontextprotocol/skills`).
 
 Use `rio mcp` from any MCP client:
 
@@ -83,6 +84,7 @@ cd tests/lean && lake build
 See [the Lean behavior models](tests/lean/README.md) for their scope and limits.
 
 * [rio.tools](src/rio/tools.py) runs the Small Python codemode tool.
+* [rio.vfs](src/rio/vfs.py) backs `open("/rio/...")` progressive disclosure and MCP RPC.
 * [rio.mcp](src/rio/mcp.py) serves codemode, MCP Tasks, and MCP Skills over stdio MCP.
 * [rio.mcp_client](src/rio/mcp_client.py) connects external stdio and Streamable HTTP MCP servers.
 * [rio.mcp_oauth](src/rio/mcp_oauth.py) implements MCP OAuth Client Credentials (including `private_key_jwt`).
