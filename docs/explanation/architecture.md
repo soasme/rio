@@ -31,7 +31,8 @@ flowchart LR
 | `gemini` | `--prompt`, `--yolo`, `--skip-trust` | `GEMINI_SYSTEM_MD` | excluded in settings | settings file via `GEMINI_CLI_SYSTEM_SETTINGS_PATH` |
 | `agy` | `-p`, `--dangerously-skip-permissions` | prepended to the task | kept | `.agents/mcp_config.json` in the workspace |
 
-Each CLI's MCP tool timeout is raised to one day, so the model's `timeout_s` decides.
+For `claude`, `codex`, and `gemini`, Rio raises the CLI's MCP tool timeout to one
+day so the model's `timeout_s` decides; `agy` runs with `--print-timeout 0s`.
 
 For `agy`, Rio writes `.agents/mcp_config.json` for the run and restores the
 previous file (or removes its own) when the CLI exits. Gemini's system settings

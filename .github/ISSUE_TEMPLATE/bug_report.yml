@@ -27,8 +27,8 @@ body:
     id: rio-version
     attributes:
       label: rio version
-      description: Output of `rio --version`
-      placeholder: rio 0.1.0
+      description: Output of `rio version`
+      placeholder: 0.11.0
     validations:
       required: true
 
@@ -49,22 +49,22 @@ body:
       required: true
 
   - type: input
-    id: provider-model
+    id: agent-model
     attributes:
-      label: Provider and model
-      description: Include both the provider and model you were using.
-      placeholder: openai / gpt-5
+      label: Agent CLI and model
+      description: Include the agent CLI (--agent) and model (-m), if set.
+      placeholder: claude / sonnet
     validations:
       required: true
 
   - type: dropdown
     id: surface
     attributes:
-      label: Surface
-      description: Where did the problem happen?
+      label: Command
+      description: Which Rio command were you running?
       options:
-        - CLI
-        - TUI
+        - rio run
+        - rio mcp
     validations:
       required: true
 

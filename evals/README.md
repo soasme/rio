@@ -28,7 +28,7 @@ setup failures. A stopped batch remains `complete: false, valid: false`.
 The runner validates graders before making any model calls. Every case includes:
 
 - `task.md`: requirements visible to the agent.
-- `case.json`: allowed changes, required test IDs, split, and expected terminal result.
+- `case.json`: allowed changes, required test IDs, split, category, and scenario.
 - `workspace/`, or a pinned repository base in `swebench.json`.
 - Hidden `grade.py`, or a SWE-bench `test.patch` and selected tests.
 - `reference/` or `reference.patch`: a passing solution.
@@ -96,7 +96,7 @@ production when changing the prompt or launch settings.
 Each trial retains `agent.stdout`, `agent.stderr`, `agent.diff`, `grade.json`, and
 `result.json`. Per-case calibration artifacts include every probe and grader log.
 `summary.json` records the exact source, harness, fixtures, dependency hashes, revision,
-dirty status, resolved settings, image IDs, installed task packages, platform, budgets,
+dirty status, resolved settings, image IDs, installed task packages, platform, tool limits,
 all scheduled results, and input stability. Edits during a run invalidate the saved summary.
 
 ```sh
@@ -111,7 +111,7 @@ Alternate baseline/candidate order across batches and avoid concurrent performan
 
 The primary metric is success on one attempt, estimated across repeats. Reports include
 per-case 95% Wilson intervals, median and p95 agent latency, successful latency, timeout
-rate, failure categories, and tokens/time per success including failed attempts. With
+rate, failure categories, median bash calls, and time per success including failed attempts. With
 three trials, intervals are wide and p95 is essentially the maximum; neither establishes
 statistical significance. Add trials based on the precision needed for a decision.
 Token and dollar usage stay unknown: agent CLIs report them in their own formats.

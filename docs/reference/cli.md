@@ -1,7 +1,7 @@
 # Command-line interface
 
 ```text
-rio run [-a AGENT] [-m MODEL] [--cwd PATH] TASK
+rio run [-a AGENT] [-m MODEL] [--cwd PATH] TASK...
 rio mcp [--cwd PATH] [--out PATH]
 rio version
 ```
@@ -20,8 +20,8 @@ A sole Markdown file is read as task text; otherwise the arguments are joined.
 | `--cwd PATH` | Project directory; defaults to the current directory. |
 
 The agent CLI writes to the terminal directly. Rio then prints `Run: DIR` on
-stderr and exits with the CLI's exit code; 1 if the CLI is not installed, 130 on
-interrupt.
+stderr and exits with the CLI's exit code; 1 if `--cwd` does not exist or the CLI
+cannot be launched, 130 on interrupt.
 
 `rio run` reports its status to the terminal with
 [OSC 7501](https://mitchellh.com/writing/program-status-osc7501) on stderr:
