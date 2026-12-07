@@ -1,8 +1,8 @@
 # rio
 
-Rio runs coding agents the [Freehand](https://microsoft.github.io/FreeHand/) way,
-with codemode instead of bash: give the model Small Python (core Python 3
-language features and builtins only) and let it decide everything else.
+Rio runs coding agents with a minimal codemode harness: give the model Small
+Python (core Python 3 language features and builtins only) and let it decide
+everything else.
 
 Rio has no model client and handles no tokens. It starts an agent CLI you already
 use and are logged in to (Claude Code, Codex, Gemini CLI or Antigravity), in headless

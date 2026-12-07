@@ -1,8 +1,7 @@
 # Architecture
 
-Rio follows [Freehand](https://microsoft.github.io/FreeHand/) using codemode instead
-of bash: give a frontier model a lean runtime description and one Small Python tool
-(`python`), and leave the decisions to it. Rio does not call models itself. Each
+Rio gives a frontier model a lean runtime description and one Small Python tool
+(`python`), and leaves the decisions to it. Rio does not call models itself. Each
 agent CLI keeps its own harness, login and model client; Rio only shapes what the
 model sees and provides the tool.
 

@@ -299,9 +299,8 @@ def build_pages(version: str) -> list[dict[str, str]]:
             ),
             "body": f"""
 <p class="lead"><strong>Minimal codemode for frontier coding agents.</strong>
-Rio follows <a href="https://microsoft.github.io/FreeHand/" target="_blank" rel="noopener">Freehand</a>
-with <a href="{SMALL_PYTHON}" target="_blank" rel="noopener">Small Python</a> instead of bash:
-it drives an agent CLI you are already logged in to (Claude Code, Codex, Gemini CLI, or
+Rio pairs <a href="{SMALL_PYTHON}" target="_blank" rel="noopener">Small Python</a> with
+agent CLIs you are already logged in to (Claude Code, Codex, Gemini CLI, or
 Antigravity) and gives the model one tool over MCP — <code>python</code>, running core Python 3
 language features and builtins only.</p>
 
@@ -400,13 +399,12 @@ print("done", len(docs), len(skills))''',
                 "Why Small Python codemode over raw bash, why drive existing CLIs, "
                 "and why model-check the agent harness."
             ),
-            "keywords": "why motivation freehand codemode small-python bash mcp acp",
+            "keywords": "why motivation codemode small-python bash mcp acp",
             "body": f"""
 <p>Most coding agent frameworks either lock you into one provider's client or hand the model a
-sprawling menu of bespoke file, search, and edit tools.
-<a href="https://microsoft.github.io/FreeHand/" target="_blank" rel="noopener">Freehand</a> showed
-that a lean prompt plus one general execution primitive outperforms rigid tool harnesses.
-Rio takes that one step further: <strong>Small Python codemode instead of bash</strong>.</p>
+sprawling menu of bespoke file, search, and edit tools. A lean prompt plus one general execution
+primitive keeps the harness simple and lets frontier models manage their own workflow.
+Rio uses <strong>Small Python codemode instead of bash</strong>.</p>
 
 <h2 id="codemode-not-bash">Codemode Instead of Bash</h2>
 <p>Instead of spawning arbitrary shell pipelines, Rio gives the model one <code>python</code> tool
@@ -430,7 +428,7 @@ running in <a href="{SMALL_PYTHON}" target="_blank" rel="noopener">Small Python<
   <thead><tr><th>Approach</th><th>Execution tool</th><th>External MCP</th><th>Verification</th></tr></thead>
   <tbody>
     <tr><td>First-party CLIs</td><td>Many built-in tools + shell</td><td>Injected into prompt schemas</td><td>Unit tests</td></tr>
-    <tr><td>Freehand</td><td>Raw <code>bash</code></td><td>CLI wrapper via bash</td><td>Benchmarks &amp; tests</td></tr>
+    <tr><td>Shell-only harnesses</td><td>Raw <code>bash</code></td><td>CLI wrapper via bash</td><td>Benchmarks &amp; tests</td></tr>
     <tr><td><strong>Rio</strong></td><td>One Small Python <code>python</code> tool (builtins only)</td><td>Lazy codemode builtins + <code>ext-auth</code>, <code>ext-tasks</code>, <code>ext-skills</code></td><td>13 Temporal Typing models + Lean 4 + Docker evals</td></tr>
   </tbody>
 </table>
