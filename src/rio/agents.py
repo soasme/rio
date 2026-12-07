@@ -1,8 +1,8 @@
-"""Launch agent CLIs headless, with Rio's bash tool as their MCP tool.
+"""Launch agent CLIs headless, with Rio's Small Python codemode tool over MCP.
 
 Each CLI keeps its own harness and login. Rio replaces the system prompt where the
 CLI allows it, turns off built-in tools where it can, and points the CLI at
-``rio mcp`` for the one tool it should use.
+``rio mcp`` for the one tool it should use: ``python``.
 """
 
 from __future__ import annotations
@@ -12,7 +12,7 @@ import sys
 from collections.abc import Callable
 from pathlib import Path
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from rio.tools import MAX_TIMEOUT_S
 
@@ -21,15 +21,15 @@ sends this conversation to you, executes the tools you call, and appends their r
 Nothing else is decided for you. How you approach the task and how you use your context are \
 yours to manage. Complete the task as efficiently and accurately as you can.
 
-Tool: bash, from the rio MCP server. Use it for all work: reading, searching and editing \
-files, and running programs. The working directory is {cwd}. You choose each command's \
-timeout; start long jobs detached and read their logs later.
+Tool: python, from the rio MCP server. Write code using only core Python 3 language features \
+and builtins (no stdlib imports). Use open() for files in {cwd} and per-call /tmp. \
+{mcp_note}You choose each call's timeout_s.
 
 When the task is done, reply without calling a tool: that reply ends the task, so say what \
 was produced and where.
 """
 
-# Gemini CLI built-in tools, turned off so the model uses rio's bash.
+# Gemini CLI built-in tools, turned off so the model uses rio's python tool.
 GEMINI_BUILTINS = [
     "run_shell_command",
     "write_file",
@@ -59,15 +59,25 @@ class Run(BaseModel):
     cwd: Path
     home: Path
     model: str | None = None
+    mcp_config: Path | None = None
+    mcp_servers: list[str] = Field(default_factory=list)
 
     @property
     def system(self) -> str:
-        return PROMPT.format(cwd=self.cwd)
+        mcp_note = (
+            f"Use mcp_tools() and mcp_call(name, args) for MCP servers: "
+            f"{', '.join(self.mcp_servers)}. "
+            if self.mcp_servers
+            else ""
+        )
+        return PROMPT.format(cwd=self.cwd, mcp_note=mcp_note)
 
     @property
     def server(self) -> dict[str, object]:
         """The stdio command that starts ``rio mcp`` for this run."""
         args = ["mcp", "--cwd", str(self.cwd), "--out", str(self.home / "out")]
+        if self.mcp_config is not None:
+            args += ["--mcp-config", str(self.mcp_config)]
         # The installed script, not `python -m rio`: Gemini security-checks interpreter
         # arguments as script paths.
         script = Path(sys.executable).with_name("rio")
@@ -92,7 +102,7 @@ def claude(run: Run) -> Launch:
     if run.model:
         argv += ["--model", run.model]
     return Launch(
-        argv=[*argv, "--allowedTools", "mcp__rio__bash"],
+        argv=[*argv, "--allowedTools", "mcp__rio__python"],
         env={"MCP_TOOL_TIMEOUT": str(MAX_TIMEOUT_S * 1000)},
     )
 

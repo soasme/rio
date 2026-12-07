@@ -1,13 +1,15 @@
 # rio
 
-Rio runs coding agents the [Freehand](https://microsoft.github.io/FreeHand/) way:
-give the model a shell and let it decide everything else.
+Rio runs coding agents the [Freehand](https://microsoft.github.io/FreeHand/) way,
+with codemode instead of bash: give the model Small Python (core Python 3
+language features and builtins only) and let it decide everything else.
 
 Rio has no model client and handles no tokens. It starts an agent CLI you already
 use and are logged in to (Claude Code, Codex, Gemini CLI or Antigravity), in headless
 mode, with its own harness. Rio replaces the system prompt where the CLI allows it,
 turns off built-in tools where it can, and gives the model one tool over MCP:
-`bash`, served by `rio mcp`.
+`python`, served by `rio mcp`. Rio also speaks [ACP v1](https://agentclientprotocol.com/)
+through `rio acp` for editor integration (Zed, JetBrains).
 
 ## Getting Started
 
@@ -28,19 +30,27 @@ rio run --agent agy "Add tests for the parser."
 
 A sole Markdown file argument is read as the task. The agent CLI prints its own
 output; Rio exits with the CLI's exit code and prints the run directory, which
-keeps the full output of every command.
+keeps the full output of every codemode call.
 
-The `bash` tool runs each command in its own process group with a model-chosen
-timeout (default 120 seconds, at most a day). Long output shows its head and tail,
-with the path of the full output. Use it from any MCP client:
+The `python` tool runs each call in a fresh [Small Python](https://pypi.org/project/small-python/)
+runtime (`std=False`, core Python 3 language features and builtins only — no stdlib
+imports), with the working directory and a per-call `/tmp` mounted for `open()`,
+and a model-chosen timeout (default 120 seconds, at most a day). Long output shows
+its head and tail, with the path of the full output. External MCP servers configured
+in `~/.rio/mcp.json`, `.mcp.json`, or via ACP `session/new` are reachable through
+`mcp_tools()` and `mcp_call(name, args)`.
+
+Use `rio mcp` from any MCP client:
 
 ```json
 {"mcpServers": {"rio": {"command": "rio", "args": ["mcp", "--cwd", "/path/to/project"]}}}
 ```
 
-Rio has no sandbox: commands run with your permissions, and approvals are turned
-off. Use a container or VM for code you do not trust. See
-[Architecture](docs/explanation/architecture.md).
+Or connect an ACP v1 editor client (such as Zed or JetBrains) to `rio acp`:
+
+```json
+{"agent_servers": {"Rio": {"command": "/path/to/rio", "args": ["acp"]}}}
+```
 
 ## Documentation
 
@@ -56,9 +66,9 @@ uv run mypy
 uv run tanny check src/rio/tools.py specs
 ```
 
-[`specs/`](specs) models a run, a bash call and the MCP server with
-[Temporal Typing](https://pypi.org/project/temporal-typing/); Tanny model-checks them
-and the contracts in `src/rio/tools.py`.
+[`specs/`](specs) models runs, Small Python codemode calls, the MCP server/client,
+and the ACP server with [Temporal Typing](https://pypi.org/project/temporal-typing/);
+Tanny model-checks them and the contracts in `src/rio/tools.py`.
 
 To run the Lean 4 verification, install [elan](https://github.com/leanprover/elan)
 and build the pinned toolchain from the repository root:
@@ -69,7 +79,9 @@ cd tests/lean && lake build
 
 See [the Lean behavior models](tests/lean/README.md) for their scope and limits.
 
-* [rio.tools](src/rio/tools.py) runs the bash tool.
+* [rio.tools](src/rio/tools.py) runs the Small Python codemode tool.
 * [rio.mcp](src/rio/mcp.py) serves it over stdio MCP.
+* [rio.mcp_client](src/rio/mcp_client.py) connects external stdio and Streamable HTTP MCP servers.
+* [rio.acp](src/rio/acp.py) serves Agent Client Protocol v1 over stdio JSON-RPC.
 * [rio.agents](src/rio/agents.py) builds the headless command for each agent CLI.
-* [rio.cli](src/rio/cli/README.md) runs tasks and serves MCP.
+* [rio.cli](src/rio/cli/README.md) runs tasks, serves MCP, and serves ACP.

@@ -1,4 +1,4 @@
-"""Agent CLIs launch headless with Rio's prompt and its bash tool over MCP."""
+"""Agent CLIs launch headless with Rio's lean prompt and Small Python codemode over MCP."""
 
 from __future__ import annotations
 
@@ -13,8 +13,20 @@ from rio.cli import _resolve_task, app, launch
 from rio.tools import MAX_TIMEOUT_S
 
 
-def run(tmp_path: Path, model: str | None = None) -> Run:
-    return Run(task="fix it", cwd=tmp_path / "project", home=tmp_path / "run", model=model)
+def run(
+    tmp_path: Path,
+    model: str | None = None,
+    mcp_config: Path | None = None,
+    mcp_servers: list[str] | None = None,
+) -> Run:
+    return Run(
+        task="fix it",
+        cwd=tmp_path / "project",
+        home=tmp_path / "run",
+        model=model,
+        mcp_config=mcp_config,
+        mcp_servers=mcp_servers or [],
+    )
 
 
 def test_server_runs_rio_mcp_for_the_run(tmp_path: Path) -> None:
@@ -31,13 +43,30 @@ def test_server_runs_rio_mcp_for_the_run(tmp_path: Path) -> None:
     assert str(server["command"]).startswith(str(Path(sys.executable).parent))
 
 
-def test_prompt_names_the_working_directory(tmp_path: Path) -> None:
+def test_server_forwards_session_mcp_config(tmp_path: Path) -> None:
+    cfg = tmp_path / "run" / "acp-mcp.json"
+    server = run(tmp_path, mcp_config=cfg).server
+    args = server["args"]
+    assert isinstance(args, list)
+    assert args[-2:] == ["--mcp-config", str(cfg)]
+
+
+def test_prompt_is_lean_and_specifies_core_python_builtins(tmp_path: Path) -> None:
     system = run(tmp_path).system
-    assert f"The working directory is {tmp_path / 'project'}." in system
+    assert "core Python 3 language features and builtins" in system
+    assert str(tmp_path / "project") in system
     assert "reply without calling a tool" in system
+    assert "mcp_tools" not in system
 
 
-def test_claude_uses_only_rio_bash(tmp_path: Path) -> None:
+def test_prompt_lists_configured_mcp_servers(tmp_path: Path) -> None:
+    system = run(tmp_path, mcp_servers=["docs", "fs"]).system
+    assert "mcp_tools()" in system
+    assert "mcp_call(name, args)" in system
+    assert "docs, fs" in system
+
+
+def test_claude_uses_only_rio_python(tmp_path: Path) -> None:
     spec = AGENTS["claude"](run(tmp_path, model="opus"))
     argv = spec.argv
     assert argv[:3] == ["claude", "-p", "fix it"]
@@ -47,7 +76,7 @@ def test_claude_uses_only_rio_bash(tmp_path: Path) -> None:
     assert config == {"mcpServers": {"rio": run(tmp_path).server}}
     assert "--strict-mcp-config" in argv
     assert argv[argv.index("--model") + 1] == "opus"
-    assert argv[-2:] == ["--allowedTools", "mcp__rio__bash"]
+    assert argv[-2:] == ["--allowedTools", "mcp__rio__python"]
     assert spec.env == {"MCP_TOOL_TIMEOUT": str(MAX_TIMEOUT_S * 1000)}
 
 
@@ -87,8 +116,13 @@ def test_launch_restores_replaced_files_and_removes_new_ones(tmp_path: Path) -> 
     existing = tmp_path / "existing.json"
     existing.write_text("mine")
     created = tmp_path / ".agents" / "mcp_config.json"
-    script = f"cat {existing} {created} > {tmp_path / 'seen'}; exit 4"
-    spec = Launch(argv=["bash", "-c", script], files={existing: "rio", created: "new"})
+    code = (
+        f"from pathlib import Path; "
+        f"Path({str(tmp_path / 'seen')!r}).write_text("
+        f"Path({str(existing)!r}).read_text() + Path({str(created)!r}).read_text()); "
+        f"raise SystemExit(4)"
+    )
+    spec = Launch(argv=[sys.executable, "-c", code], files={existing: "rio", created: "new"})
     assert launch(spec, tmp_path) == 4
     assert (tmp_path / "seen").read_text() == "rionew"
     assert existing.read_text() == "mine"
@@ -96,7 +130,11 @@ def test_launch_restores_replaced_files_and_removes_new_ones(tmp_path: Path) -> 
 
 
 def test_launch_passes_env(tmp_path: Path) -> None:
-    spec = Launch(argv=["bash", "-c", f"echo $RIO_X > {tmp_path / 'x'}"], env={"RIO_X": "1"})
+    code = (
+        f"import os; from pathlib import Path; "
+        f"Path({str(tmp_path / 'x')!r}).write_text(os.environ['RIO_X'] + '\\n')"
+    )
+    spec = Launch(argv=[sys.executable, "-c", code], env={"RIO_X": "1"})
     assert launch(spec, tmp_path) == 0
     assert (tmp_path / "x").read_text() == "1\n"
 

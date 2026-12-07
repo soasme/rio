@@ -111,11 +111,11 @@ Alternate baseline/candidate order across batches and avoid concurrent performan
 
 The primary metric is success on one attempt, estimated across repeats. Reports include
 per-case 95% Wilson intervals, median and p95 agent latency, successful latency, timeout
-rate, failure categories, median bash calls, and time per success including failed attempts. With
+rate, failure categories, median codemode calls, and time per success including failed attempts. With
 three trials, intervals are wide and p95 is essentially the maximum; neither establishes
 statistical significance. Add trials based on the precision needed for a decision.
 Token and dollar usage stay unknown: agent CLIs report them in their own formats.
-Rio counts bash calls and truncated outputs from the run directory.
+Rio counts codemode calls and truncated outputs from the run directory.
 
 The predeclared descriptive regression gate permits no observed success-rate drop and
 at most a 20% increase in successful median latency when both runs pass every attempt.

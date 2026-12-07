@@ -11,7 +11,7 @@ from rio.tools import MAX_OUTPUT_BYTES
 
 
 def run_metrics(runs: Path, max_output_bytes: int = MAX_OUTPUT_BYTES) -> dict:
-    """Count Rio bash calls from their output files; agent CLIs report usage themselves."""
+    """Count Rio codemode calls from their output files; agent CLIs report usage themselves."""
     outputs = sorted(runs.glob("*/out/*.txt"))
     return {
         "executions": len(outputs),

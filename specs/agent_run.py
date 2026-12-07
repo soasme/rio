@@ -1,4 +1,4 @@
-"""One `rio run`: the agent CLI calls rio's bash tool over MCP until it exits.
+"""One `rio run`: the agent CLI calls rio's python codemode tool over MCP until it exits.
 
 Models `rio.cli._run` and `rio.cli.launch` with the agent and the MCP server as
 one system. Rio writes a launch file (agy's `.agents/mcp_config.json`) over

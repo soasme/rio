@@ -1,7 +1,7 @@
 [project]
 name = "rio"
 version = "0.11.0"
-description = "Run agent CLIs (Claude Code, Codex, Gemini, Antigravity) with one bash tool over MCP."
+description = "Run agent CLIs (Claude Code, Codex, Gemini, Antigravity) with Small Python codemode over MCP and ACP."
 readme = "README.md"
 authors = [
     { name = "Ju Lin", email = "soasme@gmail.com" }
@@ -11,6 +11,7 @@ license = "MIT"
 license-files = ["LICENSE"]
 dependencies = [
     "pydantic>=2.11",
+    "small-python>=0.11.0",
     "temporal-typing>=0.8.1",
 ]
 

@@ -437,6 +437,7 @@ version = "0.11.0"
 source = { editable = "." }
 dependencies = [
     { name = "pydantic" },
+    { name = "small-python" },
     { name = "temporal-typing" },
 ]
 
@@ -453,6 +454,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "pydantic", specifier = ">=2.11" },
+    { name = "small-python", specifier = ">=0.11.0" },
     { name = "temporal-typing", specifier = ">=0.8.1" },
 ]
 
@@ -489,6 +491,21 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/5e/e5/9e274e24eeb027640ffc7442f21239f16d17f47acec15ae34f32e03a5c79/ruff-0.16.6-py3-none-win32.whl", hash = "sha256:0b87d9d16fcb63e8018423ca1d50b7260f15cb2da33e30db4baad4183a948c25", size = 10049212, upload-time = "2026-09-03T16:57:20.55Z" },
     { url = "https://files.pythonhosted.org/packages/22/31/72472449414223ed1a2da236b992adbb1a2ae59e34794574810f60ce068e/ruff-0.16.6-py3-none-win_amd64.whl", hash = "sha256:10d21c51c3495d8eaea7b703a16592117ea6eb1d649e36335aa965ff1173eb39", size = 10556402, upload-time = "2026-09-03T16:57:23.501Z" },
     { url = "https://files.pythonhosted.org/packages/fc/07/d781f8f8e1ac24bef9f3269cf62ffb1407ca24c3a8f12e5e22874f90528c/ruff-0.16.6-py3-none-win_arm64.whl", hash = "sha256:7a976c79b958f94e50a022a19f0f8c87387448020935ec14fc74331bd0a7f2c5", size = 10412850, upload-time = "2026-09-03T16:57:26.416Z" },
+]
+
+[[package]]
+name = "small-python"
+version = "0.11.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/8b/f5/f46fb31047944b266b6385a275b315d5094b632ac615573d15e21b5240ba/small_python-0.11.0.tar.gz", hash = "sha256:ed8121e6c38582222e8229eeb485e4405b3623365571f817fcf156d12acd62a7", size = 2166237, upload-time = "2026-12-04T12:16:41.363Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/98/05/f47ac47ba53f9646c708f5c83efe0286570588c391554bf3c52f3ace0393/small_python-0.11.0-py3-none-macosx_10_13_x86_64.whl", hash = "sha256:3a5df49aa616ad4bc80828ec35be7faec31260b9dde09e99db701ef008f253ce", size = 1263658, upload-time = "2026-12-04T12:16:26.873Z" },
+    { url = "https://files.pythonhosted.org/packages/a7/c5/a78deef8369ad6b037fba6604d5f24090dc012daabcc725806d9403a7502/small_python-0.11.0-py3-none-macosx_11_0_arm64.whl", hash = "sha256:2f7cd1f332fd2562e6676efca473622128481125de79d342969f86f7257c57d1", size = 1166399, upload-time = "2026-12-04T12:16:28.721Z" },
+    { url = "https://files.pythonhosted.org/packages/37/75/889900a8a21fe9c9be9b06773480854858aaf8a3de62c7e8610f5645e489/small_python-0.11.0-py3-none-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:143de6f4a071061c5874476a321bc1379fb7c659139f19e082d667aafb236dd7", size = 3847026, upload-time = "2026-12-04T12:16:30.415Z" },
+    { url = "https://files.pythonhosted.org/packages/37/58/e150def9b4fc5a112173487aea6c6770b95be863572dc074e011f99291ee/small_python-0.11.0-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:1018472cec20ff15ae98ee728e5f36c672d634e6aa68bddd8cad10ff69b9e705", size = 3940886, upload-time = "2026-12-04T12:16:32.593Z" },
+    { url = "https://files.pythonhosted.org/packages/aa/79/0de8908b04739ae31060f7cdc8d334e7eb184124625b6c716610236091a6/small_python-0.11.0-py3-none-musllinux_1_2_aarch64.whl", hash = "sha256:a4beb1066bff9ba86a6206e6b0a43b60bde201ff124f47528bfeef5c7348dca6", size = 3861458, upload-time = "2026-12-04T12:16:34.546Z" },
+    { url = "https://files.pythonhosted.org/packages/e6/9c/31250f28c6f24ed84b2af2d30ad367e4b871368add28e3d6adf402195076/small_python-0.11.0-py3-none-musllinux_1_2_x86_64.whl", hash = "sha256:b66795d7b60cc1c7f741c86cb5608f17e8f43cd70ab5a9e8e7ba5975961b6a4e", size = 3965923, upload-time = "2026-12-04T12:16:37.708Z" },
+    { url = "https://files.pythonhosted.org/packages/6d/35/fce5dd05c082a335d049f7cccb7e41704077f648655352e0e9a8e4f82690/small_python-0.11.0-py3-none-win_amd64.whl", hash = "sha256:466225d31d4d6e910cf7bedb31fd840473acd74405f3d74625a16c20632015cc", size = 1227605, upload-time = "2026-12-04T12:16:39.503Z" },
 ]
 
 [[package]]

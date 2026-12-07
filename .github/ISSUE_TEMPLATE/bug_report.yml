@@ -65,6 +65,7 @@ body:
       options:
         - rio run
         - rio mcp
+        - rio acp
     validations:
       required: true
 

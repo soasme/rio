@@ -2,7 +2,8 @@
 
 ```text
 rio run [-a AGENT] [-m MODEL] [--cwd PATH] TASK...
-rio mcp [--cwd PATH] [--out PATH]
+rio mcp [--cwd PATH] [--out PATH] [--mcp-config PATH]
+rio acp [-a AGENT] [-m MODEL]
 rio version
 ```
 
@@ -10,8 +11,9 @@ A subcommand is required. Bare `rio` prints usage to stderr and exits with statu
 
 ## `rio run`
 
-Runs a task with an agent CLI in headless mode and Rio's `bash` tool over MCP.
-A sole Markdown file is read as task text; otherwise the arguments are joined.
+Runs a task with an agent CLI in headless mode and Rio's Small Python `python`
+codemode tool over MCP. A sole Markdown file is read as task text; otherwise the
+arguments are joined.
 
 | Option | Description |
 | --- | --- |
@@ -31,17 +33,35 @@ when stderr is a terminal and `TERM` is not `dumb`. Set `RIO_PROGRAM_STATUS=1` o
 
 ## `rio mcp`
 
-Serves the `bash` tool over stdio MCP until stdin closes.
+Serves the `python` codemode tool over stdio MCP until stdin closes.
 
 | Option | Description |
 | --- | --- |
-| `--cwd PATH` | Directory commands run in; defaults to the current directory. |
-| `--out PATH` | Directory for full command output; defaults to a new `~/.rio/runs/RUN_ID/out`. |
+| `--cwd PATH` | Working directory mounted for `open()`; defaults to the current directory. |
+| `--out PATH` | Directory for full call output; defaults to a new `~/.rio/runs/RUN_ID/out`. |
+| `--mcp-config PATH` | Optional private JSON file with extra session MCP servers (literal env/headers). |
 
-`bash` takes `command` and an optional `timeout_s` (1 to 86400, default 120). It
-returns combined stdout and stderr ending in `[exit N, Ts]` or
-`[killed after Ns timeout]`. Output over 40,000 bytes shows its head and tail and
-the path of the full output.
+`python` takes `code` and an optional `timeout_s` (1 to 86400, default 120). Code runs
+in a fresh Small Python runtime (`std=False`, core Python 3 language features and
+builtins only) with `cwd` and a per-call `/tmp` mounted, plus `mcp_tools(query='')`
+and `mcp_call(name, args=None)` for configured external MCP servers. It returns
+captured output ending in `[exit N, Ts]`, `[killed after Ns timeout]`, or
+`[worker error, Ts]`. Output over 40,000 bytes shows its head and tail and the path
+of the full output.
+
+## `rio acp`
+
+Serves [Agent Client Protocol v1](https://agentclientprotocol.com/) over
+newline-delimited JSON-RPC 2.0 on stdin/stdout (`initialize`, `session/new`,
+`session/prompt`, `session/cancel`, streaming `session/update`).
+
+| Option | Description |
+| --- | --- |
+| `-a`, `--agent claude\|codex\|gemini\|agy` | Agent CLI used for prompts; defaults to `claude`. |
+| `-m`, `--model MODEL` | Model name, passed to the agent CLI. |
+
+`session/new` accepts `cwd` (existing absolute directory) and optional `mcpServers`
+(stdio and Streamable HTTP). Diagnostics go to stderr; stdout is reserved for ACP.
 
 ## `rio version`
 

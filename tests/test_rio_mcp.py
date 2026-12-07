@@ -1,4 +1,4 @@
-"""Rio's bash tool and the stdio MCP server that exposes it."""
+"""Rio's Small Python codemode tool and the stdio MCP server that exposes it."""
 
 from __future__ import annotations
 
@@ -26,7 +26,7 @@ def request(n: int, method: str, params: dict[str, Any] | None = None) -> dict[s
     return {"jsonrpc": "2.0", "id": n, "method": method, "params": params or {}}
 
 
-def test_handshake_lists_the_one_tool(tmp_path: Path) -> None:
+def test_handshake_lists_the_one_python_tool(tmp_path: Path) -> None:
     responses = rpc(
         Server(tmp_path, tmp_path / "out"),
         request(1, "initialize", {"protocolVersion": "2025-03-26"}),
@@ -37,7 +37,7 @@ def test_handshake_lists_the_one_tool(tmp_path: Path) -> None:
     assert [r["id"] for r in responses] == [1, 2, 3]
     assert responses[0]["result"]["protocolVersion"] == "2025-03-26"
     assert responses[0]["result"]["capabilities"] == {"tools": {}}
-    assert [t["name"] for t in responses[1]["result"]["tools"]] == ["bash"]
+    assert [t["name"] for t in responses[1]["result"]["tools"]] == ["python"]
     assert responses[2]["result"] == {}
 
 
@@ -45,21 +45,51 @@ def test_call_runs_in_cwd_and_keeps_full_output(tmp_path: Path) -> None:
     (tmp_path / "a.txt").write_text("hi")
     [response] = rpc(
         Server(tmp_path, tmp_path / "out"),
-        request(1, "tools/call", {"name": "bash", "arguments": {"command": "cat a.txt"}}),
+        request(
+            1,
+            "tools/call",
+            {"name": "python", "arguments": {"code": 'print(open("a.txt").read())'}},
+        ),
     )
     result = response["result"]
     assert not result["isError"]
     assert result["content"][0]["text"].startswith("hi\n[exit 0, ")
-    assert (tmp_path / "out" / "0001.txt").read_text() == "hi"
+    assert (tmp_path / "out" / "0001.txt").read_text() == "hi\n"
+
+
+def test_stdlib_imports_are_blocked_with_hint(tmp_path: Path) -> None:
+    text = tools.run_code("import os", 5, tmp_path, tmp_path / "o.txt")
+    assert "ModuleNotFoundError" in text
+    assert tools.IMPORT_HINT in text
+    assert "[exit 1, " in text
+
+
+def test_per_call_tmp_is_writable_and_ephemeral(tmp_path: Path) -> None:
+    first = tools.run_code(
+        'open("/tmp/note.txt", "w").write("hello")\nprint(open("/tmp/note.txt").read())',
+        5,
+        tmp_path,
+        tmp_path / "o1.txt",
+    )
+    assert first.startswith("hello\n[exit 0, ")
+    second = tools.run_code(
+        'open("/tmp/note.txt").read()',
+        5,
+        tmp_path,
+        tmp_path / "o2.txt",
+    )
+    assert "FileNotFoundError" in second
+    assert "[exit 1, " in second
 
 
 @pytest.mark.parametrize(
     ("params", "expected"),
     [
+        ({"name": "bash", "arguments": {"command": "true"}}, "unknown tool bash"),
         ({"name": "edit", "arguments": {}}, "unknown tool edit"),
-        ({"name": "bash", "arguments": {"command": 1}}, "command must be a string"),
-        ({"name": "bash", "arguments": {"command": "true", "timeout_s": 0}}, "timeout_s must"),
-        ({"name": "bash", "arguments": {"command": "true", "timeout_s": True}}, "timeout_s must"),
+        ({"name": "python", "arguments": {"code": 1}}, "code must be a string"),
+        ({"name": "python", "arguments": {"code": "pass", "timeout_s": 0}}, "timeout_s must"),
+        ({"name": "python", "arguments": {"code": "pass", "timeout_s": True}}, "timeout_s must"),
     ],
 )
 def test_invalid_calls_are_tool_errors(
@@ -81,9 +111,17 @@ def test_unknown_method_and_bad_json_are_protocol_errors(tmp_path: Path) -> None
 
 
 def test_rio_mcp_serves_over_stdio(tmp_path: Path) -> None:
+    (tmp_path / "msg.txt").write_text("from-file")
     messages = [
         request(1, "initialize", {"protocolVersion": "2025-06-18"}),
-        request(2, "tools/call", {"name": "bash", "arguments": {"command": "pwd; echo err >&2"}}),
+        request(
+            2,
+            "tools/call",
+            {
+                "name": "python",
+                "arguments": {"code": 'print(open("msg.txt").read()); print(1 + 2)'},
+            },
+        ),
     ]
     result = subprocess.run(
         [sys.executable, "-m", "rio", "mcp", "--cwd", str(tmp_path), "--out", str(tmp_path / "o")],
@@ -95,21 +133,21 @@ def test_rio_mcp_serves_over_stdio(tmp_path: Path) -> None:
     )
     responses = [json.loads(line) for line in result.stdout.splitlines()]
     text = responses[1]["result"]["content"][0]["text"]
-    assert text.startswith(f"{tmp_path}\nerr\n[exit 0, ")
+    assert text.startswith("from-file\n3\n[exit 0, ")
 
 
-def test_timeout_kills_the_process_group(tmp_path: Path) -> None:
-    result = tools.bash("echo start; sleep 30 & sleep 30", 1, tmp_path, tmp_path / "o.txt")
+def test_timeout_stops_infinite_loop(tmp_path: Path) -> None:
+    result = tools.run_code(
+        "print('start')\nwhile True:\n    pass", 1, tmp_path, tmp_path / "o.txt"
+    )
     assert result == "start\n[killed after 1s timeout]"
 
 
-def test_detached_job_does_not_block(tmp_path: Path) -> None:
-    result = tools.bash("nohup sleep 30 > /dev/null 2>&1 &", 5, tmp_path, tmp_path / "o.txt")
-    assert result.startswith("[exit 0, ")
-
-
-def test_nonzero_exit_is_reported(tmp_path: Path) -> None:
-    assert tools.bash("exit 3", 5, tmp_path, tmp_path / "o.txt").startswith("[exit 3, ")
+def test_system_exit_codes_are_reported(tmp_path: Path) -> None:
+    assert tools.run_code("exit(3)", 5, tmp_path, tmp_path / "o1.txt").startswith("[exit 3, ")
+    assert tools.run_code("exit(0)", 5, tmp_path, tmp_path / "o2.txt").startswith("[exit 0, ")
+    msg = tools.run_code('raise SystemExit("boom")', 5, tmp_path, tmp_path / "o3.txt")
+    assert msg.startswith("boom\n[exit 1, ")
 
 
 def test_long_output_keeps_head_and_tail(tmp_path: Path) -> None:

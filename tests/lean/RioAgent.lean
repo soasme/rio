@@ -1,6 +1,7 @@
-/- Independent behavior model of Rio's tool and its delivery to agent CLIs
-(`rio.mcp`, `rio.agents`): one bash tool over MCP and the server in every launch.
-Timeouts, shown output and the run lifecycle are checked with Tanny (`specs/`). -/
+/- Independent behavior model of Rio's Small Python codemode tool, MCP server/client,
+ACP v1 server, and CLI launchers (`rio.mcp`, `rio.mcp_client`, `rio.acp`, `rio.agents`).
+Timeouts, shown output, codemode cleanup, MCP client/server, ACP turns, and the run
+lifecycle are checked with Tanny (`specs/`). -/
 namespace RioAgent
 
 /-- MCP messages, reduced to what the server decides on. -/
@@ -30,15 +31,17 @@ theorem unknown_methods_are_errors : reply (.request "resources/list") = .method
   decide
 theorem bad_json_is_a_parse_error : reply .unparsable = .parseError := rfl
 
-/-- The server lists exactly one tool; any other name is a tool error, not a crash. -/
-def tools : List String := ["bash"]
+/-- The server lists exactly one codemode tool (`python`); bash and other names are tool errors. -/
+def tools : List String := ["python"]
 
 def callError (name : String) (timeoutOk : Bool) : Bool := !(name ∈ tools ∧ timeoutOk)
 
-theorem only_bash_is_listed : tools = ["bash"] := rfl
+theorem only_python_is_listed : tools = ["python"] := rfl
+theorem bash_is_not_exposed (ok : Bool) : callError "bash" ok = true := by
+  cases ok <;> decide
 theorem unknown_tool_is_an_error (ok : Bool) : callError "edit" ok = true := by
   cases ok <;> decide
-theorem valid_bash_call_runs : callError "bash" true = false := by decide
+theorem valid_python_call_runs : callError "python" true = false := by decide
 
 /-- Each call keeps its full output in its own numbered file. -/
 def outputFiles (calls : Nat) : List Nat := List.range' 1 calls
@@ -49,7 +52,19 @@ theorem one_file_per_call (calls : Nat) : (outputFiles calls).length = calls := 
 theorem files_are_distinct (calls : Nat) : (outputFiles calls).Nodup := by
   simpa [outputFiles] using List.nodup_range' (s := 1) (n := calls)
 
-/-- Every launcher gives the CLI the rio server; Claude additionally gets only rio's bash. -/
+/-- Session MCP servers cannot collide with already-configured server names. -/
+def mergeSessionServers (configured session : List String) : Option (List String) :=
+  if session.any configured.contains then none else some (configured ++ session)
+
+theorem collision_is_rejected :
+    mergeSessionServers ["docs"] ["docs", "extra"] = none := by decide
+
+/-- ACP requires `initialize` before any session method. -/
+def acpSessionAllowed (initialized : Bool) : Bool := initialized
+
+theorem acp_rejects_session_before_init : acpSessionAllowed false = false := rfl
+
+/-- Every launcher gives the CLI the rio server; Claude additionally gets only rio's python. -/
 structure Launch where
   hasRioServer : Bool
   builtinsOff : Bool

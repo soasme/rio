@@ -5,13 +5,13 @@ Run `lake build` in this directory. CI builds all targets.
 | Model | Python behavior |
 | --- | --- |
 | `RioEvals.lean` | Required tests must finish and pass; zero exits, skips, missing tests, and timeouts cannot bypass grading. A trial passes only if the agent exited 0 and its scenario was exercised. Comparisons require stable inputs and all scheduled trials. Failed attempts contribute to cost, and unknown usage is not free. (`evals/sandbox.py`, `evals/run.py`, `evals/metrics.py`) |
-| `RioAgent.lean` | MCP notifications get no reply, known methods are answered, unknown methods and bad JSON are errors; only `bash` is listed and other tool names are tool errors; one distinct output file per call; every agent CLI gets the rio server (`rio.mcp`, `rio.agents`) |
+| `RioAgent.lean` | MCP notifications get no reply, known methods are answered, unknown methods and bad JSON are errors; only `python` is listed and `bash` or other names are tool errors; one distinct output file per call; session MCP server name collisions are rejected; ACP rejects session calls before `initialize`; every agent CLI gets the rio server (`rio.mcp`, `rio.mcp_client`, `rio.acp`, `rio.agents`) |
 | `RioCli.lean` | Required subcommands, known `--agent` names, OSC 7501 status override and lifecycle, exit codes taken from the agent CLI, release verification before publishing (`rio.cli`, `rio.cli.status`, `scripts/bumpversion.py`) |
 
-Temporal Typing specs in [`specs/`](../../specs) and contracts in `src/rio/tools.py` cover timeouts, shown output, the run lifecycle, bash calls and MCP reply order; run `uv run tanny check src/rio/tools.py specs`.
+Temporal Typing specs in [`specs/`](../../specs) and contracts in `src/rio/tools.py` cover timeouts, shown output, the run lifecycle, Small Python codemode calls, MCP server/client behavior, and the ACP server state machine; run `uv run tanny check src/rio/tools.py specs`.
 
 These are independent behavior models, not proofs extracted from Python.
-They do not prove process cleanup, the agent CLIs' behavior, or MCP transport details.
+They do not prove process cleanup, the agent CLIs' behavior, or MCP/ACP transport details.
 Python tests cover the implementation and its failure paths.
 
 See the [CLI reference](../../docs/reference/cli.md).

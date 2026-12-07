@@ -5,18 +5,20 @@
 ```bash
 rio run --agent claude "Fix the failing tests."
 rio mcp --cwd . --out /tmp/rio-out
+rio acp --agent codex
 rio version
 ```
 
 `rio run` builds a `Launch` with `rio.agents`, writes its files, runs the agent CLI
 with inherited stdio, and restores the files afterwards (`launch`). `rio mcp` serves
-`rio.mcp` on stdin and stdout.
+`rio.mcp` (Small Python codemode) on stdin and stdout. `rio acp` serves `rio.acp`
+(Agent Client Protocol v1) on stdin and stdout.
 
 ## Modules
 
 | Module | Responsibility |
 | --- | --- |
-| [__init__.py](__init__.py) | Parse commands, resolve task text or Markdown files, launch agent CLIs, serve MCP. |
+| [__init__.py](__init__.py) | Parse commands, resolve task text or Markdown files, launch agent CLIs, serve MCP and ACP. |
 | [status.py](status.py) | Report terminal program status through OSC 7501. |
 
 See the [CLI reference](../../../docs/reference/cli.md) for all commands and options.

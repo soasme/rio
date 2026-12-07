@@ -1,6 +1,6 @@
 # Rio documentation
 
-Rio runs an agent CLI headless, with one `bash` tool served over MCP.
+Rio runs an agent CLI headless, with one `python` codemode tool (Small Python) served over MCP, plus an ACP v1 server for editors.
 
 ## Tutorials
 
@@ -16,4 +16,4 @@ Rio runs an agent CLI headless, with one `bash` tool served over MCP.
 
 ## Packages
 
-- [rio.cli](../src/rio/cli/README.md): task startup, MCP serving, and command dispatch.
+- [rio.cli](../src/rio/cli/README.md): task startup, MCP/ACP serving, and command dispatch.

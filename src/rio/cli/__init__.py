@@ -11,9 +11,10 @@ from collections.abc import Sequence
 from contextlib import suppress
 from pathlib import Path
 
-from rio import mcp
+from rio import acp, mcp
 from rio.agents import AGENTS, Launch, Run
 from rio.cli import status
+from rio.mcp_client import load_servers
 from rio.version import current_version
 
 
@@ -21,7 +22,7 @@ def build_parser() -> argparse.ArgumentParser:
     """Build Rio's command-line parser."""
     parser = argparse.ArgumentParser(
         prog="rio",
-        description="Run coding tasks with an agent CLI and Rio's bash tool.",
+        description="Run coding tasks with an agent CLI and Rio's Small Python codemode tool.",
     )
     commands = parser.add_subparsers(title="commands", metavar="COMMAND", required=True)
 
@@ -39,11 +40,27 @@ def build_parser() -> argparse.ArgumentParser:
     run_parser.set_defaults(handler=_run, parser=run_parser)
 
     mcp_parser = commands.add_parser(
-        "mcp", help="serve the bash tool over MCP", description="Serve the bash tool over stdio."
+        "mcp",
+        help="serve the python codemode tool over MCP",
+        description="Serve the Small Python codemode tool over stdio MCP.",
     )
-    mcp_parser.add_argument("--cwd", type=Path, help="Working directory for commands.")
+    mcp_parser.add_argument("--cwd", type=Path, help="Working directory for code execution.")
     mcp_parser.add_argument("--out", type=Path, help="Directory for full command output.")
+    mcp_parser.add_argument(
+        "--mcp-config", type=Path, help="Optional private JSON file with extra MCP servers."
+    )
     mcp_parser.set_defaults(handler=_mcp)
+
+    acp_parser = commands.add_parser(
+        "acp",
+        help="serve Agent Client Protocol v1 over stdio",
+        description="Expose Rio over the Agent Client Protocol (ACP v1) on stdin/stdout.",
+    )
+    acp_parser.add_argument(
+        "-a", "--agent", choices=list(AGENTS), default="claude", help="Agent CLI (default: claude)."
+    )
+    acp_parser.add_argument("-m", "--model", help="Model name, passed to the agent CLI.")
+    acp_parser.set_defaults(handler=_acp)
 
     version_parser = commands.add_parser("version", help="print the installed version")
     version_parser.set_defaults(handler=_version)
@@ -65,9 +82,14 @@ def _run(args: argparse.Namespace) -> None:
     if not cwd.is_dir():
         print(f"rio: error: Working directory does not exist: {cwd}", file=sys.stderr)
         raise SystemExit(1)
+    try:
+        configured = sorted(load_servers(cwd).keys())
+    except ValueError as exc:
+        print(f"rio: error: {exc}", file=sys.stderr)
+        raise SystemExit(1) from None
     home = runs_dir() / uuid.uuid4().hex
     home.mkdir(parents=True)
-    run = Run(task=task, cwd=cwd, home=home, model=args.model)
+    run = Run(task=task, cwd=cwd, home=home, model=args.model, mcp_servers=configured)
     status.report("working")
     try:
         code = launch(AGENTS[args.agent](run), cwd)
@@ -113,7 +135,18 @@ def launch(spec: Launch, cwd: Path) -> int:
 def _mcp(args: argparse.Namespace) -> None:
     cwd = (args.cwd or Path.cwd()).resolve()
     out = args.out or runs_dir() / uuid.uuid4().hex / "out"
-    mcp.serve(mcp.Server(cwd, out.resolve()))
+    try:
+        servers = load_servers(cwd, session_config=args.mcp_config)
+    except ValueError as exc:
+        print(f"rio: error: {exc}", file=sys.stderr)
+        raise SystemExit(1) from None
+    mcp.serve(mcp.Server(cwd, out.resolve(), servers=servers))
+
+
+def _acp(args: argparse.Namespace) -> None:
+    code = acp.serve(agent=args.agent, model=args.model)
+    if code:
+        raise SystemExit(code)
 
 
 def _version(args: argparse.Namespace) -> None:
