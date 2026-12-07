@@ -22,8 +22,11 @@ flowchart LR
 | Module | Job |
 | --- | --- |
 | `rio.tools` | Run one Small Python codemode call: `std=False` (builtins only), mounted `cwd` and `/tmp`, model-chosen timeout, bounded output. |
-| `rio.mcp` | Serve `python` over stdio MCP (newline-delimited JSON-RPC 2.0). |
-| `rio.mcp_client` | Connect external stdio and Streamable HTTP MCP servers into codemode (`mcp_tools`, `mcp_call`). |
+| `rio.mcp` | Serve `python`, `io.modelcontextprotocol/tasks`, and `io.modelcontextprotocol/skills` over stdio MCP. |
+| `rio.mcp_client` | Connect external stdio and Streamable HTTP MCP servers into codemode (`mcp_tools`, `mcp_call`, `mcp_skills`, `mcp_read_skill`). |
+| `rio.mcp_oauth` | MCP OAuth Client Credentials (`client_secret_basic`, `client_secret_post`, `private_key_jwt`). |
+| `rio.mcp_tasks` | Asynchronous task handles (`resultType: "task"`, `tasks/get`, `tasks/cancel`). |
+| `rio.mcp_skills` | Local skill catalog (`skills/list`, `skills/get`, `resources/read`, `resources/directory/read`) and SHA-256 verification. |
 | `rio.acp` | Expose Rio over Agent Client Protocol v1 (`initialize`, `session/new`, `session/prompt`, `session/cancel`, `session/update`, per-session `mcpServers`). |
 | `rio.agents` | Build the headless command, lean system prompt, environment, and config files for each CLI. |
 | `rio.cli` | `rio run`, `rio mcp`, `rio acp`, `rio version`. |
@@ -44,15 +47,30 @@ For `agy`, Rio writes `.agents/mcp_config.json` for the run and restores the
 previous file (or removes its own) when the CLI exits. Gemini's system settings
 file replaces any admin system settings for that run.
 
-## External MCP servers
+## External MCP servers and extensions
 
 External MCP servers are configured in `~/.rio/mcp.json` and `<cwd>/.mcp.json` using
 the standard `mcpServers` object (project entries override global entries by name;
-`${VAR}` expands from the environment). Over `rio acp`, clients may also supply
-per-session stdio or Streamable HTTP servers in `session/new` (`mcpServers`); their
-environment values and HTTP headers stay literal and cannot collide with configured
-server names. Connections open lazily on first `mcp_tools()` / `mcp_call()` and
-close when `rio mcp` exits.
+`${VAR}` expands from the environment). HTTP servers may include an `oauth` object
+(`clientId` plus `clientSecret` or `privateKeyFile`) for the MCP OAuth Client
+Credentials extension. Over `rio acp`, clients may also supply per-session stdio
+or Streamable HTTP servers in `session/new` (`mcpServers`); their environment values
+and HTTP headers stay literal and cannot collide with configured server names.
+Connections open lazily on first use and close when `rio mcp` exits.
+
+Rio implements three official MCP extensions on both server and client where
+applicable:
+
+- **`io.modelcontextprotocol/oauth-client-credentials` (`ext-auth`)**: RFC 9728 /
+  RFC 8414 / OIDC discovery with `client_secret_basic`, `client_secret_post`, and
+  RFC 7523 `private_key_jwt` (RSA / ECDSA) on HTTP 401.
+- **`io.modelcontextprotocol/tasks` (`ext-tasks`)**: capability-gated asynchronous
+  `tools/call` returning `CreateTaskResult` (`resultType: "task"`), `tasks/get`,
+  `tasks/cancel`, and automatic client-side task polling.
+- **`io.modelcontextprotocol/skills` (`ext-skills`)**: serves project skills under
+  `.agents/skills/` and `.claude/skills/` via `skills/list`, `skills/get`,
+  `resources/read`, and `resources/directory/read` (`directoryRead: true`), with
+  SHA-256 digest verification on client reads.
 
 ## Runs
 

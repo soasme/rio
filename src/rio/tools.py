@@ -25,9 +25,10 @@ PYTHON = {
     "description": (
         "Run Python 3 code in Small Python (core Python 3 language features and builtins only; "
         "no stdlib imports). open() accesses files in the working directory and a fresh per-call "
-        "/tmp. Call mcp_tools(query='') and mcp_call(name, args=None) for configured MCP servers. "
-        "Execution stops after timeout_s seconds (default 120). Long output shows its head and "
-        "tail with the path of the full output."
+        "/tmp. Call mcp_tools(query=''), mcp_call(name, args=None), mcp_skills(query=''), and "
+        "mcp_read_skill(server, uri) for configured MCP servers. Execution stops after timeout_s "
+        "seconds (default 120). Long output shows its head and tail with the path of the full "
+        "output."
     ),
     "inputSchema": {
         "type": "object",
@@ -91,6 +92,8 @@ def run_code(
                 runtime.mount(scratch, "/tmp")
                 runtime.define("mcp_tools", client.tools)
                 runtime.define("mcp_call", client.call)
+                runtime.define("mcp_skills", client.skills)
+                runtime.define("mcp_read_skill", client.read_skill)
                 try:
                     runtime.exec(code, "<codemode>")
                 except small_python.Error as exc:

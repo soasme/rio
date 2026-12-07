@@ -1,43 +1,66 @@
-"""A stdio MCP server that exposes Rio's Small Python codemode tool to any agent CLI."""
+"""A stdio MCP server exposing Rio's Small Python codemode tool, Tasks, and Skills extensions."""
 
 from __future__ import annotations
 
 import json
 import sys
+import threading
 from pathlib import Path
 from typing import Any, TextIO
 
 from rio import tools
 from rio.mcp_client import McpClient, McpServerConfig
+from rio.mcp_skills import SKILLS_EXTENSION, SkillCatalog
+from rio.mcp_tasks import TASKS_EXTENSION, TaskManager, client_supports_tasks
 from rio.version import current_version
 
 PROTOCOL_VERSION = "2025-06-18"
 
 
 class Server:
-    """Answer MCP JSON-RPC requests; each codemode call writes its full output to ``out``."""
+    """Answer MCP JSON-RPC requests with ``python`` codemode, Tasks, and Skills extensions."""
 
     def __init__(
         self,
         cwd: Path,
         out: Path,
         servers: dict[str, McpServerConfig] | None = None,
+        *,
+        skills_dirs: list[Path] | None = None,
+        async_tasks: bool = False,
     ) -> None:
         self.cwd = cwd
         self.out = out
         self.calls = 0
+        self._call_lock = threading.Lock()
         self.mcp_client = McpClient(servers or {})
+        self.tasks = TaskManager()
+        self.skills = SkillCatalog(cwd, roots=skills_dirs)
+        self.async_tasks = async_tasks
+
+    def _capabilities(self) -> dict[str, Any]:
+        return {
+            "tools": {},
+            "resources": {},
+            "extensions": {
+                TASKS_EXTENSION: {},
+                SKILLS_EXTENSION: {"directoryRead": True},
+            },
+        }
 
     def handle(self, message: dict[str, Any]) -> dict[str, Any] | None:
         """Return the response to one message, or ``None`` for a notification."""
         if "id" not in message:
             return None
+        rid = message["id"]
         method = message.get("method")
         params = message.get("params") or {}
-        if method == "initialize":
+        if not isinstance(params, dict):
+            return _error(rid, -32602, "params must be an object")
+        if method in ("initialize", "server/discover"):
             result: dict[str, Any] = {
                 "protocolVersion": params.get("protocolVersion", PROTOCOL_VERSION),
-                "capabilities": {"tools": {}},
+                "capabilities": self._capabilities(),
                 "serverInfo": {"name": "rio", "version": current_version()},
             }
         elif method == "ping":
@@ -46,24 +69,90 @@ class Server:
             result = {"tools": [tools.PYTHON]}
         elif method == "tools/call":
             result = self._call(params)
+        elif method == "tasks/get":
+            task_id = params.get("taskId")
+            if not isinstance(task_id, str) or not task_id:
+                return _error(rid, -32602, "taskId must be a nonempty string")
+            found = self.tasks.get(task_id)
+            if found is None:
+                return _error(rid, -32602, f"Unknown task: {task_id}")
+            result = found
+        elif method == "tasks/cancel":
+            task_id = params.get("taskId")
+            if not isinstance(task_id, str) or not task_id:
+                return _error(rid, -32602, "taskId must be a nonempty string")
+            if not self.tasks.cancel(task_id):
+                return _error(rid, -32602, f"Unknown task: {task_id}")
+            result = {"resultType": "complete"}
+        elif method == "tasks/update":
+            task_id = params.get("taskId")
+            if not isinstance(task_id, str) or not self.tasks.is_input_required(task_id):
+                return _error(rid, -32602, "Task is not waiting for input")
+            result = {"resultType": "complete"}
+        elif method == "skills/list":
+            cursor = params.get("cursor")
+            result = self.skills.list_skills(cursor=cursor if isinstance(cursor, str) else None)
+        elif method == "skills/get":
+            uri = params.get("uri")
+            if not isinstance(uri, str) or not uri:
+                return _error(rid, -32602, "uri must be a nonempty string")
+            skill = self.skills.get_skill(uri)
+            if skill is None:
+                return _error(rid, -32602, f"Unknown skill: {uri}")
+            result = skill
+        elif method == "resources/list":
+            result = {"resources": self.skills.list_resources()}
+        elif method == "resources/read":
+            uri = params.get("uri")
+            if not isinstance(uri, str) or not uri:
+                return _error(rid, -32602, "uri must be a nonempty string")
+            resource = self.skills.read_resource(uri)
+            if resource is None:
+                return _error(rid, -32602, f"Unknown resource: {uri}")
+            result = resource
+        elif method == "resources/directory/read":
+            uri = params.get("uri")
+            if not isinstance(uri, str) or not uri:
+                return _error(rid, -32602, "uri must be a nonempty string")
+            listing = self.skills.read_directory(uri)
+            if listing is None:
+                return _error(rid, -32602, f"Unknown directory resource: {uri}")
+            result = listing
         else:
-            return _error(message["id"], -32601, f"Method not found: {method}")
-        return {"jsonrpc": "2.0", "id": message["id"], "result": result}
+            return _error(rid, -32601, f"Method not found: {method}")
+        return {"jsonrpc": "2.0", "id": rid, "result": result}
+
+    def _run_tool(self, name: Any, args: Any) -> dict[str, Any]:
+        if name != "python":
+            return {"content": [{"type": "text", "text": f"unknown tool {name}"}], "isError": True}
+        with self._call_lock:
+            self.calls += 1
+            call_num = self.calls
+            self.out.mkdir(parents=True, exist_ok=True)
+        text, error = tools.call(
+            args if isinstance(args, dict) else {},
+            self.cwd,
+            self.out / f"{call_num:04d}.txt",
+            mcp_client=self.mcp_client,
+        )
+        return {"content": [{"type": "text", "text": text}], "isError": error}
 
     def _call(self, params: dict[str, Any]) -> dict[str, Any]:
         name, args = params.get("name"), params.get("arguments") or {}
-        if name != "python":
-            text, error = f"unknown tool {name}", True
-        else:
-            self.calls += 1
-            self.out.mkdir(parents=True, exist_ok=True)
-            text, error = tools.call(
-                args, self.cwd, self.out / f"{self.calls:04d}.txt", mcp_client=self.mcp_client
+        if client_supports_tasks(params) and (self.async_tasks or bool(params.get("task"))):
+            raw_task = params.get("task")
+            task_opts: dict[str, Any] = raw_task if isinstance(raw_task, dict) else {}
+            raw_ttl = task_opts.get("ttlMs", 300_000)
+            ttl_ms = raw_ttl if isinstance(raw_ttl, int) or raw_ttl is None else 300_000
+            return self.tasks.create(
+                lambda _cancel: self._run_tool(name, args),
+                ttl_ms=ttl_ms,
             )
-        return {"content": [{"type": "text", "text": text}], "isError": error}
+        return self._run_tool(name, args)
 
     def close(self) -> None:
-        """Close any lazily opened external MCP server connections."""
+        """Stop active tasks and close any lazily opened external MCP connections."""
+        self.tasks.close()
         self.mcp_client.close()
 
 

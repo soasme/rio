@@ -36,7 +36,14 @@ def test_handshake_lists_the_one_python_tool(tmp_path: Path) -> None:
     )
     assert [r["id"] for r in responses] == [1, 2, 3]
     assert responses[0]["result"]["protocolVersion"] == "2025-03-26"
-    assert responses[0]["result"]["capabilities"] == {"tools": {}}
+    assert responses[0]["result"]["capabilities"] == {
+        "tools": {},
+        "resources": {},
+        "extensions": {
+            "io.modelcontextprotocol/tasks": {},
+            "io.modelcontextprotocol/skills": {"directoryRead": True},
+        },
+    }
     assert [t["name"] for t in responses[1]["result"]["tools"]] == ["python"]
     assert responses[2]["result"] == {}
 
@@ -101,7 +108,7 @@ def test_invalid_calls_are_tool_errors(
 
 
 def test_unknown_method_and_bad_json_are_protocol_errors(tmp_path: Path) -> None:
-    responses = rpc(Server(tmp_path, tmp_path / "out"), request(1, "resources/list"), "{nope")
+    responses = rpc(Server(tmp_path, tmp_path / "out"), request(1, "prompts/list"), "{nope")
     assert responses[0]["error"]["code"] == -32601
     assert responses[1] == {
         "jsonrpc": "2.0",

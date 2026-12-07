@@ -36,9 +36,12 @@ The `python` tool runs each call in a fresh [Small Python](https://pypi.org/proj
 runtime (`std=False`, core Python 3 language features and builtins only — no stdlib
 imports), with the working directory and a per-call `/tmp` mounted for `open()`,
 and a model-chosen timeout (default 120 seconds, at most a day). Long output shows
-its head and tail, with the path of the full output. External MCP servers configured
-in `~/.rio/mcp.json`, `.mcp.json`, or via ACP `session/new` are reachable through
-`mcp_tools()` and `mcp_call(name, args)`.
+its head and tail, with the path of the full output. External MCP servers configured in `~/.rio/mcp.json`, `.mcp.json`, or via ACP
+`session/new` are reachable through `mcp_tools()`, `mcp_call(name, args)`,
+`mcp_skills()`, and `mcp_read_skill(server, uri)`. Rio implements the official
+MCP extensions for OAuth Client Credentials (`ext-auth`, including
+`private_key_jwt`), asynchronous Tasks (`io.modelcontextprotocol/tasks`), and
+Agent Skills (`io.modelcontextprotocol/skills`).
 
 Use `rio mcp` from any MCP client:
 
@@ -80,8 +83,11 @@ cd tests/lean && lake build
 See [the Lean behavior models](tests/lean/README.md) for their scope and limits.
 
 * [rio.tools](src/rio/tools.py) runs the Small Python codemode tool.
-* [rio.mcp](src/rio/mcp.py) serves it over stdio MCP.
+* [rio.mcp](src/rio/mcp.py) serves codemode, MCP Tasks, and MCP Skills over stdio MCP.
 * [rio.mcp_client](src/rio/mcp_client.py) connects external stdio and Streamable HTTP MCP servers.
+* [rio.mcp_oauth](src/rio/mcp_oauth.py) implements MCP OAuth Client Credentials (including `private_key_jwt`).
+* [rio.mcp_tasks](src/rio/mcp_tasks.py) implements the MCP Tasks extension (`io.modelcontextprotocol/tasks`).
+* [rio.mcp_skills](src/rio/mcp_skills.py) implements the MCP Skills extension (`io.modelcontextprotocol/skills`).
 * [rio.acp](src/rio/acp.py) serves Agent Client Protocol v1 over stdio JSON-RPC.
 * [rio.agents](src/rio/agents.py) builds the headless command for each agent CLI.
 * [rio.cli](src/rio/cli/README.md) runs tasks, serves MCP, and serves ACP.

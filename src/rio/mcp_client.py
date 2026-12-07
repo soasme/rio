@@ -1,4 +1,10 @@
-"""External MCP client for codemode: stdio and Streamable HTTP, stdlib only.
+"""External MCP client for codemode: stdio and Streamable HTTP, stdlib + OAuth.
+
+Supports:
+- ``io.modelcontextprotocol/oauth-client-credentials`` (client secret and ``private_key_jwt``)
+- ``io.modelcontextprotocol/tasks`` (client capability negotiation and automatic task polling)
+- ``io.modelcontextprotocol/skills`` (``skills/list``, ``skills/get``, digest-verified reads,
+  and gated ``resources/directory/read``)
 
 Configured servers live in ``~/.rio/mcp.json`` and ``<cwd>/.mcp.json`` in the
 ``mcpServers`` format (project entries override global entries by name).
@@ -8,10 +14,12 @@ and cannot collide with configured server names.
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import re
 import subprocess
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -19,8 +27,13 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from rio.mcp_oauth import McpAuthError, McpOAuth, client_credentials_token
+from rio.mcp_skills import SKILLS_EXTENSION, verify_digest
+from rio.mcp_tasks import TASKS_EXTENSION
+
 PROTOCOL_VERSION = "2025-06-18"
 HTTP_TIMEOUT_S = 60.0
+TASK_POLL_TIMEOUT_S = 300.0
 SERVER_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 _ENV_VAR_RE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
 
@@ -50,6 +63,7 @@ class McpServerConfig(BaseModel):
     cwd: str | None = None
     url: str | None = None
     headers: dict[str, str] = Field(default_factory=dict)
+    oauth: McpOAuth | None = None
     literal: bool = False
 
     @field_validator("url")
@@ -68,6 +82,26 @@ class McpServerConfig(BaseModel):
         """HTTP headers for a Streamable HTTP server."""
         transform = (lambda v: v) if self.literal else expand_env
         return {key: transform(val) for key, val in self.headers.items()}
+
+    def resolved_oauth(self) -> McpOAuth | None:
+        """OAuth config with ``${VAR}`` expanded unless ``literal=True``."""
+        if self.oauth is None or self.literal:
+            return self.oauth
+        return McpOAuth(
+            clientId=expand_env(self.oauth.client_id),
+            clientSecret=(
+                expand_env(self.oauth.client_secret)
+                if self.oauth.client_secret is not None
+                else None
+            ),
+            privateKeyFile=(
+                expand_env(self.oauth.private_key_file)
+                if self.oauth.private_key_file is not None
+                else None
+            ),
+            keyId=expand_env(self.oauth.key_id) if self.oauth.key_id is not None else None,
+            scope=expand_env(self.oauth.scope) if self.oauth.scope is not None else None,
+        )
 
 
 def _read_config_file(path: Path, *, literal: bool) -> dict[str, McpServerConfig]:
@@ -126,6 +160,9 @@ class _Connection:
         self.next_id = 0
         self.process: subprocess.Popen[bytes] | None = None
         self.session_id: str | None = None
+        self.bearer_token: str | None = None
+        self.authorized = False
+        self.server_extensions: dict[str, Any] = {}
         if config.command:
             env = {**os.environ, **config.resolved_env()}
             argv = [config.command, *config.args]
@@ -139,19 +176,23 @@ class _Connection:
                     cwd=config.cwd or None,
                 )
             except OSError as exc:
-                raise McpClientError(
-                    f"{name}: could not start server ({exc.strerror or exc})"
-                ) from None
+                reason = exc.strerror or exc
+                raise McpClientError(f"{name}: could not start server ({reason})") from None
         elif not config.url:
             raise McpClientError(f"{name}: server needs command or url")
-        self.request(
+        init_result = self.request(
             "initialize",
             {
                 "protocolVersion": PROTOCOL_VERSION,
-                "capabilities": {},
+                "capabilities": {"extensions": {TASKS_EXTENSION: {}}},
                 "clientInfo": {"name": "rio", "version": "0"},
             },
         )
+        caps = init_result.get("capabilities")
+        if isinstance(caps, dict):
+            exts = caps.get("extensions")
+            if isinstance(exts, dict):
+                self.server_extensions = dict(exts)
         self._notify("notifications/initialized")
 
     def _notify(self, method: str) -> None:
@@ -200,13 +241,15 @@ class _Connection:
                     return replies
         raise McpClientError(f"{self.name}: server exited")
 
-    def _send_http(self, payload: str) -> list[dict[str, Any]]:
+    def _post_http(self, payload: str) -> tuple[int, dict[str, str], str]:
         assert self.config.url is not None
         headers = {
             **self.config.resolved_headers(),
             "Accept": "application/json, text/event-stream",
             "Content-Type": "application/json",
         }
+        if self.bearer_token:
+            headers["Authorization"] = f"Bearer {self.bearer_token}"
         if self.session_id:
             headers["Mcp-Session-Id"] = self.session_id
         req = urllib.request.Request(
@@ -217,20 +260,34 @@ class _Connection:
         )
         try:
             with urllib.request.urlopen(req, timeout=HTTP_TIMEOUT_S) as resp:
-                status = resp.status
-                content_type = resp.headers.get("Content-Type", "")
-                sid = resp.headers.get("Mcp-Session-Id")
-                if sid:
-                    self.session_id = sid
+                resp_headers = {k.lower(): v for k, v in resp.headers.items()}
                 body = resp.read().decode("utf-8", errors="replace")
+                return resp.status, resp_headers, body
         except urllib.error.HTTPError as exc:
-            raise McpClientError(f"{self.name}: HTTP {exc.code}") from None
+            resp_headers = {k.lower(): v for k, v in exc.headers.items()} if exc.headers else {}
+            return exc.code, resp_headers, ""
         except (urllib.error.URLError, OSError, TimeoutError):
-            # Sanitized: never echo URLs or headers that may contain secrets.
             raise McpClientError(f"{self.name}: HTTP transport failed") from None
+
+    def _send_http(self, payload: str) -> list[dict[str, Any]]:
+        assert self.config.url is not None
+        status, resp_headers, body = self._post_http(payload)
+        oauth = self.config.resolved_oauth()
+        if status == 401 and oauth is not None and not self.authorized:
+            self.authorized = True
+            try:
+                self.bearer_token = client_credentials_token(
+                    self.config.url, oauth, resp_headers.get("www-authenticate", "")
+                )
+            except McpAuthError as exc:
+                raise McpClientError(f"{self.name}: OAuth failed ({exc})") from None
+            status, resp_headers, body = self._post_http(payload)
         if status >= 400:
             raise McpClientError(f"{self.name}: HTTP {status}")
-        if "text/event-stream" in content_type:
+        sid = resp_headers.get("mcp-session-id")
+        if sid:
+            self.session_id = sid
+        if "text/event-stream" in resp_headers.get("content-type", ""):
             return _parse_sse(body)
         if not body.strip():
             return []
@@ -246,6 +303,68 @@ class _Connection:
         while True:
             result = self.request("tools/list", params)
             items = result.get("tools", [])
+            if isinstance(items, list):
+                found.extend(item for item in items if isinstance(item, dict))
+            cursor = result.get("nextCursor")
+            if not cursor:
+                return found
+            params = {"cursor": cursor}
+
+    def call_tool(self, tool_name: str, args: dict[str, Any]) -> dict[str, Any]:
+        params: dict[str, Any] = {
+            "name": tool_name,
+            "arguments": args,
+            "_meta": {
+                "io.modelcontextprotocol/clientCapabilities": {"extensions": {TASKS_EXTENSION: {}}}
+            },
+        }
+        result = self.request("tools/call", params)
+        if result.get("resultType") == "task":
+            return self._await_task(result)
+        return result
+
+    def _await_task(self, created: dict[str, Any]) -> dict[str, Any]:
+        task_id = created.get("taskId")
+        if not isinstance(task_id, str) or not task_id:
+            raise McpClientError(f"{self.name}: task response missing taskId")
+        deadline = time.monotonic() + TASK_POLL_TIMEOUT_S
+        poll_ms = created.get("pollIntervalMs", 100)
+        while True:
+            sleep_s = min(max(int(poll_ms) if isinstance(poll_ms, int) else 100, 10), 2000) / 1000.0
+            time.sleep(sleep_s)
+            current = self.request("tasks/get", {"taskId": task_id})
+            status = current.get("status")
+            if status == "completed":
+                inner = current.get("result")
+                if not isinstance(inner, dict):
+                    raise McpClientError(f"{self.name}: completed task missing result")
+                return inner
+            if status == "failed":
+                err = current.get("error")
+                detail = err.get("message", err) if isinstance(err, dict) else "task failed"
+                raise McpClientError(f"{self.name}: {detail}")
+            if status == "cancelled":
+                raise McpClientError(f"{self.name}: task {task_id} was cancelled")
+            if time.monotonic() >= deadline:
+                raise McpClientError(f"{self.name}: timed out waiting for task {task_id}")
+            if isinstance(current.get("pollIntervalMs"), int):
+                poll_ms = current["pollIntervalMs"]
+
+    def supports_skills(self) -> bool:
+        return SKILLS_EXTENSION in self.server_extensions
+
+    def supports_skill_directory_read(self) -> bool:
+        cfg = self.server_extensions.get(SKILLS_EXTENSION)
+        return isinstance(cfg, dict) and bool(cfg.get("directoryRead"))
+
+    def list_skills(self) -> list[dict[str, Any]]:
+        if not self.supports_skills():
+            return []
+        found: list[dict[str, Any]] = []
+        params: dict[str, Any] = {}
+        while True:
+            result = self.request("skills/list", params)
+            items = result.get("skills", [])
             if isinstance(items, list):
                 found.extend(item for item in items if isinstance(item, dict))
             cursor = result.get("nextCursor")
@@ -279,6 +398,7 @@ class McpClient:
     def __init__(self, servers: dict[str, McpServerConfig]) -> None:
         self.servers = dict(servers)
         self.connections: dict[str, _Connection] = {}
+        self.skill_digests: dict[tuple[str, str], str] = {}
         self.closed = False
 
     def _connect(self, name: str) -> _Connection:
@@ -308,13 +428,11 @@ class McpClient:
         return found
 
     def call(self, name: str, args: dict[str, Any] | None = None) -> Any:
-        """Call ``server.tool``; return structured content, joined text, or content blocks."""
+        """Call ``server.tool`` (polling tasks automatically when returned)."""
         server_name, _, tool_name = name.partition(".")
         if not tool_name:
             raise McpClientError(f"MCP tool name must be server.tool: {name}")
-        result = self._connect(server_name).request(
-            "tools/call", {"name": tool_name, "arguments": args or {}}
-        )
+        result = self._connect(server_name).call_tool(tool_name, args or {})
         content = result.get("content", [])
         blocks = content if isinstance(content, list) else []
         if result.get("isError"):
@@ -325,11 +443,90 @@ class McpClient:
             return _join_text(blocks)
         return blocks
 
+    def task_get(self, server_name: str, task_id: str) -> dict[str, Any]:
+        """Inspect a task on an external MCP server via ``tasks/get``."""
+        return self._connect(server_name).request("tasks/get", {"taskId": task_id})
+
+    def task_cancel(self, server_name: str, task_id: str) -> dict[str, Any]:
+        """Cancel a task on an external MCP server via ``tasks/cancel``."""
+        return self._connect(server_name).request("tasks/cancel", {"taskId": task_id})
+
+    def _record_skill_digests(self, server_name: str, skill: dict[str, Any]) -> None:
+        resources = skill.get("resources")
+        if not isinstance(resources, list):
+            return
+        for item in resources:
+            if isinstance(item, dict):
+                uri = item.get("uri")
+                digest = item.get("digest")
+                if isinstance(uri, str) and isinstance(digest, str):
+                    self.skill_digests[(server_name, uri)] = digest
+
+    def skills(self, query: str = "") -> list[dict[str, Any]]:
+        """List skills advertised by external MCP servers supporting ``ext-skills``."""
+        words = query.lower().split()
+        found: list[dict[str, Any]] = []
+        for server_name in sorted(self.servers):
+            conn = self._connect(server_name)
+            for skill in conn.list_skills():
+                self._record_skill_digests(server_name, skill)
+                raw_fm = skill.get("frontmatter")
+                fm: dict[str, Any] = raw_fm if isinstance(raw_fm, dict) else {}
+                entry = {
+                    "server": server_name,
+                    "uri": str(skill.get("uri", "")),
+                    "name": str(fm.get("name", "")),
+                    "description": str(fm.get("description", "")),
+                    "frontmatter": fm,
+                    "resources": skill.get("resources", []),
+                }
+                haystack = f"{entry['server']} {entry['name']} {entry['description']}".lower()
+                if all(word in haystack for word in words):
+                    found.append(entry)
+        return found
+
+    def read_skill(self, server_name: str, uri: str) -> str:
+        """Read a skill resource and verify its SHA-256 digest against the held manifest."""
+        conn = self._connect(server_name)
+        if not conn.supports_skills():
+            raise McpClientError(f"{server_name}: server does not support {SKILLS_EXTENSION}")
+        if (server_name, uri) not in self.skill_digests and uri.endswith("/SKILL.md"):
+            got = conn.request("skills/get", {"uri": uri})
+            if isinstance(got.get("skill"), dict):
+                self._record_skill_digests(server_name, got["skill"])
+        result = conn.request("resources/read", {"uri": uri})
+        contents = result.get("contents")
+        if not isinstance(contents, list) or not contents or not isinstance(contents[0], dict):
+            raise McpClientError(f"{server_name}: empty resource response for {uri}")
+        first = contents[0]
+        if isinstance(first.get("text"), str):
+            text: str = first["text"]
+            raw = text.encode("utf-8")
+        elif isinstance(first.get("blob"), str):
+            raw = base64.b64decode(first["blob"])
+            text = raw.decode("utf-8", errors="replace")
+        else:
+            raise McpClientError(f"{server_name}: unsupported resource content for {uri}")
+        expected = self.skill_digests.get((server_name, uri))
+        if expected is not None and not verify_digest(raw, expected):
+            raise McpClientError(f"{server_name}: digest mismatch for {uri}")
+        return text
+
+    def read_skill_dir(self, server_name: str, uri: str) -> list[dict[str, Any]]:
+        """Read direct children of a skill directory via ``resources/directory/read``."""
+        conn = self._connect(server_name)
+        if not conn.supports_skill_directory_read():
+            raise McpClientError(f"{server_name}: server does not support resources/directory/read")
+        result = conn.request("resources/directory/read", {"uri": uri})
+        resources = result.get("resources", [])
+        return [r for r in resources if isinstance(r, dict)] if isinstance(resources, list) else []
+
     def close(self) -> None:
         self.closed = True
         for connection in self.connections.values():
             connection.close()
         self.connections.clear()
+        self.skill_digests.clear()
 
 
 def _join_text(blocks: list[Any]) -> str:

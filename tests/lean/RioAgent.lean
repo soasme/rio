@@ -18,7 +18,10 @@ inductive Reply where
   | parseError
   deriving DecidableEq, Repr
 
-def methods : List String := ["initialize", "ping", "tools/list", "tools/call"]
+def methods : List String :=
+  ["initialize", "server/discover", "ping", "tools/list", "tools/call",
+   "tasks/get", "tasks/cancel", "tasks/update",
+   "skills/list", "skills/get", "resources/list", "resources/read", "resources/directory/read"]
 
 def reply : Message → Reply
   | .notification => .none
@@ -27,7 +30,7 @@ def reply : Message → Reply
 
 theorem notifications_get_no_reply : reply .notification = .none := rfl
 theorem tool_calls_are_answered : reply (.request "tools/call") = .result := by decide
-theorem unknown_methods_are_errors : reply (.request "resources/list") = .methodNotFound := by
+theorem unknown_methods_are_errors : reply (.request "prompts/list") = .methodNotFound := by
   decide
 theorem bad_json_is_a_parse_error : reply .unparsable = .parseError := rfl
 
@@ -63,6 +66,25 @@ theorem collision_is_rejected :
 def acpSessionAllowed (initialized : Bool) : Bool := initialized
 
 theorem acp_rejects_session_before_init : acpSessionAllowed false = false := rfl
+
+/-- MCP Tasks (`io.modelcontextprotocol/tasks`): a task handle is returned only when
+    the client declared the tasks extension on the request. -/
+def mayReturnTask (clientCap wantsAsync : Bool) : Bool := clientCap && wantsAsync
+
+theorem task_never_returned_without_client_cap (wantsAsync : Bool) :
+    mayReturnTask false wantsAsync = false := by cases wantsAsync <;> rfl
+
+/-- MCP Skills (`io.modelcontextprotocol/skills`): digest mismatch rejects the read,
+    and `resources/directory/read` requires `directoryRead = true`. -/
+def skillReadAccepted (serverCap digestMatches : Bool) : Bool := serverCap && digestMatches
+
+theorem tampered_skill_is_rejected (cap : Bool) :
+    skillReadAccepted cap false = false := by cases cap <;> rfl
+
+def dirReadAllowed (skillsCap dirCap : Bool) : Bool := skillsCap && dirCap
+
+theorem dir_read_requires_flag (skillsCap : Bool) :
+    dirReadAllowed skillsCap false = false := by cases skillsCap <;> rfl
 
 /-- Every launcher gives the CLI the rio server; Claude additionally gets only rio's python. -/
 structure Launch where
