@@ -1,6 +1,6 @@
 [project]
 name = "rio"
-version = "0.10.0"
+version = "0.11.0"
 description = "Run agent CLIs (Claude Code, Codex, Gemini, Antigravity) with one bash tool over MCP."
 readme = "README.md"
 authors = [

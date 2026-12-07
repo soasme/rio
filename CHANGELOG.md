@@ -1,3 +1,13 @@
+# 0.11.0
+
+* fix(evals): drop stale expected_terminal from case files
+* Update tests.yml
+* feat: model agent behavior with temporal-typing
+* refactor!: drive agent CLIs and serve bash over MCP
+* refactor!: rebuild rio as a Freehand-style agent
+* chore(deps): bump small-python to 0.9.0 ([#203](https://github.com/soasme/rio/pull/203))
+* chore(deps): bump small-python to 0.6.0 ([#202](https://github.com/soasme/rio/pull/202))
+
 # 0.10.0
 
 * fix(coding): tell the model /tmp is deleted after each code cell ([#201](https://github.com/soasme/rio/pull/201))
