@@ -1,15 +1,18 @@
 """Plan-9-style virtual filesystem under ``/rio/`` for Small Python's ``open()``.
 
-Provides progressive disclosure and MCP tool invocation using only Python's
-builtin ``open()`` — zero custom globals in the Small Python runtime:
+Provides progressive disclosure, asynchronous command requests, and MCP RPC
+using only Python's builtin ``open()`` — zero custom globals in Small Python:
 
-- ``/rio/`` — index of virtual namespaces (``fs/``, ``mcp/``, ``skills/``)
+- ``/rio/`` — index of virtual namespaces (``fs/``, ``cmd/``, ``mcp/``, ``skills/``)
 - ``/rio/fs/[dir]`` — list files and subdirectories inside ``cwd``
+- ``/rio/cmd/`` (read) — usage and list of submitted async command jobs
+- ``/rio/cmd`` (r+/w) — write a shell command (or dict with ``timeout_s``) to
+  submit an async job; returns ``/rio/cmd/<id>`` immediately
+- ``/rio/cmd/<id>/{status,output,wait,ctl}`` — inspect, stream, await, or
+  cancel (write ``kill`` to ``ctl``) a command job
 - ``/rio/mcp/`` — list configured external MCP server names
 - ``/rio/mcp/<server>/`` — list tool names and summaries on ``<server>``
-- ``/rio/mcp/<server>/<tool>`` (read) — full description and input schema
-- ``/rio/mcp/<server>/<tool>`` (r+/w+) — write JSON or Python dict literal,
-  read ``repr(result)`` (auto-executes on ``read()``)
+- ``/rio/mcp/<server>/<tool>`` (read / r+) — inspect schema or invoke tool
 - ``/rio/skills/`` — list local and remote ``ext-skills`` entries
 - ``/rio/skills/<source>/<path>`` — read skill file (SHA-256 verified for remote)
 """
@@ -21,6 +24,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+from rio.cmd import CmdManager, parse_cmd_request
 from rio.mcp_client import McpClient, McpClientError
 from rio.mcp_skills import SkillCatalog
 
@@ -28,9 +32,18 @@ _IGNORED_FS = frozenset({".git", "__pycache__"})
 
 ROOT_INDEX = (
     "/rio/fs/      list directory entries inside cwd (e.g. open('/rio/fs/').read())\n"
+    "/rio/cmd/     async command requests: open('/rio/cmd', 'r+'), write(cmd), read() -> job path;"
+    " then read <job>/wait, <job>/status, <job>/output, or write 'kill' to <job>/ctl\n"
     "/rio/mcp/     configured MCP servers (read /rio/mcp/<server>/, /rio/mcp/<server>/<tool>;"
     " open(..., 'r+'), write(repr(args)), eval(read()) to call)\n"
     "/rio/skills/  available Agent Skills (read /rio/skills/<source>/<path>)\n"
+)
+
+CMD_HELP = (
+    'submit: with open("/rio/cmd", "r+") as f: f.write("pytest -q"); job = f.read().strip()\n'
+    'await:  open(job + "/wait").read()\n'
+    'check:  open(job + "/status").read()  |  open(job + "/output").read()\n'
+    'cancel: with open(job + "/ctl", "w") as f: f.write("kill")\n'
 )
 
 
@@ -73,10 +86,12 @@ class RioVfs:
         self,
         cwd: Path,
         mcp_client: McpClient,
+        cmd_manager: CmdManager,
         skills: SkillCatalog | None = None,
     ) -> None:
         self.cwd = cwd.resolve()
         self.mcp_client = mcp_client
+        self.cmd_manager = cmd_manager
         self.skills = skills if skills is not None else SkillCatalog(self.cwd)
 
     def read(self, path: str) -> str:
@@ -87,6 +102,8 @@ class RioVfs:
         namespace, rest = parts[0], parts[1:]
         if namespace == "fs":
             return self._read_fs(rest)
+        if namespace == "cmd":
+            return self._read_cmd(rest)
         if namespace == "mcp":
             return self._read_mcp(rest)
         if namespace == "skills":
@@ -94,19 +111,48 @@ class RioVfs:
         raise FileNotFoundError(f"No such virtual path: {path}")
 
     def exec_write(self, path: str, payload: str) -> str:
-        """Handle ``open('/rio/mcp/<server>/<tool>', 'r+')`` write-then-read RPC."""
+        """Handle writes to ``/rio/cmd``, ``/rio/cmd/<id>/ctl``, or ``/rio/mcp/<srv>/<tool>``."""
         parts, trailing_slash = _split_rio_path(path)
-        if len(parts) != 3 or parts[0] != "mcp" or trailing_slash:
-            raise PermissionError(
-                f"Virtual path is read-only (only /rio/mcp/<server>/<tool> is callable): {path}"
-            )
-        _, server, tool = parts
-        args = parse_call_args(payload)
-        try:
-            result = self.mcp_client.call(f"{server}.{tool}", args)
-        except McpClientError as exc:
-            raise OSError(str(exc)) from None
-        return repr(result)
+        if parts == ["cmd"] or (parts == ["cmd", "new"] and not trailing_slash):
+            command, timeout_s = parse_cmd_request(payload)
+            return self.cmd_manager.submit(command, timeout_s) + "\n"
+        if len(parts) == 3 and parts[0] == "cmd" and parts[2] == "ctl" and not trailing_slash:
+            action = payload.strip().lower()
+            if action not in ("kill", "cancel"):
+                raise ValueError(f"Unknown ctl action {payload!r}; expected 'kill' or 'cancel'")
+            return self.cmd_manager.cancel(parts[1])
+        if len(parts) == 3 and parts[0] == "mcp" and not trailing_slash:
+            _, server, tool = parts
+            args = parse_call_args(payload)
+            try:
+                result = self.mcp_client.call(f"{server}.{tool}", args)
+            except McpClientError as exc:
+                raise OSError(str(exc)) from None
+            return repr(result)
+        raise PermissionError(
+            "Virtual path is read-only (writable: /rio/cmd, /rio/cmd/<id>/ctl, "
+            f"/rio/mcp/<server>/<tool>): {path}"
+        )
+
+    def _read_cmd(self, rest: list[str]) -> str:
+        if not rest:
+            jobs = self.cmd_manager.list_jobs()
+            if not jobs:
+                return CMD_HELP + "(no command jobs submitted)\n"
+            rows = [f"{j.job_id}\t{j.status_line()}\t{j.command}" for j in jobs]
+            return CMD_HELP + "\n".join(rows) + "\n"
+        job_id = rest[0]
+        if len(rest) == 1:
+            return self.cmd_manager.summary(job_id)
+        if len(rest) == 2:
+            sub = rest[1]
+            if sub == "status":
+                return self.cmd_manager.status(job_id)
+            if sub == "output":
+                return self.cmd_manager.output(job_id)
+            if sub == "wait":
+                return self.cmd_manager.wait(job_id)
+        raise FileNotFoundError(f"No such command path: /rio/cmd/{'/'.join(rest)}")
 
     def _read_fs(self, rest: list[str]) -> str:
         target = (self.cwd.joinpath(*rest)).resolve() if rest else self.cwd
@@ -118,7 +164,7 @@ class RioVfs:
             raise FileNotFoundError(f"No such directory: /rio/fs/{'/'.join(rest)}")
         if not target.is_dir():
             raise NotADirectoryError(
-                f"Not a directory (use open({ '/'.join(rest)!r }) directly to read files)"
+                f"Not a directory (use open({'/'.join(rest)!r}) directly to read files)"
             )
         entries: list[str] = []
         for child in sorted(target.iterdir(), key=lambda p: (not p.is_dir(), p.name)):

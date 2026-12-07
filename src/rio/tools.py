@@ -10,6 +10,7 @@ from typing import Annotated, Any
 import small_python
 from temporal_typing import Ensures, Model, Requires
 
+from rio.cmd import CmdManager
 from rio.mcp_client import McpClient
 from rio.vfs import RioVfs
 
@@ -77,7 +78,10 @@ def __rio_make_open(_builtin_open, _read, _exec):
             return iter(self.readlines())
 
         def close(self):
-            pass
+            if self._buf and self._data is None:
+                payload = "".join(self._buf)
+                self._buf = []
+                self._data = _exec(self._path, payload)
 
         def __enter__(self):
             return self
@@ -103,8 +107,8 @@ PYTHON = {
         "Run Python 3 code in Small Python (core Python 3 language features and builtins only; "
         "no stdlib imports). open() accesses files in the working directory, a fresh per-call "
         "/tmp, and virtual paths under /rio/ (read open('/rio/').read() to discover /rio/fs/, "
-        "/rio/mcp/, and /rio/skills/). Execution stops after timeout_s seconds (default 120). "
-        "Long output shows its head and tail with the path of the full output."
+        "/rio/cmd/, /rio/mcp/, and /rio/skills/). Execution stops after timeout_s seconds "
+        "(default 120). Long output shows its head and tail with the path of the full output."
     ),
     "inputSchema": {
         "type": "object",
@@ -127,6 +131,7 @@ def call(
     out: Path,
     *,
     mcp_client: McpClient | None = None,
+    cmd_manager: CmdManager | None = None,
 ) -> tuple[str, bool]:
     """Validate and run one codemode call; returns the result text and whether it is an error."""
     code = args.get("code")
@@ -135,7 +140,7 @@ def call(
     timeout = args.get("timeout_s", DEFAULT_TIMEOUT_S)
     if not isinstance(timeout, int) or isinstance(timeout, bool) or not timeout_ok(timeout):
         return f"python: timeout_s must be an integer from 1 to {MAX_TIMEOUT_S}; not run", True
-    return run_code(code, timeout, cwd, out, mcp_client=mcp_client), False
+    return run_code(code, timeout, cwd, out, mcp_client=mcp_client, cmd_manager=cmd_manager), False
 
 
 def run_code(
@@ -145,6 +150,7 @@ def run_code(
     out: Path,
     *,
     mcp_client: McpClient | None = None,
+    cmd_manager: CmdManager | None = None,
 ) -> str:
     """Execute ``code`` in a fresh Small Python runtime; full output stays in ``out``."""
     started = time.monotonic()
@@ -152,33 +158,39 @@ def run_code(
     killed = False
     worker_error = False
     client = mcp_client if mcp_client is not None else McpClient({})
-    vfs = RioVfs(cwd, client)
+    owned_cmd = cmd_manager is None
+    cmds = cmd_manager if cmd_manager is not None else CmdManager(cwd, out.parent)
+    vfs = RioVfs(cwd, client, cmds)
 
-    with (
-        out.open("wb") as file,
-        tempfile.TemporaryDirectory(prefix="rio-codemode-") as scratch,
-    ):
+    try:
+        with (
+            out.open("wb") as file,
+            tempfile.TemporaryDirectory(prefix="rio-codemode-") as scratch,
+        ):
 
-        def _write(text: str) -> None:
-            file.write(text.encode("utf-8", errors="replace"))
-            file.flush()
+            def _write(text: str) -> None:
+                file.write(text.encode("utf-8", errors="replace"))
+                file.flush()
 
-        try:
-            with small_python.Runtime(std=False, timeout=timeout, output=_write) as runtime:
-                runtime.mount(str(cwd.resolve()))
-                runtime.mount(scratch, "/tmp")
-                runtime.define("__rio_read__", vfs.read)
-                runtime.define("__rio_exec__", vfs.exec_write)
-                runtime.exec(_OPEN_BOOTSTRAP, "<rio-bootstrap>")
-                try:
-                    runtime.exec(code, "<codemode>")
-                except small_python.Error as exc:
-                    exit_code = _handle_engine_error(exc, _write)
-        except small_python.Timeout:
-            killed = True
-        except small_python.WorkerError as exc:
-            worker_error = True
-            _write(f"WorkerError: {exc}\n")
+            try:
+                with small_python.Runtime(std=False, timeout=timeout, output=_write) as runtime:
+                    runtime.mount(str(cwd.resolve()))
+                    runtime.mount(scratch, "/tmp")
+                    runtime.define("__rio_read__", vfs.read)
+                    runtime.define("__rio_exec__", vfs.exec_write)
+                    runtime.exec(_OPEN_BOOTSTRAP, "<rio-bootstrap>")
+                    try:
+                        runtime.exec(code, "<codemode>")
+                    except small_python.Error as exc:
+                        exit_code = _handle_engine_error(exc, _write)
+            except small_python.Timeout:
+                killed = True
+            except small_python.WorkerError as exc:
+                worker_error = True
+                _write(f"WorkerError: {exc}\n")
+    finally:
+        if owned_cmd:
+            cmds.close()
 
     seconds = time.monotonic() - started
     if killed:

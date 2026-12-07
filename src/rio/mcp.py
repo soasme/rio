@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any, TextIO
 
 from rio import tools
+from rio.cmd import CmdManager
 from rio.mcp_client import McpClient, McpServerConfig
 from rio.mcp_skills import SKILLS_EXTENSION, SkillCatalog
 from rio.mcp_tasks import TASKS_EXTENSION, TaskManager, client_supports_tasks
@@ -34,6 +35,7 @@ class Server:
         self.calls = 0
         self._call_lock = threading.Lock()
         self.mcp_client = McpClient(servers or {})
+        self.cmd_manager = CmdManager(cwd, out)
         self.tasks = TaskManager()
         self.skills = SkillCatalog(cwd, roots=skills_dirs)
         self.async_tasks = async_tasks
@@ -134,6 +136,7 @@ class Server:
             self.cwd,
             self.out / f"{call_num:04d}.txt",
             mcp_client=self.mcp_client,
+            cmd_manager=self.cmd_manager,
         )
         return {"content": [{"type": "text", "text": text}], "isError": error}
 
@@ -151,8 +154,9 @@ class Server:
         return self._run_tool(name, args)
 
     def close(self) -> None:
-        """Stop active tasks and close any lazily opened external MCP connections."""
+        """Stop active tasks, kill running command jobs, and close external MCP connections."""
         self.tasks.close()
+        self.cmd_manager.close()
         self.mcp_client.close()
 
 

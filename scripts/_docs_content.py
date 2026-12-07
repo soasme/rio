@@ -119,7 +119,7 @@ MD_PAGES: list[tuple[str, str, str, str, str, str, str | None]] = [
         "Formal Verification",
         "Verification",
         "verification",
-        "14 Temporal Typing models checked by Tanny and 3 Lean 4 behavior models.",
+        "15 Temporal Typing models checked by Tanny and 3 Lean 4 behavior models.",
         "verification/formal.md",
         None,
     ),
@@ -311,7 +311,7 @@ language features and builtins only.</p>
   <li><strong>MCP extensions &amp; ACP v1.</strong> Supports OAuth Client Credentials
   (<code>ext-auth</code>), async Tasks (<code>ext-tasks</code>), Agent Skills
   (<code>ext-skills</code>), and editor integration via <code>rio acp</code>.</li>
-  <li><strong>Formally checked behavior.</strong> 14 <a href="{TT}/" target="_blank" rel="noopener">Temporal Typing</a>
+  <li><strong>Formally checked behavior.</strong> 15 <a href="{TT}/" target="_blank" rel="noopener">Temporal Typing</a>
   models verified by <a href="{TANNY}/" target="_blank" rel="noopener">Tanny</a> plus Lean 4
   behavior models.</li>
 </ul>
@@ -349,6 +349,12 @@ print(open("/rio/fs/").read())  # list cwd without os.listdir
 src = open("calculator.py").read()
 open("calculator.py", "w").write(src.replace("a // b", "a / b"))
 
+# Submit an async command request to /rio/cmd and await its output
+with open("/rio/cmd", "r+") as f:
+    f.write("pytest -q")
+    job = f.read().strip()
+print(open(job + "/wait").read())
+
 # Progressive disclosure & RPC for external MCP servers via open()
 print(open("/rio/mcp/docs/").read())
 with open("/rio/mcp/docs/search", "r+") as f:
@@ -379,7 +385,7 @@ with open("/rio/mcp/docs/search", "r+") as f:
   <tbody>
     <tr><td><strong>Headless runner</strong></td><td><code>rio run</code></td><td>Launches Claude, Codex, Gemini, or Antigravity with a lean prompt and <code>rio mcp</code>, restores launch files, reports OSC 7501 status</td></tr>
     <tr><td><strong>Codemode MCP server</strong></td><td><code>rio mcp</code></td><td>Serves <code>python</code> (Small Python), <code>io.modelcontextprotocol/tasks</code>, and <code>io.modelcontextprotocol/skills</code> over stdio JSON-RPC</td></tr>
-    <tr><td><strong>Virtual <code>/rio/</code> VFS</strong></td><td><code>open("/rio/...")</code></td><td>Progressive disclosure for <code>/rio/fs/</code>, <code>/rio/mcp/</code> (<code>r+</code> RPC with OAuth &amp; Tasks), and <code>/rio/skills/</code> (SHA-256 verified)</td></tr>
+    <tr><td><strong>Virtual <code>/rio/</code> VFS</strong></td><td><code>open("/rio/...")</code></td><td>Progressive disclosure for <code>/rio/fs/</code>, async <code>/rio/cmd/</code> jobs, <code>/rio/mcp/</code> (<code>r+</code> RPC with OAuth &amp; Tasks), and <code>/rio/skills/</code> (SHA-256 verified)</td></tr>
     <tr><td><strong>ACP v1 server</strong></td><td><code>rio acp</code></td><td>Exposes Rio to Zed, JetBrains, and other ACP clients with streaming updates, cancellation, and isolated per-session <code>mcpServers</code></td></tr>
   </tbody>
 </table>
@@ -430,7 +436,7 @@ running in <a href="{SMALL_PYTHON}" target="_blank" rel="noopener">Small Python<
   <tbody>
     <tr><td>First-party CLIs</td><td>Many built-in tools + shell</td><td>Injected into prompt schemas</td><td>Unit tests</td></tr>
     <tr><td>Shell-only harnesses</td><td>Raw <code>bash</code></td><td>CLI wrapper via bash</td><td>Benchmarks &amp; tests</td></tr>
-    <tr><td><strong>Rio</strong></td><td>One Small Python <code>python</code> tool (builtins only)</td><td>Virtual <code>open("/rio/...")</code> + <code>ext-auth</code>, <code>ext-tasks</code>, <code>ext-skills</code></td><td>14 Temporal Typing models + Lean 4 + Docker evals</td></tr>
+    <tr><td><strong>Rio</strong></td><td>One Small Python <code>python</code> tool (builtins only)</td><td>Virtual <code>open("/rio/...")</code> (async <code>/rio/cmd/</code> + MCP + skills)</td><td>15 Temporal Typing models + Lean 4 + Docker evals</td></tr>
   </tbody>
 </table>
 

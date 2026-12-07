@@ -17,7 +17,7 @@ Rio sends a lean system prompt telling the model how the runtime behaves without
 
 - Use the `python` tool from the `rio` MCP server.
 - Write code using only core Python 3 language features and builtins (no standard library imports).
-- Use `open()` for files in `{cwd}`, a per-call `/tmp`, and `/rio/` (`open("/rio/").read()` for progressive disclosure of `/rio/fs/`, `/rio/mcp/`, and `/rio/skills/`).
+- Use `open()` for files in `{cwd}`, a per-call `/tmp`, and `/rio/` (`open("/rio/").read()` for progressive disclosure of `/rio/fs/`, `/rio/cmd/`, `/rio/mcp/`, and `/rio/skills/`).
 - When external MCP servers are configured, their names are noted under `/rio/mcp/`.
 - Reply without calling a tool to end the task.
 

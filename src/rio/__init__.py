@@ -1,7 +1,8 @@
 """Rio: run agent CLIs headless with Small Python codemode over MCP and ACP.
 
 - ``rio.tools`` runs the Small Python codemode tool.
-- ``rio.vfs`` backs ``open('/rio/...')`` progressive disclosure and MCP RPC.
+- ``rio.cmd`` runs asynchronous ``/rio/cmd/<id>`` command jobs.
+- ``rio.vfs`` backs ``open('/rio/...')`` progressive disclosure, async commands, and MCP RPC.
 - ``rio.mcp`` serves codemode, MCP Tasks, and MCP Skills over stdio MCP.
 - ``rio.mcp_client`` connects external stdio and Streamable HTTP MCP servers.
 - ``rio.mcp_oauth`` implements MCP OAuth Client Credentials (including ``private_key_jwt``).

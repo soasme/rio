@@ -59,7 +59,8 @@ def test_progressive_disclosure_root_and_fs(tmp_path: Path) -> None:
     (proj / "alpha.txt").write_text("ok\n")
     out = tools.run_code(
         'root = open("/rio/").read()\n'
-        'assert "/rio/fs/" in root and "/rio/mcp/" in root and "/rio/skills/" in root\n'
+        'assert "/rio/fs/" in root and "/rio/cmd/" in root and "/rio/mcp/" in root\n'
+        'assert "/rio/skills/" in root\n'
         'print("ROOT:", open("/rio/fs/").read().strip().replace("\\n", ","))\n'
         'print("SUB:", open("/rio/fs/sub").read().strip())\n'
         'print("FILE:", open("alpha.txt").read().strip())\n',
@@ -144,3 +145,83 @@ def test_vfs_rejects_traversal_and_readonly_writes(tmp_path: Path) -> None:
         tmp_path / "o.txt",
     )
     assert out.startswith("guard-ok\n[exit 0, ")
+
+
+def test_async_cmd_parallel_submit_wait_and_timeout(tmp_path: Path) -> None:
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    out = tools.run_code(
+        'with open("/rio/cmd", "r+") as f:\n'
+        '    f.write("echo one; exit 0")\n'
+        "    j1 = f.read().strip()\n"
+        'with open("/rio/cmd", "r+") as f:\n'
+        '    f.write("echo err >&2; exit 3")\n'
+        "    j2 = f.read().strip()\n"
+        'assert j1 == "/rio/cmd/0001" and j2 == "/rio/cmd/0002"\n'
+        'w1 = open(j1 + "/wait").read()\n'
+        'w2 = open(j2 + "/wait").read()\n'
+        'assert w1.startswith("one\\n[exit 0, ")\n'
+        'assert w2.startswith("err\\n[exit 3, ")\n'
+        'listing = open("/rio/cmd/").read()\n'
+        'assert "0001\\texited 0" in listing and "0002\\texited 3" in listing\n'
+        'with open("/rio/cmd", "r+") as f:\n'
+        '    f.write(repr({"command": "echo start; sleep 30", "timeout_s": 1}))\n'
+        "    j3 = f.read().strip()\n"
+        'w3 = open(j3 + "/wait").read()\n'
+        'assert w3 == "start\\n[killed after 1s timeout]\\n"\n'
+        'print("cmd-ok")\n',
+        10,
+        proj,
+        tmp_path / "o.txt",
+    )
+    assert out.startswith("cmd-ok\n[exit 0, ")
+
+
+def test_async_cmd_persists_across_mcp_calls_and_can_be_cancelled(tmp_path: Path) -> None:
+    from rio.mcp import Server
+
+    server = Server(tmp_path, tmp_path / "out")
+    try:
+        r1 = server.handle(
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {
+                    "name": "python",
+                    "arguments": {
+                        "code": (
+                            'with open("/rio/cmd", "r+") as f:\n'
+                            '    f.write("sleep 30")\n'
+                            "    print(f.read().strip())\n"
+                        )
+                    },
+                },
+            }
+        )
+        assert r1 is not None
+        job_path = r1["result"]["content"][0]["text"].splitlines()[0]
+        assert job_path == "/rio/cmd/0001"
+
+        r2 = server.handle(
+            {
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "tools/call",
+                "params": {
+                    "name": "python",
+                    "arguments": {
+                        "code": (
+                            f'assert open("{job_path}/status").read().strip() == "running"\n'
+                            f'with open("{job_path}/ctl", "w") as f:\n'
+                            '    f.write("kill")\n'
+                            f'print(open("{job_path}/status").read().strip())\n'
+                        )
+                    },
+                },
+            }
+        )
+        assert r2 is not None
+        assert r2["result"]["content"][0]["text"].startswith("cancelled\n[exit 0, ")
+    finally:
+        server.close()

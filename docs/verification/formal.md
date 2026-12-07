@@ -10,14 +10,15 @@ Rio validates its runtime contracts, protocol state machines, and grading invari
 uv run tanny check src/rio/tools.py specs
 ```
 
-Tanny explores every reachable state of all 14 models without executing user code:
+Tanny explores every reachable state of all 15 models without executing user code:
 
 | Model | Target | Checked invariants & liveness properties |
 | --- | --- | --- |
 | `src/rio/tools.py::timeout_model` | `timeout_ok` | `1 <= timeout <= 86400` across all boundary integers |
 | `src/rio/tools.py::window_model` | `window` | Middle truncation slice bounds (`0 <= head <= tail <= size`, shown bytes `<= limit`, full file when `size <= limit`) |
 | `specs/codemode_call.py::codemode_call_model` | `rio.tools.run_code` | `std=False` always; mounts happen before exec; elapsed bounded by timeout; worker closed and `/tmp` removed on exit, kill, or crash; every call terminates |
-| `specs/rio_vfs.py::rio_vfs_model` | `rio.vfs.RioVfs` | Reading `/rio/` or `/rio/mcp/` never connects eagerly; only `/rio/mcp/<server>/<tool>` is writable; write-then-read executes once |
+| `specs/rio_vfs.py::rio_vfs_model` | `rio.vfs.RioVfs` | Reading `/rio/` or `/rio/mcp/` never connects eagerly; only `/rio/cmd`, `/rio/cmd/<id>/ctl`, and `/rio/mcp/<server>/<tool>` are writable; write-then-read executes once |
+| `specs/cmd_jobs.py::cmd_jobs_model` | `rio.cmd.CmdManager` | Async `/rio/cmd/<id>` jobs bound elapsed by timeout, kill process groups on timeout/cancel/close, leave zero orphans, and always terminate |
 | `specs/agent_run.py::no_prior_file_model`, `prior_file_model` | `rio.cli._run`, `launch` | Launch files written only while working and always restored on exit or interrupt; OSC 7501 reports exact 2-state lifecycle; every pending tool call is answered or run ends |
 | `specs/mcp_server.py::mcp_server_model` | `rio.mcp.serve` | One reply per request in arrival order; notifications get no reply; every request is answered |
 | `specs/mcp_client.py::mcp_client_model` | `rio.mcp_client.McpClient` | Only configured servers connect; lazy connect until called; `close()` disconnects all servers and stays closed |

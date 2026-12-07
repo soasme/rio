@@ -38,8 +38,14 @@ Instead of injecting schemas or helper globals into the prompt, the model discov
 
 | Path | Mode | Behavior |
 | --- | --- | --- |
-| `/rio/` | `"r"` | Top-level index of available namespaces (`/rio/fs/`, `/rio/mcp/`, `/rio/skills/`). |
+| `/rio/` | `"r"` | Top-level index of available namespaces (`/rio/fs/`, `/rio/cmd/`, `/rio/mcp/`, `/rio/skills/`). |
 | `/rio/fs/` or `/rio/fs/<dir>` | `"r"` | Sorted directory listing inside `cwd` (trailing `/` on subdirectories; traversal outside `cwd` raises `PermissionError`). |
+| `/rio/cmd/` | `"r"` | Usage notes and list of submitted asynchronous command jobs (`id`, `status`, `command`). |
+| `/rio/cmd` | `"r+"` / `"w"` | Write a command string (or `repr({"command": ..., "timeout_s": ...})`) to submit an async background request; `read()` immediately returns its job path (`/rio/cmd/0001`). |
+| `/rio/cmd/<id>/status` | `"r"` | Non-blocking job state: `running`, `exited N (Ts)`, `killed (Ns timeout)`, or `cancelled`. |
+| `/rio/cmd/<id>/output` | `"r"` | Non-blocking truncated output snapshot plus current status footer. |
+| `/rio/cmd/<id>/wait` | `"r"` | Blocks until the job finishes and returns the final truncated output plus status footer. |
+| `/rio/cmd/<id>/ctl` | `"w"` | Write `"kill"` or `"cancel"` to kill the process group (`SIGKILL`) and mark the job `cancelled`. |
 | `/rio/mcp/` | `"r"` | Configured external MCP server names (opens no connections). |
 | `/rio/mcp/<server>/` | `"r"` | Lazily connects and lists tool names with 1-line summaries. |
 | `/rio/mcp/<server>/<tool>` | `"r"` | Full description, `input_schema`, and call syntax for one tool. |
@@ -47,7 +53,9 @@ Instead of injecting schemas or helper globals into the prompt, the model discov
 | `/rio/skills/` | `"r"` | Lists local (`.agents/skills/`, `.claude/skills/`) and remote `ext-skills` entries. |
 | `/rio/skills/<source>/<path>` | `"r"` | Reads a skill file (SHA-256 verified for remote MCP servers) or lists a skill directory. |
 
-All `/rio/` paths except `/rio/mcp/<server>/<tool>` are strictly read-only (`PermissionError` on write). Path traversal (`..` or NUL bytes) is always rejected with `PermissionError`.
+All `/rio/` paths except `/rio/cmd`, `/rio/cmd/<id>/ctl`, and `/rio/mcp/<server>/<tool>` are strictly read-only (`PermissionError` on write). Path traversal (`..` or NUL bytes) is always rejected with `PermissionError`.
+
+Command jobs submitted to `/rio/cmd` run asynchronously in their own process group on the `rio mcp` server, so a job started in one `python` call can continue running across turns and be polled, awaited, or cancelled in later calls. When `rio mcp` closes, all remaining jobs are killed cleanly.
 
 ## Examples
 
@@ -56,6 +64,12 @@ All `/rio/` paths except `/rio/mcp/<server>/<tool>` are strictly read-only (`Per
 print(open("/rio/fs/").read())
 src = open("calculator.py").read()
 open("calculator.py", "w").write(src.replace("return a // b", "return a / b"))
+
+# Submit an asynchronous command request and await its result
+with open("/rio/cmd", "r+") as f:
+    f.write("pytest -q")
+    job = f.read().strip()
+print(open(job + "/wait").read())
 ```
 
 ```python

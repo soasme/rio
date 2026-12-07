@@ -29,7 +29,17 @@ from temporal_typing import (
     spec,
 )
 
-PathKind = Literal["root", "fs", "mcp_index", "mcp_server", "mcp_tool", "skills"]
+PathKind = Literal[
+    "root",
+    "fs",
+    "cmd_submit",
+    "cmd_ctl",
+    "cmd_read",
+    "mcp_index",
+    "mcp_server",
+    "mcp_tool",
+    "skills",
+]
 
 
 @spec(
@@ -42,11 +52,11 @@ PathKind = Literal["root", "fs", "mcp_index", "mcp_server", "mcp_tool", "skills"
             and s.last_write_kind == "root"
         )
     ),
-    lazy_until_server_accessed=Invariant(
-        lambda s: implies(s.executions > 0, s.mcp_connected)
-    ),
-    only_mcp_tool_writable=Invariant(
-        lambda s: implies(s.write_accepted, s.last_write_kind == "mcp_tool")
+    lazy_until_server_accessed=Invariant(lambda s: implies(s.executions > 0, s.mcp_connected)),
+    only_writable_paths=Invariant(
+        lambda s: implies(
+            s.write_accepted, s.last_write_kind in ("mcp_tool", "cmd_submit", "cmd_ctl")
+        )
     ),
     buffered_implies_written=Invariant(lambda s: implies(s.buffered, s.write_accepted)),
 )
@@ -58,7 +68,7 @@ class RioVfsSpec(Protocol):
     last_write_kind: State[PathKind]
 
     def read_index(
-        self, kind: Literal["root", "fs", "mcp_index", "skills"]
+        self, kind: Literal["root", "fs", "cmd_read", "mcp_index", "skills"]
     ) -> Annotated[
         None,
         Action(lambda s, kind: prime(s.mcp_connected) == s.mcp_connected),
@@ -71,6 +81,16 @@ class RioVfsSpec(Protocol):
         None,
         Action(lambda s: prime(s.mcp_connected) is True),
         Modifies("mcp_connected"),
+    ]: ...
+
+    def write_cmd(
+        self, kind: Literal["cmd_submit", "cmd_ctl"]
+    ) -> Annotated[
+        None,
+        Action(
+            lambda s, kind: prime(s.write_accepted) is True and prime(s.last_write_kind) == kind
+        ),
+        Modifies("write_accepted", "last_write_kind"),
     ]: ...
 
     def write_mcp_tool(
