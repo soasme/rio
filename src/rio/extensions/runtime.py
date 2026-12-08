@@ -119,7 +119,10 @@ def discover_extension_paths(
         if isinstance(raw.get("extensions"), list):
             for item in raw["extensions"]:
                 if isinstance(item, str) and item.strip():
-                    _add(_resolve_ext_entry(Path(item.strip())))
+                    candidate = Path(item.strip()).expanduser()
+                    if not candidate.is_absolute():
+                        candidate = rio_home / candidate
+                    _add(_resolve_ext_entry(candidate))
 
     for explicit in extra:
         _add(_resolve_ext_entry(explicit))

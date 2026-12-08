@@ -73,14 +73,15 @@ def test_prompt_lists_configured_mcp_servers(tmp_path: Path) -> None:
 def test_claude_uses_only_rio_python(tmp_path: Path) -> None:
     spec = AGENTS["claude"](run(tmp_path, model="opus"))
     argv = spec.argv
-    assert argv[:3] == ["claude", "-p", "fix it"]
+    assert argv[:2] == ["claude", "-p"]
     assert argv[argv.index("--system-prompt") + 1] == run(tmp_path).system
     assert argv[argv.index("--tools") + 1] == ""
     config = json.loads(argv[argv.index("--mcp-config") + 1])
     assert config == {"mcpServers": {"rio": run(tmp_path).server}}
     assert "--strict-mcp-config" in argv
     assert argv[argv.index("--model") + 1] == "opus"
-    assert argv[-2:] == ["--allowedTools", "mcp__rio__python"]
+    assert argv[argv.index("--allowedTools") + 1] == "mcp__rio__python"
+    assert argv[-2:] == ["--", "fix it"]
     assert spec.env == {"MCP_TOOL_TIMEOUT": str(MAX_TIMEOUT_S * 1000)}
 
 

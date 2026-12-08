@@ -19,7 +19,12 @@ from pathlib import Path
 
 from pydantic import BaseModel, Field
 
-from rio._util import load_user_config
+from rio._util import (
+    assert_no_symlink_escape,
+    ensure_private_dir,
+    load_user_config,
+    write_private_bytes,
+)
 
 IGNORED_DIRS = frozenset(
     {
@@ -172,8 +177,10 @@ class SnapshotStore:
 
     def _ensure_repo(self) -> None:
         if not (self.repo_dir / "HEAD").is_file():
-            self.store_dir.mkdir(parents=True, exist_ok=True)
+            ensure_private_dir(self.store_dir.parent)
+            ensure_private_dir(self.store_dir)
             self._git(["init", "--bare", "--quiet", str(self.repo_dir)], bare_init=True)
+            ensure_private_dir(self.repo_dir)
 
     def _write_tree(self) -> str:
         self._ensure_repo()
@@ -214,9 +221,10 @@ class SnapshotStore:
         return [SnapshotRecord.model_validate(item) for item in raw]
 
     def _save_records(self, records: list[SnapshotRecord]) -> None:
-        self.store_dir.mkdir(parents=True, exist_ok=True)
+        ensure_private_dir(self.store_dir.parent)
+        ensure_private_dir(self.store_dir)
         text = json.dumps([r.model_dump() for r in records], indent=2) + "\n"
-        self.meta_path.write_text(text, encoding="utf-8")
+        write_private_bytes(self.meta_path, text.encode("utf-8"), mode=0o600)
 
     def create(self, *, label: str = "") -> SnapshotRecord:
         """Capture current eligible workspace files as a new snapshot."""
@@ -270,7 +278,11 @@ class SnapshotStore:
             conflicts = [
                 path
                 for path in all_paths
-                if current.get(path) != expected.get(path) and current.get(path) != target.get(path)
+                if (
+                    current.get(path) != expected.get(path)
+                    and current.get(path) != target.get(path)
+                )
+                or (self.cwd / path).is_symlink()
             ]
             if conflicts:
                 raise SnapshotConflictError(conflicts)
@@ -278,10 +290,16 @@ class SnapshotStore:
         removed: list[str] = []
         for path in sorted(current.keys() - target.keys()):
             full = self.cwd / path
+            try:
+                assert_no_symlink_escape(full, self.cwd, allow_leaf_symlink=True)
+            except OSError as exc:
+                raise SnapshotError(str(exc)) from None
             full.unlink(missing_ok=True)
             removed.append(path)
             parent = full.parent
             while parent != self.cwd:
+                if parent.is_symlink():
+                    break
                 try:
                     parent.rmdir()
                 except OSError:
@@ -290,14 +308,19 @@ class SnapshotStore:
 
         restored: list[str] = []
         for path, (mode, blob_sha) in sorted(target.items()):
-            if current.get(path) == (mode, blob_sha):
-                continue
-            data = self._git(["cat-file", "blob", blob_sha])
             full = self.cwd / path
+            if current.get(path) == (mode, blob_sha) and not full.is_symlink():
+                continue
+            try:
+                assert_no_symlink_escape(full, self.cwd, allow_leaf_symlink=True)
+            except OSError as exc:
+                raise SnapshotError(str(exc)) from None
+            data = self._git(["cat-file", "blob", blob_sha])
             full.parent.mkdir(parents=True, exist_ok=True)
-            full.write_bytes(data)
-            if mode == "100755":
-                full.chmod(0o755)
+            if full.is_symlink():
+                full.unlink()
+            file_mode = 0o755 if mode == "100755" else 0o644
+            write_private_bytes(full, data, mode=file_mode)
             restored.append(path)
 
         return RestoreResult(snapshot_id=snapshot_id, restored=restored, removed=removed)

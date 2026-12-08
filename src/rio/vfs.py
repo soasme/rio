@@ -208,7 +208,7 @@ class RioVfs:
             _, server, tool = parts
             args = parse_call_args(payload)
             try:
-                result = self.mcp_client.call(f"{server}.{tool}", args)
+                result = self.mcp_client.call_server_tool(server, tool, args)
             except McpClientError as exc:
                 raise OSError(str(exc)) from None
             return repr(result)
@@ -469,8 +469,17 @@ class RioVfs:
                 f"Not a directory (use open({'/'.join(rest)!r}) directly to read files)"
             )
         entries: list[str] = []
-        for child in sorted(target.iterdir(), key=lambda p: (not p.is_dir(), p.name)):
+        for child in sorted(
+            target.iterdir(), key=lambda p: (not (not p.is_symlink() and p.is_dir()), p.name)
+        ):
             if child.name in _IGNORED_FS:
+                continue
+            if child.is_symlink():
+                try:
+                    child.resolve().relative_to(self.cwd)
+                except ValueError:
+                    continue
+                entries.append(child.name)
                 continue
             entries.append(f"{child.name}/" if child.is_dir() else child.name)
         return "\n".join(entries) + ("\n" if entries else "")

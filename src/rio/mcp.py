@@ -441,10 +441,23 @@ def _error(request_id: Any, code: int, message: str) -> dict[str, Any]:
     return {"jsonrpc": "2.0", "id": request_id, "error": {"code": code, "message": message}}
 
 
+MAX_MCP_LINE_BYTES = 16 * 1024 * 1024
+
+
 def serve(server: Server, reader: TextIO = sys.stdin, writer: TextIO = sys.stdout) -> None:
     """Serve newline-delimited JSON-RPC until the client closes stdin."""
     try:
-        for line in reader:
+        while True:
+            line = reader.readline(MAX_MCP_LINE_BYTES + 1)
+            if not line:
+                break
+            if len(line) > MAX_MCP_LINE_BYTES:
+                response: dict[str, Any] | None = _error(
+                    None, -32600, "MCP message exceeds 16 MiB."
+                )
+                writer.write(json.dumps(response) + "\n")
+                writer.flush()
+                continue
             if not line.strip():
                 continue
             try:
@@ -452,7 +465,7 @@ def serve(server: Server, reader: TextIO = sys.stdin, writer: TextIO = sys.stdou
                 if not isinstance(message, dict):
                     raise ValueError("expected a JSON object")
             except ValueError as exc:
-                response: dict[str, Any] | None = _error(None, -32700, f"Parse error: {exc}")
+                response = _error(None, -32700, f"Parse error: {exc}")
             else:
                 response = server.handle(message)
             if response is not None:

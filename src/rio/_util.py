@@ -11,6 +11,8 @@ from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import Any
 
+_O_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
+
 
 def load_user_config(home: Path | None = None) -> dict[str, Any]:
     """Read user-owned ``~/.rio/config.json`` as a dict; never reads from a repo."""
@@ -25,6 +27,29 @@ def load_user_config(home: Path | None = None) -> dict[str, Any]:
     return raw if isinstance(raw, dict) else {}
 
 
+def ensure_private_dir(path: Path) -> Path:
+    """Create ``path`` (and parents) and restrict ``path`` permissions to ``0700``."""
+    path.mkdir(parents=True, exist_ok=True)
+    with suppress(OSError):
+        os.chmod(path, 0o700)
+    return path
+
+
+def write_private_bytes(path: Path, data: bytes, *, mode: int = 0o600) -> None:
+    """Write ``data`` to ``path`` without following symlinks and set ``mode`` via ``fchmod``."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | _O_NOFOLLOW, mode)
+    try:
+        with suppress(OSError):
+            os.fchmod(fd, mode)
+        view = memoryview(data)
+        while view:
+            written = os.write(fd, view)
+            view = view[written:]
+    finally:
+        os.close(fd)
+
+
 def kill_process_group(proc: subprocess.Popen[Any]) -> None:
     """Terminate ``proc`` and its entire POSIX process group."""
     with suppress(ProcessLookupError, OSError):
@@ -32,30 +57,89 @@ def kill_process_group(proc: subprocess.Popen[Any]) -> None:
 
 
 def append_private_jsonl(path: Path, payload: dict[str, Any]) -> None:
-    """Atomically append one JSON line to a ``0600`` file."""
+    """Atomically append one JSON line to a ``0600`` file without following symlinks."""
     path.parent.mkdir(parents=True, exist_ok=True)
     line = (json.dumps(payload, ensure_ascii=False) + "\n").encode("utf-8")
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND | _O_NOFOLLOW, 0o600)
     try:
         os.write(fd, line)
     finally:
         os.close(fd)
 
 
+def assert_no_symlink_escape(path: Path, root: Path, *, allow_leaf_symlink: bool = False) -> None:
+    """Raise ``OSError`` if any path component under ``root`` is a symlink or escapes ``root``."""
+    resolved_root = root.resolve()
+    try:
+        rel = path.relative_to(root)
+    except ValueError:
+        try:
+            rel = path.relative_to(resolved_root)
+        except ValueError:
+            raise OSError(f"Path escapes root {resolved_root}: {path}") from None
+    cur = resolved_root
+    parts = rel.parts
+    for idx, part in enumerate(parts):
+        if part in ("", "."):
+            continue
+        if part == "..":
+            raise OSError(f"Path traversal not allowed: {path}")
+        cur = cur / part
+        is_leaf = idx == len(parts) - 1
+        if cur.is_symlink() and not (is_leaf and allow_leaf_symlink):
+            raise OSError(f"Refusing to follow symlink: {cur}")
+    if not (allow_leaf_symlink and path.is_symlink()):
+        try:
+            path.resolve().relative_to(resolved_root)
+        except ValueError:
+            raise OSError(f"Resolved path escapes root {resolved_root}: {path}") from None
+
+
 @contextmanager
-def stage_launch_files(files: Mapping[Path, str]) -> Iterator[None]:
-    """Write temporary launch files and always restore or remove them on exit."""
-    saved = {path: path.read_bytes() if path.exists() else None for path in files}
+def stage_launch_files(files: Mapping[Path, str], *, cwd: Path | None = None) -> Iterator[None]:
+    """Write temporary launch files safely (no symlinks) and restore or remove them on exit."""
+    resolved_cwd = cwd.resolve() if cwd is not None else None
+    saved: dict[Path, bytes | None] = {}
+    for path in files:
+        if path.is_symlink():
+            raise OSError(f"Refusing to stage launch file over symlink: {path}")
+        if resolved_cwd is not None:
+            for candidate_root in (cwd, resolved_cwd):
+                if candidate_root is not None:
+                    try:
+                        path.relative_to(candidate_root)
+                    except ValueError:
+                        continue
+                    assert_no_symlink_escape(path, candidate_root)
+                    break
+        if path.exists():
+            fd = os.open(path, os.O_RDONLY | _O_NOFOLLOW)
+            try:
+                handle = os.fdopen(fd, "rb")
+            except BaseException:
+                os.close(fd)
+                raise
+            with handle:
+                saved[path] = handle.read()
+        else:
+            saved[path] = None
     try:
         for path, text in files.items():
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(text, encoding="utf-8")
+            in_cwd = False
+            if resolved_cwd is not None:
+                with suppress(ValueError):
+                    path.resolve().relative_to(resolved_cwd)
+                    in_cwd = True
+            mode = 0o644 if in_cwd else 0o600
+            write_private_bytes(path, text.encode("utf-8"), mode=mode)
         yield
     finally:
         for path, old in saved.items():
             if old is None:
-                path.unlink(missing_ok=True)
+                if not path.is_symlink():
+                    path.unlink(missing_ok=True)
                 with suppress(OSError):
                     path.parent.rmdir()
             else:
-                path.write_bytes(old)
+                if not path.is_symlink():
+                    write_private_bytes(path, old, mode=0o600)

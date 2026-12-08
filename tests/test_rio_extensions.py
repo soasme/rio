@@ -431,8 +431,8 @@ def test_cli_flags_continuation_workflow_ext_commands_and_acp(
         ]
     )
     assert len(seen_launches) == 2
-    assert seen_launches[0].argv[2] == "Step 1: implement feature"
-    assert seen_launches[1].argv[2] == "Step 2: verify changes"
+    assert seen_launches[0].argv[-2:] == ["--", "Step 1: implement feature"]
+    assert seen_launches[1].argv[-2:] == ["--", "Step 2: verify changes"]
     sys_prompt = seen_launches[0].argv[seen_launches[0].argv.index("--system-prompt") + 1]
     assert "WORKFLOW_MODE=two-step STRICT=True" in sys_prompt
     assert seen_launches[0].env["RIO_WF_MODE"] == "two-step"
@@ -446,7 +446,7 @@ def test_cli_flags_continuation_workflow_ext_commands_and_acp(
     )
     assert "REVIEW_DONE:0:audit" in capsys.readouterr().out
     assert len(seen_launches) == 1
-    assert seen_launches[0].argv[2] == "Review: PR-9"
+    assert seen_launches[0].argv[-2:] == ["--", "Review: PR-9"]
 
     # 4. ACP server honors before_run and bounded run_end continuation.
     acp_runs: list[str] = []
@@ -524,4 +524,5 @@ def test_cli_flags_continuation_workflow_ext_commands_and_acp(
     # Check direct_tools helper on Run directly for Claude.
     run_obj = Run(task="t", cwd=work, home=tmp_path / "h", direct_tools=["custom_a"])
     cl = AGENTS["claude"](run_obj)
-    assert cl.argv[-1] == "mcp__rio__python,mcp__rio__custom_a"
+    assert cl.argv[cl.argv.index("--allowedTools") + 1] == "mcp__rio__python,mcp__rio__custom_a"
+    assert cl.argv[-2:] == ["--", "t"]

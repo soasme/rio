@@ -26,7 +26,27 @@ from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 HTTP_TIMEOUT_S = 60.0
+MAX_OAUTH_RESPONSE_BYTES = 1024 * 1024  # 1 MiB
+_LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 _PARAM = re.compile(r'(\w+)=(?:"([^"]*)"|([^\s,]+))')
+
+
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(
+        self,
+        req: urllib.request.Request,
+        fp: Any,
+        code: int,
+        msg: str,
+        headers: Any,
+        newurl: str,
+    ) -> None:
+        raise urllib.error.HTTPError(
+            req.full_url, code, f"Redirects are not allowed ({code})", headers, fp
+        )
+
+
+_NO_REDIRECT_OPENER = urllib.request.build_opener(_NoRedirectHandler)
 
 _CURVES: dict[str, tuple[str, hashes.HashAlgorithm]] = {
     "secp256r1": ("ES256", hashes.SHA256()),
@@ -64,13 +84,17 @@ def challenge(header: str) -> dict[str, str]:
 
 def client_credentials_token(server_url: str, oauth: McpOAuth, www_authenticate: str) -> str:
     """Discover the authorization server for ``server_url`` and return an access token."""
+    allow_loopback = _is_loopback(urlsplit(server_url).hostname)
     params = challenge(www_authenticate)
-    resource = _protected_resource(server_url, params.get("resource_metadata"))
+    resource = _protected_resource(
+        server_url, params.get("resource_metadata"), allow_loopback=allow_loopback
+    )
     servers = resource.get("authorization_servers") or []
     if not isinstance(servers, list) or not servers or not isinstance(servers[0], str):
         raise McpAuthError("Protected resource names no authorization server")
     issuer = servers[0]
-    metadata = _authorization_server(issuer)
+    _require_secure(issuer, allow_loopback=allow_loopback)
+    metadata = _authorization_server(issuer, allow_loopback=allow_loopback)
     raw_scopes = resource.get("scopes_supported", [])
     default_scope = " ".join(s for s in raw_scopes if isinstance(s, str))
     scope = oauth.scope or params.get("scope") or default_scope
@@ -85,7 +109,7 @@ def client_credentials_token(server_url: str, oauth: McpOAuth, www_authenticate:
         [m for m in raw_methods if isinstance(m, str)] if isinstance(raw_methods, list) else []
     )
     endpoint = str(metadata.get("token_endpoint", ""))
-    _require_secure(endpoint)
+    _require_secure(endpoint, allow_loopback=allow_loopback)
     headers: dict[str, str] = {
         "Accept": "application/json",
         "Content-Type": "application/x-www-form-urlencoded",
@@ -163,24 +187,50 @@ def _b64(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
 
 
-def _protected_resource(server_url: str, metadata_url: str | None) -> dict[str, Any]:
+def _is_loopback(hostname: str | None) -> bool:
+    return hostname is not None and hostname.lower() in _LOOPBACK_HOSTS
+
+
+def _resource_matches(server_url: str, resource: str) -> bool:
+    srv = urlsplit(server_url)
+    res = urlsplit(resource)
+    if (srv.scheme.lower(), srv.netloc.lower()) != (res.scheme.lower(), res.netloc.lower()):
+        return False
+    srv_path = srv.path or "/"
+    res_path = (res.path or "/").rstrip("/") or "/"
+    if res_path == "/":
+        return True
+    return srv_path == res_path or srv_path.startswith(res_path + "/")
+
+
+def _protected_resource(
+    server_url: str, metadata_url: str | None, *, allow_loopback: bool
+) -> dict[str, Any]:
     """Fetch RFC 9728 metadata and check that it describes ``server_url``."""
     url = urlsplit(server_url)
     root = f"{url.scheme}://{url.netloc}/.well-known/oauth-protected-resource"
-    candidates = [metadata_url] if metadata_url else []
+    candidates: list[str] = []
+    if metadata_url:
+        meta_parts = urlsplit(metadata_url)
+        if (meta_parts.scheme.lower(), meta_parts.netloc.lower()) != (
+            url.scheme.lower(),
+            url.netloc.lower(),
+        ):
+            raise McpAuthError("Protected resource metadata URL must share server origin")
+        candidates.append(metadata_url)
     if url.path.strip("/"):
         candidates.append(root + url.path.rstrip("/"))
     candidates.append(root)
-    metadata = _first(candidates)
+    metadata = _first(candidates, allow_loopback=allow_loopback)
     resource = metadata.get("resource")
     if resource is not None and (
-        not isinstance(resource, str) or not server_url.startswith(resource)
+        not isinstance(resource, str) or not _resource_matches(server_url, resource)
     ):
         raise McpAuthError("Protected resource metadata does not match server URL")
     return metadata
 
 
-def _authorization_server(issuer: str) -> dict[str, Any]:
+def _authorization_server(issuer: str, *, allow_loopback: bool) -> dict[str, Any]:
     """Fetch RFC 8414 or OpenID Connect metadata in the MCP priority order."""
     url = urlsplit(issuer)
     origin, path = f"{url.scheme}://{url.netloc}", url.path.rstrip("/")
@@ -195,25 +245,37 @@ def _authorization_server(issuer: str) -> dict[str, Any]:
             f"{origin}/.well-known/oauth-authorization-server",
             f"{origin}/.well-known/openid-configuration",
         ]
-    metadata = _first(candidates)
+    metadata = _first(candidates, allow_loopback=allow_loopback)
     if str(metadata.get("issuer", "")).rstrip("/") != issuer.rstrip("/"):
         raise McpAuthError("Authorization server metadata does not match issuer")
     return metadata
 
 
-def _first(urls: list[str]) -> dict[str, Any]:
+def _first(urls: list[str], *, allow_loopback: bool) -> dict[str, Any]:
     for url in urls:
-        _require_secure(url)
+        _require_secure(url, allow_loopback=allow_loopback)
         status, body = _http_json(url, method="GET", headers={"Accept": "application/json"})
         if 200 <= status < 300 and body:
             return body
     raise McpAuthError("No valid OAuth metadata found")
 
 
-def _require_secure(url: str) -> None:
+def _require_secure(url: str, *, allow_loopback: bool = False) -> None:
+    if not url or any(ch in url for ch in ("\r", "\n", "\x00")):
+        raise McpAuthError("Authorization URL is invalid")
     parts = urlsplit(url)
-    if parts.scheme != "https" and parts.hostname not in ("localhost", "127.0.0.1", "::1"):
-        raise McpAuthError("Authorization URL must use https")
+    if parts.username is not None or parts.password is not None or parts.fragment:
+        raise McpAuthError("Authorization URL must not include userinfo or fragments")
+    if not parts.hostname:
+        raise McpAuthError("Authorization URL must include a host")
+    is_lb = _is_loopback(parts.hostname)
+    if parts.scheme == "https":
+        if is_lb and not allow_loopback:
+            raise McpAuthError("Remote server cannot redirect OAuth to loopback")
+        return
+    if parts.scheme == "http" and allow_loopback and is_lb:
+        return
+    raise McpAuthError("Authorization URL must use https")
 
 
 def _http_json(
@@ -225,16 +287,23 @@ def _http_json(
 ) -> tuple[int, dict[str, Any]]:
     req = urllib.request.Request(url, data=data, headers=headers, method=method)
     try:
-        with urllib.request.urlopen(req, timeout=HTTP_TIMEOUT_S) as resp:
+        with _NO_REDIRECT_OPENER.open(req, timeout=HTTP_TIMEOUT_S) as resp:
             status = resp.status
-            raw = resp.read().decode("utf-8", errors="replace")
+            raw = resp.read(MAX_OAUTH_RESPONSE_BYTES + 1)
+            if len(raw) > MAX_OAUTH_RESPONSE_BYTES:
+                raise McpAuthError("OAuth HTTP response exceeds size limit")
+            text = raw.decode("utf-8", errors="replace")
     except urllib.error.HTTPError as exc:
+        if 300 <= exc.code < 400:
+            raise McpAuthError(f"OAuth HTTP redirect rejected ({exc.code})") from None
         status = exc.code
-        raw = exc.read().decode("utf-8", errors="replace") if exc.fp else ""
+        text = (
+            exc.read(MAX_OAUTH_RESPONSE_BYTES).decode("utf-8", errors="replace") if exc.fp else ""
+        )
     except (urllib.error.URLError, OSError, TimeoutError):
         raise McpAuthError("OAuth HTTP request failed") from None
     try:
-        parsed = json.loads(raw) if raw.strip() else {}
+        parsed = json.loads(text) if text.strip() else {}
     except ValueError:
         parsed = {}
     return status, parsed if isinstance(parsed, dict) else {}

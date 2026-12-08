@@ -178,7 +178,6 @@ def claude(run: Run) -> Launch:
     argv = [
         "claude",
         "-p",
-        run.task,
         "--system-prompt",
         run.system,
         "--tools",
@@ -193,7 +192,7 @@ def claude(run: Run) -> Launch:
         argv += ["--effort", run.thinking]
     allowed = ["mcp__rio__python", *(f"mcp__rio__{name}" for name in run.direct_tools)]
     return Launch(
-        argv=[*argv, "--allowedTools", ",".join(allowed)],
+        argv=[*argv, "--allowedTools", ",".join(allowed), "--", run.task],
         env={"MCP_TOOL_TIMEOUT": str(MAX_TIMEOUT_S * 1000), **run.server_env},
     )
 

@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from rio import acp, mcp
-from rio._util import stage_launch_files
+from rio._util import ensure_private_dir, stage_launch_files
 from rio.agents import AGENTS, Launch, Run, resolve_launch
 from rio.cli import status
 from rio.extensions.runtime import ExtensionRuntime, discover_extension_paths
@@ -337,8 +337,8 @@ def _execute_agent_run(
     all_mcp_names = sorted(configured_servers.keys() | ext_servers.keys())
     direct_tools = [t["name"] for t in runtime.direct_mcp_tools()] if runtime is not None else []
 
-    home = runs_dir() / uuid.uuid4().hex
-    home.mkdir(parents=True)
+    ensure_private_dir(runs_dir())
+    home = ensure_private_dir(runs_dir() / uuid.uuid4().hex)
     snap_store: SnapshotStore | None = None
     snap_id: str | None = None
     if snapshot or load_snapshots_enabled():
@@ -459,7 +459,7 @@ def runs_dir() -> Path:
 
 def launch(spec: Launch, cwd: Path) -> int:
     """Write the launch files, run the CLI, then restore whatever the files replaced."""
-    with stage_launch_files(spec.files):
+    with stage_launch_files(spec.files, cwd=cwd):
         argv, env = resolve_launch(spec)
         try:
             return subprocess.run(argv, cwd=cwd, env=env).returncode
@@ -470,7 +470,7 @@ def launch(spec: Launch, cwd: Path) -> int:
 def _mcp(args: argparse.Namespace) -> None:
     cwd = (args.cwd or Path.cwd()).resolve()
     out = args.out or runs_dir() / uuid.uuid4().hex / "out"
-    token = os.environ.get("RIO_MCP_SOCKET_TOKEN", "")
+    token = os.environ.pop("RIO_MCP_SOCKET_TOKEN", "")
     sock_path: Path | None = args.mcp_socket
     try:
         session_servers = (
@@ -572,8 +572,8 @@ def _ext_run(args: argparse.Namespace) -> None:
             print(f"rio: error: {exc}", file=sys.stderr)
             raise SystemExit(1) from None
     flag_values = _extract_extension_flags(args, runtime)
-    home = runs_dir() / uuid.uuid4().hex
-    home.mkdir(parents=True)
+    ensure_private_dir(runs_dir())
+    home = ensure_private_dir(runs_dir() / uuid.uuid4().hex)
 
     def _run_sub_agent(
         *,

@@ -15,6 +15,7 @@ expansion) and cannot collide with configured server names.
 from __future__ import annotations
 
 import base64
+import binascii
 import json
 import os
 import re
@@ -34,7 +35,12 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from rio._util import kill_process_group
 from rio.hooks import HookRunner
-from rio.mcp_oauth import McpAuthError, McpOAuth, client_credentials_token
+from rio.mcp_oauth import (
+    _NO_REDIRECT_OPENER,
+    McpAuthError,
+    McpOAuth,
+    client_credentials_token,
+)
 from rio.mcp_skills import SKILLS_EXTENSION, verify_digest
 from rio.mcp_tasks import TASKS_EXTENSION
 
@@ -46,6 +52,9 @@ PROTOCOL_VERSION = "2025-06-18"
 HTTP_TIMEOUT_S = 60.0
 TASK_POLL_TIMEOUT_S = 300.0
 SOCKET_TIMEOUT_S = 5.0
+MAX_HTTP_RESPONSE_BYTES = 16 * 1024 * 1024
+MAX_STDIO_LINE_BYTES = 16 * 1024 * 1024
+MAX_PAGINATION_PAGES = 100
 SERVER_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 HEADER_NAME_RE = re.compile(r"^[!#$%&'*+.^_`|~0-9A-Za-z-]+$")
 _ENV_VAR_RE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
@@ -352,7 +361,13 @@ class _Connection:
         if proc is None or proc.stdout is None:
             return
         try:
-            while line := proc.stdout.readline():
+            while line := proc.stdout.readline(MAX_STDIO_LINE_BYTES + 1):
+                if len(line) > MAX_STDIO_LINE_BYTES:
+                    with self._pending_lock:
+                        self._stdio_error = "server message exceeds size limit"
+                        for ev, _ in self._pending.values():
+                            ev.set()
+                    return
                 if not line.strip():
                     continue
                 try:
@@ -469,11 +484,16 @@ class _Connection:
             method="POST",
         )
         try:
-            with urllib.request.urlopen(req, timeout=HTTP_TIMEOUT_S) as resp:
+            with _NO_REDIRECT_OPENER.open(req, timeout=HTTP_TIMEOUT_S) as resp:
                 resp_headers = {k.lower(): v for k, v in resp.headers.items()}
-                body = resp.read().decode("utf-8", errors="replace")
+                raw = resp.read(MAX_HTTP_RESPONSE_BYTES + 1)
+                if len(raw) > MAX_HTTP_RESPONSE_BYTES:
+                    raise McpClientError(f"{self.name}: HTTP response exceeds size limit")
+                body = raw.decode("utf-8", errors="replace")
                 return resp.status, resp_headers, body
         except urllib.error.HTTPError as exc:
+            if 300 <= exc.code < 400:
+                raise McpClientError(f"{self.name}: HTTP redirect rejected ({exc.code})") from None
             resp_headers = {k.lower(): v for k, v in exc.headers.items()} if exc.headers else {}
             return exc.code, resp_headers, ""
         except (urllib.error.URLError, OSError, TimeoutError):
@@ -507,18 +527,24 @@ class _Connection:
             raise McpClientError(f"{self.name}: invalid JSON response") from exc
         return [parsed] if isinstance(parsed, dict) else []
 
-    def tools(self) -> list[dict[str, Any]]:
+    def _paginate(self, method: str, key: str) -> list[dict[str, Any]]:
         found: list[dict[str, Any]] = []
         params: dict[str, Any] = {}
-        while True:
-            result = self.request("tools/list", params)
-            items = result.get("tools", [])
+        seen_cursors: set[str] = set()
+        for _ in range(MAX_PAGINATION_PAGES):
+            result = self.request(method, params)
+            items = result.get(key, [])
             if isinstance(items, list):
                 found.extend(item for item in items if isinstance(item, dict))
             cursor = result.get("nextCursor")
-            if not cursor:
+            if not isinstance(cursor, str) or not cursor or cursor in seen_cursors:
                 return found
+            seen_cursors.add(cursor)
             params = {"cursor": cursor}
+        return found
+
+    def tools(self) -> list[dict[str, Any]]:
+        return self._paginate("tools/list", "tools")
 
     def call_tool(self, tool_name: str, args: dict[str, Any]) -> dict[str, Any]:
         params: dict[str, Any] = {
@@ -572,17 +598,7 @@ class _Connection:
     def list_skills(self) -> list[dict[str, Any]]:
         if not self.supports_skills():
             return []
-        found: list[dict[str, Any]] = []
-        params: dict[str, Any] = {}
-        while True:
-            result = self.request("skills/list", params)
-            items = result.get("skills", [])
-            if isinstance(items, list):
-                found.extend(item for item in items if isinstance(item, dict))
-            cursor = result.get("nextCursor")
-            if not cursor:
-                return found
-            params = {"cursor": cursor}
+        return self._paginate("skills/list", "skills")
 
     def close(self) -> None:
         if self.process is not None:
@@ -627,17 +643,29 @@ class McpClient:
         self.connections: dict[str, _Connection] = {}
         self.skill_digests: dict[tuple[str, str], str] = {}
         self.closed = False
+        self._lock = threading.Lock()
 
     def _connect(self, name: str) -> _Connection:
-        if self.closed:
-            raise McpClientError("MCP client is closed")
-        if name not in self.connections:
+        with self._lock:
+            if self.closed:
+                raise McpClientError("MCP client is closed")
+            existing = self.connections.get(name)
+            if existing is not None:
+                return existing
             if name not in self.servers:
                 raise McpClientError(f"Unknown MCP server: {name}")
-            self.connections[name] = _Connection(
-                name, self.servers[name], on_notification=self.on_notification
-            )
-        return self.connections[name]
+            config = self.servers[name]
+        conn = _Connection(name, config, on_notification=self.on_notification)
+        with self._lock:
+            if self.closed:
+                conn.close()
+                raise McpClientError("MCP client is closed")
+            existing = self.connections.get(name)
+            if existing is not None:
+                conn.close()
+                return existing
+            self.connections[name] = conn
+            return conn
 
     def listen(self, server_name: str) -> None:
         """Connect to ``server_name`` so server-initiated notifications flow into the inbox."""
@@ -677,6 +705,13 @@ class McpClient:
         server_name, _, tool_name = name.partition(".")
         if not tool_name:
             raise McpClientError(f"MCP tool name must be server.tool: {name}")
+        return self.call_server_tool(server_name, tool_name, args)
+
+    def call_server_tool(
+        self, server_name: str, tool_name: str, args: dict[str, Any] | None = None
+    ) -> Any:
+        """Call ``tool_name`` on ``server_name`` directly (safe for dotted server names)."""
+        name = f"{server_name}.{tool_name}"
         call_args = args or {}
         if self.extensions is not None and self.ext_ctx is not None:
             from rio.extensions.types import BeforeMcpEvent
@@ -752,12 +787,17 @@ class McpClient:
         resources = skill.get("resources")
         if not isinstance(resources, list):
             return
-        for item in resources:
-            if isinstance(item, dict):
-                uri = item.get("uri")
-                digest = item.get("digest")
-                if isinstance(uri, str) and isinstance(digest, str):
-                    self.skill_digests[(server_name, uri)] = digest
+        with self._lock:
+            for item in resources:
+                if isinstance(item, dict):
+                    uri = item.get("uri")
+                    digest = item.get("digest")
+                    if (
+                        isinstance(uri, str)
+                        and isinstance(digest, str)
+                        and digest.startswith("sha256:")
+                    ):
+                        self.skill_digests[(server_name, uri)] = digest
 
     def skills(self, query: str = "") -> list[dict[str, Any]]:
         """List skills advertised by external MCP servers supporting ``ext-skills``."""
@@ -787,10 +827,20 @@ class McpClient:
         conn = self._connect(server_name)
         if not conn.supports_skills():
             raise McpClientError(f"{server_name}: server does not support {SKILLS_EXTENSION}")
-        if (server_name, uri) not in self.skill_digests and uri.endswith("/SKILL.md"):
-            got = conn.request("skills/get", {"uri": uri})
-            if isinstance(got.get("skill"), dict):
-                self._record_skill_digests(server_name, got["skill"])
+        with self._lock:
+            expected = self.skill_digests.get((server_name, uri))
+        if expected is None:
+            if uri.endswith("/SKILL.md"):
+                got = conn.request("skills/get", {"uri": uri})
+                if isinstance(got.get("skill"), dict):
+                    self._record_skill_digests(server_name, got["skill"])
+            else:
+                for skill in conn.list_skills():
+                    self._record_skill_digests(server_name, skill)
+            with self._lock:
+                expected = self.skill_digests.get((server_name, uri))
+        if expected is None:
+            raise McpClientError(f"{server_name}: missing SHA-256 digest for {uri}")
         result = conn.request("resources/read", {"uri": uri})
         contents = result.get("contents")
         if not isinstance(contents, list) or not contents or not isinstance(contents[0], dict):
@@ -800,12 +850,14 @@ class McpClient:
             text: str = first["text"]
             raw = text.encode("utf-8")
         elif isinstance(first.get("blob"), str):
-            raw = base64.b64decode(first["blob"])
+            try:
+                raw = base64.b64decode(first["blob"], validate=True)
+            except (binascii.Error, ValueError):
+                raise McpClientError(f"{server_name}: invalid base64 content for {uri}") from None
             text = raw.decode("utf-8", errors="replace")
         else:
             raise McpClientError(f"{server_name}: unsupported resource content for {uri}")
-        expected = self.skill_digests.get((server_name, uri))
-        if expected is not None and not verify_digest(raw, expected):
+        if not verify_digest(raw, expected):
             raise McpClientError(f"{server_name}: digest mismatch for {uri}")
         return text
 
@@ -821,11 +873,13 @@ class McpClient:
         return [r for r in resources if isinstance(r, dict)] if isinstance(resources, list) else []
 
     def close(self) -> None:
-        self.closed = True
-        for connection in self.connections.values():
+        with self._lock:
+            self.closed = True
+            conns = list(self.connections.values())
+            self.connections.clear()
+            self.skill_digests.clear()
+        for connection in conns:
             connection.close()
-        self.connections.clear()
-        self.skill_digests.clear()
 
 
 def _join_text(blocks: list[Any]) -> str:

@@ -22,18 +22,25 @@ import os
 import re
 import threading
 import time
-from contextlib import suppress
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal, get_args
 
 from pydantic import BaseModel, Field
 
-from rio._util import append_private_jsonl
+from rio._util import (
+    _O_NOFOLLOW,
+    append_private_jsonl,
+    ensure_private_dir,
+    load_user_config,
+    write_private_bytes,
+)
 
 PROTOCOL_VERSION = 1
 RUN_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 MAX_EVENT_BODY_CHARS = 16_384
+MAX_INBOX_READ_BYTES = 2 * 1024 * 1024
+MAX_INBOX_EVENTS = 2000
 DEFAULT_WAIT_TIMEOUT_S = 30
 MAX_WAIT_TIMEOUT_S = 300
 
@@ -164,16 +171,13 @@ def _pid_alive(pid: int) -> bool:
     return True
 
 
+def _clean_sender(sender: str, fallback: str) -> str:
+    cleaned = "".join(ch if ch.isprintable() and ch not in "\r\n" else " " for ch in sender).strip()
+    return (cleaned or fallback)[:128]
+
+
 def _write_private_json(path: Path, payload: dict[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            handle.write(json.dumps(payload) + "\n")
-    except Exception:
-        with suppress(OSError):
-            os.close(fd)
-        raise
+    write_private_bytes(path, (json.dumps(payload) + "\n").encode("utf-8"), mode=0o600)
 
 
 def append_event(
@@ -307,7 +311,10 @@ def format_piggyback(events: list[EventRecord]) -> str:
         text = event.body.strip()
         if len(text) > 500:
             text = text[:497] + "..."
-        lines.append(f"- #{event.id} [{event.kind}/{event.priority} from {event.sender}]: {text}")
+        sender = _clean_sender(event.sender, event.source)
+        lines.append(
+            f"- #{event.id} [{event.source}/{event.kind}/{event.priority} from {sender}]: {text}"
+        )
     lines.append('(inspect via open("/rio/inbox/").read(); ack via /rio/inbox/<id>/ack)')
     return "\n".join(lines)
 
@@ -342,9 +349,12 @@ class EventInbox:
         self._registered = False
 
         if register:
-            self.run_dir.mkdir(parents=True, exist_ok=True)
+            ensure_private_dir(self.run_dir.parent)
+            ensure_private_dir(self.run_dir)
             if not self.inbox_path.exists():
-                fd = os.open(self.inbox_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+                fd = os.open(
+                    self.inbox_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND | _O_NOFOLLOW, 0o600
+                )
                 os.close(fd)
             _write_private_json(
                 self.meta_path,
@@ -375,17 +385,20 @@ class EventInbox:
             ts=ts,
             source=source,
             kind=kind,
-            sender=sender,
+            sender=_clean_sender(sender, source),
             priority=priority,
             body=body,
             data=data,
         )
         self._events.append(record)
         self._by_id[event_id] = record
+        while len(self._events) > MAX_INBOX_EVENTS:
+            dropped = self._events.pop(0)
+            self._by_id.pop(dropped.id, None)
         return record
 
     def _sync_file_locked(self) -> int:
-        if not self.inbox_path.is_file():
+        if not self.inbox_path.is_file() or self.inbox_path.is_symlink():
             return 0
         try:
             size = self.inbox_path.stat().st_size
@@ -393,7 +406,7 @@ class EventInbox:
                 return 0
             with self.inbox_path.open("rb") as handle:
                 handle.seek(self._offset)
-                raw = handle.read()
+                raw = handle.read(MAX_INBOX_READ_BYTES)
         except OSError:
             return 0
         last_nl = raw.rfind(b"\n")
@@ -490,17 +503,16 @@ class EventInbox:
             body = f"progress {params.get('progress', '?')}/{params.get('total', '?')}"
             priority = "normal"
         elif method == "notifications/rio/steer":
-            body = str(params.get("body") or params.get("message") or "").strip()
-            if not body:
+            try:
+                parsed = parse_steer_params(params, default_source="mcp", strict_enums=False)
+            except ValueError:
                 return
-            raw_prio = params.get("priority", "high")
-            priority = raw_prio if raw_prio in _VALID_PRIORITIES else "high"
             self.push(
-                source="agent",
+                source="mcp",
                 kind="steer",
-                sender=str(params.get("sender") or f"mcp:{server}"),
-                body=body,
-                priority=priority,
+                sender=f"mcp:{server}",
+                body=parsed.body,
+                priority=parsed.priority,
                 data={"server": server, "method": method, "params": params},
             )
             return
@@ -586,9 +598,17 @@ class EventInbox:
                 self._cond.wait(timeout=min(0.05, remaining))
             return []
 
+    def _allow_cross_workspace_peers(self) -> bool:
+        section = load_user_config().get("inbox")
+        return isinstance(section, dict) and section.get("cross_workspace_peers") is True
+
     def peers(self) -> list[ActiveRun]:
-        """List active Rio runs under the same runs root."""
-        return list_active_runs(self.runs_root)
+        """List active Rio runs scoped to this workspace unless cross-workspace is enabled."""
+        active = list_active_runs(self.runs_root)
+        if self._allow_cross_workspace_peers():
+            return active
+        cwd_str = str(self.cwd)
+        return [run for run in active if run.cwd == cwd_str]
 
     def send_to_peer(
         self,
@@ -599,7 +619,15 @@ class EventInbox:
         priority: EventPriority = "high",
         data: dict[str, Any] | None = None,
     ) -> str:
-        """Send a steering or notification event to a peer Rio run."""
+        """Send a steering or notification event to an allowed peer Rio run."""
+        if not valid_run_id(target_run_id):
+            raise ValueError(f"Invalid run_id: {target_run_id!r}")
+        if not self._allow_cross_workspace_peers():
+            allowed = {run.run_id for run in self.peers()}
+            if target_run_id not in allowed:
+                raise PermissionError(
+                    f"Peer run {target_run_id!r} is outside workspace {self.cwd}"
+                )
         send_steering(
             self.runs_root,
             target_run_id,

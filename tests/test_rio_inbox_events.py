@@ -110,7 +110,7 @@ def test_mcp_client_live_stdio_notifications_and_subscribe_via_inbox(tmp_path: P
         assert len(events) == 3
         kinds = {(e.source, e.kind, e.sender) for e in events}
         assert ("mcp", "mcp_notification", "mcp:ci") in kinds
-        assert ("agent", "steer", "mcp:ci") in kinds
+        assert ("mcp", "steer", "mcp:ci") in kinds
     finally:
         server.close()
     assert not (runs_root / "run-live" / "run.json").exists()

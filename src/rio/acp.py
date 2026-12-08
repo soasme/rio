@@ -30,7 +30,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
-from rio._util import kill_process_group, stage_launch_files
+from rio._util import ensure_private_dir, kill_process_group, stage_launch_files
 from rio.acp_broker import _McpSocketBroker as _McpSocketBroker
 from rio.agents import (
     AGENT_SPECS,
@@ -99,6 +99,7 @@ class SessionConfig(BaseModel):
 def _valid_model_id(value: str) -> bool:
     return (
         bool(value)
+        and not value.startswith("-")
         and len(value) <= 128
         and not any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in value)
     )
@@ -241,7 +242,7 @@ def _run_launch(
     handle: _ProcessHandle,
 ) -> PromptResult:
     """Write launch files, stream stdout from the agent CLI, and always restore files."""
-    with stage_launch_files(spec.files):
+    with stage_launch_files(spec.files, cwd=cwd):
         argv, env = resolve_launch(spec)
         try:
             proc = subprocess.Popen(
@@ -842,8 +843,8 @@ class Server:
         if overlap:
             raise RpcError(-32602, f"MCP server name collision with configured servers: {overlap}.")
         session_id = uuid.uuid4().hex
-        home = self.runs_root / session_id
-        home.mkdir(parents=True, exist_ok=True)
+        ensure_private_dir(self.runs_root)
+        home = ensure_private_dir(self.runs_root / session_id)
         broker = _McpSocketBroker(client_servers)
         ext_mcp_names = self.extensions.mcp_servers().keys()
         all_names = sorted(configured.keys() | client_servers.keys() | ext_mcp_names)

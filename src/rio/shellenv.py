@@ -32,7 +32,23 @@ CORE_ENV = frozenset(
         "TZ",
     }
 )
-DEFAULT_ENV_EXCLUDES = ("*KEY*", "*SECRET*", "*TOKEN*")
+DEFAULT_ENV_EXCLUDES = (
+    "*KEY*",
+    "*SECRET*",
+    "*TOKEN*",
+    "*PASS*",
+    "*PWD*",
+    "*CREDENTIAL*",
+    "*AUTH*",
+    "*COOKIE*",
+    "*PRIVATE*",
+    "SSH_AUTH_SOCK",
+    "GPG_AGENT_INFO",
+    "KUBECONFIG",
+    "DATABASE_URL",
+    "REDIS_URL",
+)
+_ALWAYS_STRIP_ENV = frozenset({"RIO_MCP_SOCKET_TOKEN"})
 
 
 class EnvPolicy(BaseModel):
@@ -83,6 +99,9 @@ def filter_env(
             for k, v in out.items()
             if any(fnmatch.fnmatchcase(k.upper(), pat) for pat in upper_only)
         }
+
+    for key in _ALWAYS_STRIP_ENV:
+        out.pop(key, None)
 
     for key, val in active.set.items():
         out[key] = val
