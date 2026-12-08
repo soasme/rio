@@ -424,3 +424,20 @@ def test_trial_home_copies_only_the_agent_login(
     assert (tmp_path / "trial" / ".codex" / "auth.json").read_text() == "token"
     assert not (tmp_path / "trial" / ".codex" / "history.jsonl").exists()
     assert not (tmp_path / "trial" / ".claude.json").exists()
+
+
+def test_runtime_docker_context_includes_all_wheel_force_includes(tmp_path: Path) -> None:
+    import tomllib
+
+    from evals.sandbox import ROOT, stage_runtime_context
+
+    context = tmp_path / "ctx"
+    context.mkdir()
+    stage_runtime_context(context)
+    pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    force_include = pyproject["tool"]["hatch"]["build"]["targets"]["wheel"]["force-include"]
+    for src_rel in force_include:
+        assert (context / src_rel).exists(), (
+            f"Missing wheel force-include in eval context: {src_rel}"
+        )
+    assert (context / "Dockerfile").is_file()

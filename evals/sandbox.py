@@ -213,14 +213,20 @@ def export_base(case: Path, workspace: Path, cache: Path) -> None:
     archive.unlink()
 
 
+def stage_runtime_context(context: Path) -> None:
+    """Copy Rio's package sources, bundled docs, metadata, and Dockerfile into ``context``."""
+    shutil.copytree(ROOT / "src", context / "src", ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copytree(ROOT / "docs", context / "docs")
+    for name in ("pyproject.toml", "uv.lock", "README.md", "LICENSE"):
+        shutil.copy2(ROOT / name, context / name)
+    shutil.copy2(ROOT / "evals/Dockerfile", context / "Dockerfile")
+
+
 def build_runtime() -> str:
     """A content-addressed image includes Rio, its lockfile, and no eval fixtures."""
     with tempfile.TemporaryDirectory(prefix="rio-eval-image-") as tmp:
         context = Path(tmp)
-        shutil.copytree(ROOT / "src", context / "src", ignore=shutil.ignore_patterns("__pycache__"))
-        for name in ("pyproject.toml", "uv.lock", "README.md", "LICENSE"):
-            shutil.copy2(ROOT / name, context / name)
-        shutil.copy2(ROOT / "evals/Dockerfile", context / "Dockerfile")
+        stage_runtime_context(context)
         tag = (
             "rio-eval-runtime:"
             + hashlib.sha256(
