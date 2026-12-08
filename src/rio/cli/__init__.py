@@ -15,6 +15,14 @@ from typing import Any
 from rio import acp, mcp
 from rio.agents import AGENTS, Launch, Run, resolve_launch
 from rio.cli import status
+from rio.inbox import (
+    EventKind,
+    EventPriority,
+    EventSource,
+    list_active_runs,
+    resolve_run_by_cwd,
+    send_steering,
+)
 from rio.mcp_client import emit_session_event, fetch_session_servers, load_servers
 from rio.snapshots import (
     SnapshotConflictError,
@@ -99,6 +107,42 @@ def build_parser() -> argparse.ArgumentParser:
         "--force", action="store_true", help="Overwrite post-run local modifications."
     )
     snap_restore.set_defaults(handler=_snapshot_restore)
+
+    steer_parser = commands.add_parser(
+        "steer",
+        help="send a steering or notification message to a running Rio agent",
+        description="Deliver human or peer-agent steering to an active Rio run's inbox.",
+    )
+    steer_parser.add_argument(
+        "message", nargs="*", metavar="MESSAGE", help="Steering or notification text."
+    )
+    steer_parser.add_argument("--list", action="store_true", help="List active Rio runs.")
+    steer_parser.add_argument(
+        "--run", dest="run_id", help="Target run ID (defaults to active cwd)."
+    )
+    steer_parser.add_argument("--cwd", type=Path, help="Match active run by working directory.")
+    steer_parser.add_argument(
+        "--from", dest="sender", default="human", help="Sender label (default: human)."
+    )
+    steer_parser.add_argument(
+        "--source",
+        choices=("human", "agent", "system"),
+        default="human",
+        help="Event source (default: human).",
+    )
+    steer_parser.add_argument(
+        "--kind",
+        choices=("steer", "notify"),
+        default="steer",
+        help="Event kind (default: steer).",
+    )
+    steer_parser.add_argument(
+        "--priority",
+        choices=("normal", "high", "interrupt"),
+        default="high",
+        help="Event priority (default: high).",
+    )
+    steer_parser.set_defaults(handler=_steer, parser=steer_parser)
 
     version_parser = commands.add_parser("version", help="print the installed version")
     version_parser.set_defaults(handler=_version)
@@ -259,6 +303,46 @@ def _snapshot_restore(args: argparse.Namespace) -> None:
         f"Restored {result.snapshot_id} "
         f"({len(result.restored)} updated, {len(result.removed)} removed)"
     )
+
+
+def _steer(args: argparse.Namespace) -> None:
+    root = runs_dir()
+    if args.list:
+        active = list_active_runs(root)
+        if not active:
+            print("(no active runs)")
+            return
+        for item in active:
+            print(f"{item.run_id}\tpid={item.pid}\t{item.cwd}\t{item.started_at}")
+        return
+    body = " ".join(args.message).strip()
+    if not body:
+        args.parser.error("a steering message is required (or pass --list)")
+    target_id: str | None = args.run_id
+    if not target_id:
+        cwd = _snapshot_cwd(args.cwd)
+        found = resolve_run_by_cwd(root, cwd)
+        if found is None:
+            print(f"rio: error: No active Rio run found for {cwd}", file=sys.stderr)
+            raise SystemExit(1)
+        target_id = found.run_id
+    source: EventSource = args.source
+    kind: EventKind = args.kind
+    priority: EventPriority = args.priority
+    try:
+        send_steering(
+            root,
+            target_id,
+            body,
+            source=source,
+            kind=kind,
+            sender=args.sender,
+            priority=priority,
+        )
+    except (ValueError, FileNotFoundError, OSError) as exc:
+        print(f"rio: error: {exc}", file=sys.stderr)
+        raise SystemExit(1) from None
+    print(f"Steered {target_id}")
 
 
 def _version(args: argparse.Namespace) -> None:

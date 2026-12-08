@@ -36,6 +36,7 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 from rio.agents import AGENTS, Launch, Run, resolve_launch
+from rio.inbox import EventKind, EventPriority, EventSource, append_event
 from rio.mcp_client import (
     McpServerConfig,
     load_servers,
@@ -620,7 +621,7 @@ class Server:
         method = msg["method"]
         rid = msg.get("id")
         notification = "id" not in msg
-        if notification and method != "session/cancel":
+        if notification and method not in ("session/cancel", "rio/steer", "session/steer"):
             return
         if not notification:
             with self.lock:
@@ -693,7 +694,50 @@ class Server:
             if session is not None:
                 session.cancel()
             return {}
+        if method in ("rio/steer", "session/steer"):
+            return self._steer_session(params)
         raise RpcError(-32601, f"Method not found: {method}.")
+
+    def _steer_session(self, params: dict[str, Any]) -> dict[str, Any]:
+        sid = _require_string(params, "sessionId")
+        session = self.sessions.get(sid)
+        if session is None:
+            raise RpcError(-32602, f"Unknown session: {sid}.")
+        raw_body = params.get("body") if isinstance(params.get("body"), str) else params.get(
+            "message"
+        )
+        if not isinstance(raw_body, str) or not raw_body.strip() or "\x00" in raw_body:
+            raise RpcError(-32602, "body or message must be a nonempty string.")
+        raw_source = params.get("source", "human")
+        if raw_source not in ("human", "agent", "system"):
+            raise RpcError(-32602, f"Invalid steer source: {raw_source!r}.")
+        source: EventSource = raw_source
+        raw_kind = params.get("kind", "steer")
+        if raw_kind not in ("steer", "notify"):
+            raise RpcError(-32602, f"Invalid steer kind: {raw_kind!r}.")
+        kind: EventKind = raw_kind
+        raw_prio = params.get("priority", "high")
+        if raw_prio not in ("normal", "high", "interrupt"):
+            raise RpcError(-32602, f"Invalid steer priority: {raw_prio!r}.")
+        priority: EventPriority = raw_prio
+        raw_sender = params.get("sender")
+        sender = (
+            raw_sender.strip()
+            if isinstance(raw_sender, str) and raw_sender.strip() and "\x00" not in raw_sender
+            else source
+        )
+        raw_data = params.get("data")
+        data: dict[str, Any] = raw_data if isinstance(raw_data, dict) else {}
+        append_event(
+            session.config.home / "inbox.jsonl",
+            source=source,
+            kind=kind,
+            sender=sender,
+            body=raw_body,
+            priority=priority,
+            data=data,
+        )
+        return {"ok": True, "sessionId": sid}
 
     def _new_session(self, params: dict[str, Any]) -> dict[str, Any]:
         if len(self.sessions) >= MAX_SESSIONS:

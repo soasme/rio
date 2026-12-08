@@ -38,7 +38,7 @@ Instead of injecting schemas or helper globals into the prompt, the model discov
 
 | Path | Mode | Behavior |
 | --- | --- | --- |
-| `/rio/` | `"r"` | Top-level index of available namespaces (`/rio/fs/`, `/rio/cmd/`, `/rio/mcp/`, `/rio/skills/`). |
+| `/rio/` | `"r"` | Top-level index of available namespaces (`/rio/fs/`, `/rio/cmd/`, `/rio/mcp/`, `/rio/skills/`, `/rio/inbox/`). |
 | `/rio/fs/` or `/rio/fs/<dir>` | `"r"` | Sorted directory listing inside `cwd` (trailing `/` on subdirectories; traversal outside `cwd` raises `PermissionError`). |
 | `/rio/cmd/` | `"r"` | Usage notes and list of submitted asynchronous command jobs (`id`, `status`, `command`). |
 | `/rio/cmd` | `"r+"` / `"w"` | Write a command string (or `repr({"command": ..., "timeout_s": ...})`) to submit an async background request; `read()` immediately returns its job path (`/rio/cmd/0001`). |
@@ -52,8 +52,18 @@ Instead of injecting schemas or helper globals into the prompt, the model discov
 | `/rio/mcp/<server>/<tool>` | `"r+"` | Write JSON or a Python dict literal with `f.write(...)`, then `f.read()` executes the MCP call (polling `ext-tasks` automatically) and returns `repr(result)` so `eval(f.read())` yields native Python values without `import json`. |
 | `/rio/skills/` | `"r"` | Lists local (`.agents/skills/`, `.claude/skills/`) and remote `ext-skills` entries. |
 | `/rio/skills/<source>/<path>` | `"r"` | Reads a skill file (SHA-256 verified for remote MCP servers) or lists a skill directory. |
+| `/rio/inbox/` | `"r"` | Usage notes and list of all human/peer steering messages and live MCP server notifications. |
+| `/rio/inbox/unread` | `"r"` | Unacknowledged events in the inbox. |
+| `/rio/inbox/peers` | `"r"` | Active sibling Rio runs (`run_id`, `pid`, `cwd`) available for peer-to-peer steering. |
+| `/rio/inbox/wait` | `"r"` / `"r+"` | Blocks until a new event arrives (default 30s; write integer seconds `1..300` in `"r+"` mode for a custom timeout). |
+| `/rio/inbox/<id>` | `"r"` | Full metadata, body, and structured `data` for one event. |
+| `/rio/inbox/<id>/ack` | `"w"` | Marks event `<id>` acknowledged (`/rio/inbox/ack` acknowledges all). |
+| `/rio/inbox` | `"w"` / `"r+"` | Write `repr({"to": "<run_id>", "body": "..."})` to steer or notify a peer Rio run. |
+| `/rio/inbox/subscribe` | `"w"` / `"r+"` | Write `repr({"server": "<name>"})` (listen for MCP notifications) or `repr({"server": "<name>", "uri": "..."})` (`resources/subscribe`; `/rio/inbox/unsubscribe` to cancel). |
 
-All `/rio/` paths except `/rio/cmd`, `/rio/cmd/<id>/ctl`, and `/rio/mcp/<server>/<tool>` are strictly read-only (`PermissionError` on write). Path traversal (`..` or NUL bytes) is always rejected with `PermissionError`.
+All `/rio/` paths except `/rio/cmd`, `/rio/cmd/<id>/ctl`, `/rio/mcp/<server>/<tool>`, and `/rio/inbox` write endpoints are strictly read-only (`PermissionError` on write). Path traversal (`..` or NUL bytes) is always rejected with `PermissionError`.
+
+Undelivered inbox events (human steering from `rio steer` or ACP `rio/steer`, peer-agent steering, or live MCP server notifications pushed over stdio or Streamable HTTP SSE) are automatically piggybacked onto the next `python` tool result once so every headless CLI picks them up immediately without polling.
 
 Command jobs submitted to `/rio/cmd` run asynchronously in their own process group on the `rio mcp` server with host secrets (`*KEY*`, `*SECRET*`, `*TOKEN*`) stripped by default (configurable in `~/.rio/config.json`). A job started in one `python` call can continue running across turns and be polled, awaited, or cancelled in later calls. When `rio mcp` closes, all remaining jobs are killed cleanly.
 

@@ -14,6 +14,7 @@ from typing import Any, TextIO
 from rio import tools
 from rio.cmd import CmdManager
 from rio.hooks import HookRunner, load_hooks
+from rio.inbox import EventInbox, EventKind, EventPriority, EventSource, format_piggyback
 from rio.mcp_client import McpClient, McpServerConfig
 from rio.mcp_skills import SKILLS_EXTENSION, SkillCatalog
 from rio.mcp_tasks import TASKS_EXTENSION, TaskManager, client_supports_tasks
@@ -60,6 +61,7 @@ class Server:
         async_tasks: bool = False,
         on_event: Callable[[dict[str, Any]], None] | None = None,
         hooks: HookRunner | None = None,
+        inbox: EventInbox | None = None,
     ) -> None:
         self.cwd = cwd
         self.out = out
@@ -68,7 +70,13 @@ class Server:
         self._instance_id = uuid.uuid4().hex[:8]
         self._on_event = on_event
         self.hooks = hooks if hooks is not None else HookRunner(load_hooks(), cwd=cwd)
-        self.mcp_client = McpClient(servers or {}, hooks=self.hooks)
+        run_dir = out.parent if out.name == "out" else out
+        self.inbox = inbox if inbox is not None else EventInbox(run_dir, cwd)
+        self.mcp_client = McpClient(
+            servers or {},
+            hooks=self.hooks,
+            on_notification=self.inbox.push_mcp_notification,
+        )
         self.cmd_manager = CmdManager(cwd, out, on_event=on_event, hooks=self.hooks)
         self.tasks = TaskManager()
         self.skills = SkillCatalog(cwd, roots=skills_dirs)
@@ -89,9 +97,46 @@ class Server:
             },
         }
 
+    def _ingest_steer(self, params: dict[str, Any]) -> dict[str, Any]:
+        raw_body = params.get("body") if isinstance(params.get("body"), str) else params.get(
+            "message"
+        )
+        if not isinstance(raw_body, str) or not raw_body.strip():
+            raise ValueError("body or message must be a nonempty string")
+        raw_source = params.get("source", "agent")
+        source: EventSource = (
+            raw_source if raw_source in ("human", "agent", "mcp", "system") else "agent"
+        )
+        raw_kind = params.get("kind", "steer")
+        kind: EventKind = (
+            raw_kind if raw_kind in ("steer", "notify", "mcp_notification") else "steer"
+        )
+        raw_prio = params.get("priority", "high")
+        priority: EventPriority = (
+            raw_prio if raw_prio in ("normal", "high", "interrupt") else "high"
+        )
+        sender = params.get("sender")
+        sender_str = sender if isinstance(sender, str) and sender.strip() else source
+        raw_data = params.get("data")
+        data: dict[str, Any] = raw_data if isinstance(raw_data, dict) else {}
+        rec = self.inbox.push(
+            source=source,
+            kind=kind,
+            sender=sender_str,
+            body=raw_body,
+            priority=priority,
+            data=data,
+        )
+        return {"ok": True, "id": rec.id}
+
     def handle(self, message: dict[str, Any]) -> dict[str, Any] | None:
         """Return the response to one message, or ``None`` for a notification."""
         if "id" not in message:
+            if message.get("method") == "notifications/rio/steer":
+                params = message.get("params")
+                if isinstance(params, dict):
+                    with suppress(ValueError):
+                        self._ingest_steer(params)
             return None
         rid = message["id"]
         method = message.get("method")
@@ -159,6 +204,11 @@ class Server:
             if listing is None:
                 return _error(rid, -32602, f"Unknown directory resource: {uri}")
             result = listing
+        elif method == "rio/steer":
+            try:
+                result = self._ingest_steer(params)
+            except ValueError as exc:
+                return _error(rid, -32602, str(exc))
         else:
             return _error(rid, -32601, f"Method not found: {method}")
         return {"jsonrpc": "2.0", "id": rid, "result": result}
@@ -207,7 +257,16 @@ class Server:
             self.out / f"{call_num:04d}.txt",
             mcp_client=self.mcp_client,
             cmd_manager=self.cmd_manager,
+            inbox=self.inbox,
         )
+        undelivered = self.inbox.drain_undelivered()
+        if undelivered:
+            notice = format_piggyback(undelivered)
+            lines = text.splitlines()
+            if lines and lines[-1].startswith("[") and lines[-1].endswith("]"):
+                text = "\n".join([*lines[:-1], notice, lines[-1]])
+            else:
+                text = f"{text}\n{notice}" if text else notice
         self._emit(
             {
                 "sessionUpdate": "tool_call_update",
@@ -233,10 +292,11 @@ class Server:
         return self._run_tool(name, args)
 
     def close(self) -> None:
-        """Stop active tasks, kill running command jobs, and close external MCP connections."""
+        """Stop active tasks, kill running command jobs, close MCP clients and inbox."""
         self.tasks.close()
         self.cmd_manager.close()
         self.mcp_client.close()
+        self.inbox.close()
 
 
 def _error(request_id: Any, code: int, message: str) -> dict[str, Any]:

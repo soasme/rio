@@ -54,6 +54,7 @@ Pass `-m MODEL` in `args` to select a specific model for the underlying agent CL
 | `session/new` | Request | Requires `initialize` first (`-32002` otherwise). Validates `cwd` (existing absolute directory) and optional `mcpServers`. Creates `~/.rio/runs/<sessionId>/` and returns `{"sessionId": "..."}`. |
 | `session/prompt` | Request | Validates `sessionId` and content blocks (`text`, `resource_link`, text `resource`). Rejects concurrent prompts on the same session (`-32000`). Runs the agent CLI with `rio mcp`, streams `session/update` notifications (`tool_call`, `tool_call_update`, and `agent_message_chunk`), and returns `{"stopReason": "end_turn"}` or `{"stopReason": "cancelled"}`. |
 | `session/cancel` | Notification | Cancels the active prompt by terminating its subprocess group cleanly. |
+| `rio/steer`, `session/steer` | Request or Notification | Appends a human or peer steering message (`sessionId`, `body`/`message`, optional `sender`/`source`/`priority`) to the session's `0600` `inbox.jsonl` so the running agent picks it up on its next tool result or `/rio/inbox/wait` without cancelling the turn. |
 
 ## Live Tool Updates & Desktop `PATH` Fallback
 

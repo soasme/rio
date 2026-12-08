@@ -5,6 +5,7 @@ rio run [-a AGENT] [-m MODEL] [--cwd PATH] [--snapshot] TASK...
 rio mcp [--cwd PATH] [--out PATH] [--mcp-socket PATH]
 rio acp [-a AGENT] [-m MODEL]
 rio snapshot {create,list,restore} ...
+rio steer [--list | --run RUN_ID | --cwd PATH] MESSAGE...
 rio version
 ```
 
@@ -82,6 +83,22 @@ rio snapshot restore SNAPSHOT_ID [--cwd PATH] [--force]
 
 `restore` checks for post-run local edits and refuses to overwrite conflicted files unless
 `--force` is passed.
+
+## `rio steer`
+
+Sends human or peer-agent steering messages to a running Rio agent's `0600` inbox
+(`~/.rio/runs/<run_id>/inbox.jsonl`). The running agent receives the message automatically
+on its next `python` tool result and can also inspect, wait on, or acknowledge it via
+`/rio/inbox/`.
+
+```text
+rio steer --list
+rio steer [--run RUN_ID | --cwd PATH] [--from SENDER] [--source human|agent|system] \
+          [--kind steer|notify] [--priority normal|high|interrupt] MESSAGE...
+```
+
+When `--run` is omitted, Rio matches the active run whose working directory equals `--cwd`
+(defaulting to the current directory).
 
 ## `rio version`
 

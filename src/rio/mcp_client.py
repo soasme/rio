@@ -21,9 +21,11 @@ import re
 import signal
 import socket
 import subprocess
+import threading
 import time
 import urllib.error
 import urllib.request
+from collections.abc import Callable
 from contextlib import suppress
 from pathlib import Path
 from typing import Any
@@ -258,13 +260,30 @@ def load_servers(
     return servers
 
 
-class _Connection:
-    """One initialized MCP session over stdio or Streamable HTTP."""
+NotificationCallback = Callable[[str, str, dict[str, Any]], None]
 
-    def __init__(self, name: str, config: McpServerConfig) -> None:
+
+class _Connection:
+    """One initialized MCP session over stdio or Streamable HTTP with live event notifications."""
+
+    def __init__(
+        self,
+        name: str,
+        config: McpServerConfig,
+        *,
+        on_notification: NotificationCallback | None = None,
+    ) -> None:
         self.name = name
         self.config = config
+        self._on_notification = on_notification
         self.next_id = 0
+        self._id_lock = threading.Lock()
+        self._write_lock = threading.Lock()
+        self._pending_lock = threading.Lock()
+        self._pending: dict[int, tuple[threading.Event, list[dict[str, Any]]]] = {}
+        self._stdio_eof = False
+        self._stdio_error: str | None = None
+        self._reader_thread: threading.Thread | None = None
         self.process: subprocess.Popen[bytes] | None = None
         self.session_id: str | None = None
         self.bearer_token: str | None = None
@@ -286,16 +305,26 @@ class _Connection:
             except OSError as exc:
                 reason = exc.strerror or exc
                 raise McpClientError(f"{name}: could not start server ({reason})") from None
+            self._reader_thread = threading.Thread(
+                target=self._read_stdio_loop,
+                name=f"rio-mcp-read-{name}",
+                daemon=True,
+            )
+            self._reader_thread.start()
         elif not config.url:
             raise McpClientError(f"{name}: server needs command or url")
-        init_result = self.request(
-            "initialize",
-            {
-                "protocolVersion": PROTOCOL_VERSION,
-                "capabilities": {"extensions": {TASKS_EXTENSION: {}}},
-                "clientInfo": {"name": "rio", "version": "0"},
-            },
-        )
+        try:
+            init_result = self.request(
+                "initialize",
+                {
+                    "protocolVersion": PROTOCOL_VERSION,
+                    "capabilities": {"extensions": {TASKS_EXTENSION: {}}},
+                    "clientInfo": {"name": "rio", "version": "0"},
+                },
+            )
+        except Exception:
+            self.close()
+            raise
         caps = init_result.get("capabilities")
         if isinstance(caps, dict):
             exts = caps.get("extensions")
@@ -303,14 +332,66 @@ class _Connection:
                 self.server_extensions = dict(exts)
         self._notify("notifications/initialized")
 
-    def _notify(self, method: str) -> None:
-        self._send({"jsonrpc": "2.0", "method": method}, expect_reply=False)
+    def _dispatch_notification(self, message: dict[str, Any]) -> None:
+        method = message.get("method")
+        if not isinstance(method, str) or not method:
+            return
+        raw_params = message.get("params")
+        params: dict[str, Any] = raw_params if isinstance(raw_params, dict) else {}
+        cb = self._on_notification
+        if cb is not None:
+            with suppress(Exception):
+                cb(self.name, method, params)
+
+    def _read_stdio_loop(self) -> None:
+        proc = self.process
+        if proc is None or proc.stdout is None:
+            return
+        try:
+            while line := proc.stdout.readline():
+                if not line.strip():
+                    continue
+                try:
+                    msg = json.loads(line.decode("utf-8"))
+                except (UnicodeDecodeError, ValueError):
+                    with self._pending_lock:
+                        self._stdio_error = "invalid JSON from server"
+                        for ev, _ in self._pending.values():
+                            ev.set()
+                    return
+                if not isinstance(msg, dict):
+                    continue
+                if "method" in msg and "id" not in msg:
+                    self._dispatch_notification(msg)
+                elif "id" in msg and "method" not in msg:
+                    rid = msg["id"]
+                    with self._pending_lock:
+                        waiter = self._pending.get(rid)
+                        if waiter is not None:
+                            ev, box = waiter
+                            box.append(msg)
+                            ev.set()
+        except OSError:
+            pass
+        finally:
+            with self._pending_lock:
+                self._stdio_eof = True
+                for ev, _ in self._pending.values():
+                    ev.set()
+
+    def _notify(self, method: str, params: dict[str, Any] | None = None) -> None:
+        msg: dict[str, Any] = {"jsonrpc": "2.0", "method": method}
+        if params is not None:
+            msg["params"] = params
+        self._send(msg, expect_reply=False)
 
     def request(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
-        self.next_id += 1
-        message = {"jsonrpc": "2.0", "id": self.next_id, "method": method, "params": params}
+        with self._id_lock:
+            self.next_id += 1
+            rid = self.next_id
+        message = {"jsonrpc": "2.0", "id": rid, "method": method, "params": params}
         for reply in self._send(message, expect_reply=True):
-            if reply.get("id") == self.next_id:
+            if reply.get("id") == rid:
                 if "error" in reply:
                     err = reply["error"]
                     detail = err.get("message", err) if isinstance(err, dict) else err
@@ -322,32 +403,49 @@ class _Connection:
     def _send(self, message: dict[str, Any], *, expect_reply: bool) -> list[dict[str, Any]]:
         payload = json.dumps(message)
         if self.process is not None:
-            return self._send_stdio(payload, expect_reply=expect_reply)
-        return self._send_http(payload)
+            return self._send_stdio(message, payload, expect_reply=expect_reply)
+        replies = self._send_http(payload)
+        for msg in replies:
+            if "method" in msg and "id" not in msg:
+                self._dispatch_notification(msg)
+        return replies
 
-    def _send_stdio(self, payload: str, *, expect_reply: bool) -> list[dict[str, Any]]:
+    def _send_stdio(
+        self, message: dict[str, Any], payload: str, *, expect_reply: bool
+    ) -> list[dict[str, Any]]:
         assert self.process is not None
-        assert self.process.stdin is not None and self.process.stdout is not None
+        assert self.process.stdin is not None
+        rid = message.get("id") if expect_reply else None
+        ev = threading.Event()
+        box: list[dict[str, Any]] = []
+        if rid is not None:
+            with self._pending_lock:
+                if self._stdio_error is not None:
+                    raise McpClientError(f"{self.name}: {self._stdio_error}")
+                if self._stdio_eof:
+                    raise McpClientError(f"{self.name}: server exited")
+                self._pending[rid] = (ev, box)
         try:
-            self.process.stdin.write(payload.encode("utf-8") + b"\n")
-            self.process.stdin.flush()
-        except OSError as exc:
-            raise McpClientError(f"{self.name}: server exited") from exc
-        if not expect_reply:
-            return []
-        replies: list[dict[str, Any]] = []
-        while line := self.process.stdout.readline():
-            if not line.strip():
-                continue
-            try:
-                reply = json.loads(line.decode("utf-8"))
-            except (UnicodeDecodeError, ValueError) as exc:
-                raise McpClientError(f"{self.name}: invalid JSON from server") from exc
-            if isinstance(reply, dict):
-                replies.append(reply)
-                if "id" in reply and "method" not in reply:
-                    return replies
-        raise McpClientError(f"{self.name}: server exited")
+            with self._write_lock:
+                try:
+                    self.process.stdin.write(payload.encode("utf-8") + b"\n")
+                    self.process.stdin.flush()
+                except OSError as exc:
+                    raise McpClientError(f"{self.name}: server exited") from exc
+            if not expect_reply:
+                return []
+            if not ev.wait(timeout=HTTP_TIMEOUT_S):
+                raise McpClientError(f"{self.name}: timed out waiting for response")
+            if box:
+                return box
+            with self._pending_lock:
+                if self._stdio_error is not None:
+                    raise McpClientError(f"{self.name}: {self._stdio_error}")
+            raise McpClientError(f"{self.name}: server exited")
+        finally:
+            if rid is not None:
+                with self._pending_lock:
+                    self._pending.pop(rid, None)
 
     def _post_http(self, payload: str) -> tuple[int, dict[str, str], str]:
         assert self.config.url is not None
@@ -489,6 +587,9 @@ class _Connection:
                     os.killpg(self.process.pid, signal.SIGKILL)
             self.process.wait()
             self.process = None
+        if self._reader_thread is not None and self._reader_thread.is_alive():
+            self._reader_thread.join(timeout=2.0)
+            self._reader_thread = None
 
 
 def _parse_sse(body: str) -> list[dict[str, Any]]:
@@ -511,9 +612,11 @@ class McpClient:
         servers: dict[str, McpServerConfig],
         *,
         hooks: HookRunner | None = None,
+        on_notification: NotificationCallback | None = None,
     ) -> None:
         self.servers = dict(servers)
         self.hooks = hooks
+        self.on_notification = on_notification
         self.connections: dict[str, _Connection] = {}
         self.skill_digests: dict[tuple[str, str], str] = {}
         self.closed = False
@@ -524,8 +627,22 @@ class McpClient:
         if name not in self.connections:
             if name not in self.servers:
                 raise McpClientError(f"Unknown MCP server: {name}")
-            self.connections[name] = _Connection(name, self.servers[name])
+            self.connections[name] = _Connection(
+                name, self.servers[name], on_notification=self.on_notification
+            )
         return self.connections[name]
+
+    def listen(self, server_name: str) -> None:
+        """Connect to ``server_name`` so server-initiated notifications flow into the inbox."""
+        self._connect(server_name)
+
+    def subscribe(self, server_name: str, uri: str) -> dict[str, Any]:
+        """Subscribe to live updates for ``uri`` via MCP ``resources/subscribe``."""
+        return self._connect(server_name).request("resources/subscribe", {"uri": uri})
+
+    def unsubscribe(self, server_name: str, uri: str) -> dict[str, Any]:
+        """Unsubscribe from updates for ``uri`` via MCP ``resources/unsubscribe``."""
+        return self._connect(server_name).request("resources/unsubscribe", {"uri": uri})
 
     def server_tools(self, server_name: str) -> list[dict[str, Any]]:
         """Return raw tool definitions from one external MCP server."""

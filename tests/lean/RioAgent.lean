@@ -21,7 +21,8 @@ inductive Reply where
 def methods : List String :=
   ["initialize", "server/discover", "ping", "tools/list", "tools/call",
    "tasks/get", "tasks/cancel", "tasks/update",
-   "skills/list", "skills/get", "resources/list", "resources/read", "resources/directory/read"]
+   "skills/list", "skills/get", "resources/list", "resources/read", "resources/directory/read",
+   "rio/steer"]
 
 def reply : Message → Reply
   | .notification => .none
@@ -104,17 +105,19 @@ def dirReadAllowed (skillsCap dirCap : Bool) : Bool := skillsCap && dirCap
 theorem dir_read_requires_flag (skillsCap : Bool) :
     dirReadAllowed skillsCap false = false := by cases skillsCap <;> rfl
 
-/-- Virtual `/rio/` paths: only `/rio/cmd`, `/rio/cmd/<id>/ctl`, and
-    `/rio/mcp/<server>/<tool>` are writable; all discovery, status, output, wait,
-    and skill paths are strictly read-only. -/
+/-- Virtual `/rio/` paths: only `/rio/cmd`, `/rio/cmd/<id>/ctl`,
+    `/rio/mcp/<server>/<tool>`, and `/rio/inbox` write endpoints are writable;
+    all discovery, status, output, wait, inbox reads, and skill paths are strictly read-only. -/
 inductive VfsPath where
-  | root | fs | cmdRead | cmdSubmit | cmdCtl | mcpIndex | mcpServer | mcpTool | skills
+  | root | fs | cmdRead | cmdSubmit | cmdCtl | mcpIndex | mcpServer | mcpTool
+  | skills | inboxRead | inboxWrite
   deriving DecidableEq, Repr
 
 def vfsWritable : VfsPath → Bool
   | .cmdSubmit => true
   | .cmdCtl => true
   | .mcpTool => true
+  | .inboxWrite => true
   | _ => false
 
 theorem only_writable_vfs_paths :
@@ -124,9 +127,28 @@ theorem only_writable_vfs_paths :
     vfsWritable .mcpIndex = false ∧
     vfsWritable .mcpServer = false ∧
     vfsWritable .skills = false ∧
+    vfsWritable .inboxRead = false ∧
     vfsWritable .cmdSubmit = true ∧
     vfsWritable .cmdCtl = true ∧
-    vfsWritable .mcpTool = true := by decide
+    vfsWritable .mcpTool = true ∧
+    vfsWritable .inboxWrite = true := by decide
+
+/-- Steering & MCP event inbox: an unread event is piggybacked onto a tool result once
+    (`unread → delivered`), and subsequent drains do not re-emit already-delivered events. -/
+inductive EventPhase where
+  | unread | delivered | acked
+  deriving DecidableEq, Repr
+
+def piggybackStep : EventPhase → (Bool × EventPhase)
+  | .unread => (true, .delivered)
+  | .delivered => (false, .delivered)
+  | .acked => (false, .acked)
+
+theorem piggyback_delivers_once :
+    (piggybackStep .unread).1 = true ∧
+    (piggybackStep (piggybackStep .unread).2).1 = false := by decide
+
+theorem rio_steer_request_is_answered : reply (.request "rio/steer") = .result := by decide
 
 /-- Security boundaries: repo `.mcp.json` is never auto-loaded, default `env_policy`
     drops secret-named variables (`*KEY*`, `*SECRET*`, `*TOKEN*`), and HTTP URLs with

@@ -11,6 +11,7 @@ import small_python
 from temporal_typing import Ensures, Model, Requires
 
 from rio.cmd import CmdManager
+from rio.inbox import EventInbox
 from rio.mcp_client import McpClient
 from rio.vfs import RioVfs
 
@@ -107,8 +108,9 @@ PYTHON = {
         "Run Python 3 code in Small Python (core Python 3 language features and builtins only; "
         "no stdlib imports). open() accesses files in the working directory, a fresh per-call "
         "/tmp, and virtual paths under /rio/ (read open('/rio/').read() to discover /rio/fs/, "
-        "/rio/cmd/, /rio/mcp/, and /rio/skills/). Execution stops after timeout_s seconds "
-        "(default 120). Long output shows its head and tail with the path of the full output."
+        "/rio/cmd/, /rio/mcp/, /rio/skills/, and /rio/inbox/). Execution stops after timeout_s "
+        "seconds (default 120). Long output shows its head and tail with the path of the full "
+        "output."
     ),
     "inputSchema": {
         "type": "object",
@@ -132,6 +134,7 @@ def call(
     *,
     mcp_client: McpClient | None = None,
     cmd_manager: CmdManager | None = None,
+    inbox: EventInbox | None = None,
 ) -> tuple[str, bool]:
     """Validate and run one codemode call; returns the result text and whether it is an error."""
     code = args.get("code")
@@ -140,7 +143,18 @@ def call(
     timeout = args.get("timeout_s", DEFAULT_TIMEOUT_S)
     if not isinstance(timeout, int) or isinstance(timeout, bool) or not timeout_ok(timeout):
         return f"python: timeout_s must be an integer from 1 to {MAX_TIMEOUT_S}; not run", True
-    return run_code(code, timeout, cwd, out, mcp_client=mcp_client, cmd_manager=cmd_manager), False
+    return (
+        run_code(
+            code,
+            timeout,
+            cwd,
+            out,
+            mcp_client=mcp_client,
+            cmd_manager=cmd_manager,
+            inbox=inbox,
+        ),
+        False,
+    )
 
 
 def run_code(
@@ -151,6 +165,7 @@ def run_code(
     *,
     mcp_client: McpClient | None = None,
     cmd_manager: CmdManager | None = None,
+    inbox: EventInbox | None = None,
 ) -> str:
     """Execute ``code`` in a fresh Small Python runtime; full output stays in ``out``."""
     started = time.monotonic()
@@ -160,7 +175,7 @@ def run_code(
     client = mcp_client if mcp_client is not None else McpClient({})
     owned_cmd = cmd_manager is None
     cmds = cmd_manager if cmd_manager is not None else CmdManager(cwd, out.parent)
-    vfs = RioVfs(cwd, client, cmds)
+    vfs = RioVfs(cwd, client, cmds, inbox=inbox)
 
     try:
         with (

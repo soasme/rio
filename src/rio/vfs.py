@@ -15,6 +15,8 @@ using only Python's builtin ``open()`` — zero custom globals in Small Python:
 - ``/rio/mcp/<server>/<tool>`` (read / r+) — inspect schema or invoke tool
 - ``/rio/skills/`` — list local and remote ``ext-skills`` entries
 - ``/rio/skills/<source>/<path>`` — read skill file (SHA-256 verified for remote)
+- ``/rio/inbox/`` — live steering and MCP server event inbox (``unread``, ``peers``,
+  ``wait``, ``<id>``, ``<id>/ack``, ``subscribe``, write to ``/rio/inbox`` to steer a peer)
 """
 
 from __future__ import annotations
@@ -25,6 +27,12 @@ from pathlib import Path
 from typing import Any
 
 from rio.cmd import CmdManager, parse_cmd_request
+from rio.inbox import (
+    DEFAULT_WAIT_TIMEOUT_S,
+    EventInbox,
+    EventKind,
+    EventPriority,
+)
 from rio.mcp_client import McpClient, McpClientError
 from rio.mcp_skills import SkillCatalog
 
@@ -37,6 +45,9 @@ ROOT_INDEX = (
     "/rio/mcp/     configured MCP servers (read /rio/mcp/<server>/, /rio/mcp/<server>/<tool>;"
     " open(..., 'r+'), write(repr(args)), eval(read()) to call)\n"
     "/rio/skills/  available Agent Skills (read /rio/skills/<source>/<path>)\n"
+    "/rio/inbox/   human/peer steering & live MCP events (read /rio/inbox/, /rio/inbox/unread,"
+    " /rio/inbox/wait, /rio/inbox/peers; ack via /rio/inbox/<id>/ack; write to /rio/inbox to"
+    " steer a peer or /rio/inbox/subscribe to listen to an MCP server)\n"
 )
 
 CMD_HELP = (
@@ -44,6 +55,15 @@ CMD_HELP = (
     'await:  open(job + "/wait").read()\n'
     'check:  open(job + "/status").read()  |  open(job + "/output").read()\n'
     'cancel: with open(job + "/ctl", "w") as f: f.write("kill")\n'
+)
+
+INBOX_HELP = (
+    'read:      open("/rio/inbox/unread").read()  |  open("/rio/inbox/<id>").read()\n'
+    'wait:      open("/rio/inbox/wait").read()  (or r+ write("10") for custom timeout_s)\n'
+    'ack:       open("/rio/inbox/<id>/ack", "w").write("ok")  |  /rio/inbox/ack\n'
+    'peers:     open("/rio/inbox/peers").read()\n'
+    'steer:     open("/rio/inbox", "w").write(repr({"to": "<run_id>", "body": "..."}))\n'
+    'subscribe: open("/rio/inbox/subscribe", "w").write(repr({"server": "<name>"}))\n'
 )
 
 
@@ -88,11 +108,13 @@ class RioVfs:
         mcp_client: McpClient,
         cmd_manager: CmdManager,
         skills: SkillCatalog | None = None,
+        inbox: EventInbox | None = None,
     ) -> None:
         self.cwd = cwd.resolve()
         self.mcp_client = mcp_client
         self.cmd_manager = cmd_manager
         self.skills = skills if skills is not None else SkillCatalog(self.cwd)
+        self.inbox = inbox
 
     def read(self, path: str) -> str:
         """Handle read-only ``open('/rio/...', 'r').read()`` for progressive disclosure."""
@@ -108,10 +130,12 @@ class RioVfs:
             return self._read_mcp(rest)
         if namespace == "skills":
             return self._read_skills(rest, trailing_slash=trailing_slash)
+        if namespace == "inbox":
+            return self._read_inbox(rest)
         raise FileNotFoundError(f"No such virtual path: {path}")
 
     def exec_write(self, path: str, payload: str) -> str:
-        """Handle writes to ``/rio/cmd``, ``/rio/cmd/<id>/ctl``, or ``/rio/mcp/<srv>/<tool>``."""
+        """Handle writes to writable ``/rio/`` command, MCP, and inbox endpoints."""
         parts, trailing_slash = _split_rio_path(path)
         if parts == ["cmd"] or (parts == ["cmd", "new"] and not trailing_slash):
             command, timeout_s = parse_cmd_request(payload)
@@ -129,10 +153,133 @@ class RioVfs:
             except McpClientError as exc:
                 raise OSError(str(exc)) from None
             return repr(result)
+        if parts and parts[0] == "inbox" and not trailing_slash:
+            return self._write_inbox(parts[1:], payload)
         raise PermissionError(
             "Virtual path is read-only (writable: /rio/cmd, /rio/cmd/<id>/ctl, "
-            f"/rio/mcp/<server>/<tool>): {path}"
+            f"/rio/mcp/<server>/<tool>, /rio/inbox*): {path}"
         )
+
+    def _require_inbox(self) -> EventInbox:
+        if self.inbox is None:
+            raise OSError("Event inbox is not enabled for this runtime")
+        return self.inbox
+
+    def _read_inbox(self, rest: list[str]) -> str:
+        inbox = self._require_inbox()
+        if not rest:
+            events = inbox.list_events()
+            if not events:
+                return INBOX_HELP + "(no inbox events)\n"
+            return INBOX_HELP + "\n".join(e.summary_line() for e in events) + "\n"
+        if rest == ["unread"]:
+            events = inbox.list_events(unacked_only=True)
+            if not events:
+                return "(no unread events)\n"
+            return "\n".join(e.summary_line() for e in events) + "\n"
+        if rest == ["peers"]:
+            peers = inbox.peers()
+            if not peers:
+                return "(no active peers)\n"
+            lines = []
+            for p in peers:
+                tag = " (self)" if p.run_id == inbox.run_id else ""
+                lines.append(f"{p.run_id}{tag}\tpid={p.pid}\t{p.cwd}")
+            return "\n".join(lines) + "\n"
+        if rest == ["wait"]:
+            arrived = inbox.wait(DEFAULT_WAIT_TIMEOUT_S)
+            if not arrived:
+                return "(timeout: no new events)\n"
+            return "\n".join(e.summary_line() for e in arrived) + "\n"
+        if len(rest) == 1:
+            event = inbox.get(rest[0])
+            return (
+                f"id: {event.id}\n"
+                f"source: {event.source}\n"
+                f"kind: {event.kind}\n"
+                f"sender: {event.sender}\n"
+                f"priority: {event.priority}\n"
+                f"ts: {event.ts}\n"
+                f"status: {event.status_label()}\n"
+                f"body: {event.body}\n"
+                f"data: {repr(event.data)}\n"
+            )
+        raise FileNotFoundError(f"No such inbox path: /rio/inbox/{'/'.join(rest)}")
+
+    def _write_inbox(self, rest: list[str], payload: str) -> str:
+        inbox = self._require_inbox()
+        if not rest or rest == ["send"]:
+            args = parse_call_args(payload)
+            target = args.get("to")
+            body = args.get("body") or args.get("message")
+            if not isinstance(target, str) or not target.strip():
+                raise ValueError("Inbox send requires a nonempty 'to' run_id")
+            if not isinstance(body, str) or not body.strip():
+                raise ValueError("Inbox send requires a nonempty 'body' string")
+            raw_kind = args.get("kind", "steer")
+            if raw_kind not in ("steer", "notify"):
+                raise ValueError(f"Invalid kind: {raw_kind!r}")
+            kind: EventKind = raw_kind
+            raw_prio = args.get("priority", "high")
+            if raw_prio not in ("normal", "high", "interrupt"):
+                raise ValueError(f"Invalid priority: {raw_prio!r}")
+            priority: EventPriority = raw_prio
+            raw_data = args.get("data")
+            data: dict[str, Any] = raw_data if isinstance(raw_data, dict) else {}
+            sent_to = inbox.send_to_peer(
+                target.strip(), body, kind=kind, priority=priority, data=data
+            )
+            return f"sent to {sent_to}\n"
+        if rest == ["wait"]:
+            text = payload.strip()
+            timeout_s = DEFAULT_WAIT_TIMEOUT_S
+            if text:
+                if text.isdigit():
+                    timeout_s = int(text)
+                else:
+                    args = parse_call_args(text)
+                    raw_timeout = args.get("timeout_s", DEFAULT_WAIT_TIMEOUT_S)
+                    if not isinstance(raw_timeout, int) or isinstance(raw_timeout, bool):
+                        raise ValueError("timeout_s must be an integer")
+                    timeout_s = raw_timeout
+            arrived = inbox.wait(timeout_s)
+            if not arrived:
+                return "(timeout: no new events)\n"
+            return "\n".join(e.summary_line() for e in arrived) + "\n"
+        if rest == ["ack"]:
+            count = inbox.ack_all()
+            return f"acked {count}\n"
+        if len(rest) == 2 and rest[1] == "ack":
+            event = inbox.ack(rest[0])
+            return f"acked {event.id}\n"
+        if rest == ["subscribe"]:
+            args = parse_call_args(payload)
+            server = args.get("server")
+            if not isinstance(server, str) or not server.strip():
+                raise ValueError("subscribe requires a nonempty 'server' name")
+            uri = args.get("uri")
+            try:
+                if isinstance(uri, str) and uri.strip():
+                    self.mcp_client.subscribe(server.strip(), uri.strip())
+                    return f"subscribed {server.strip()} {uri.strip()}\n"
+                self.mcp_client.listen(server.strip())
+                return f"subscribed {server.strip()}\n"
+            except McpClientError as exc:
+                raise OSError(str(exc)) from None
+        if rest == ["unsubscribe"]:
+            args = parse_call_args(payload)
+            server = args.get("server")
+            uri = args.get("uri")
+            if not isinstance(server, str) or not server.strip():
+                raise ValueError("unsubscribe requires a nonempty 'server' name")
+            if not isinstance(uri, str) or not uri.strip():
+                raise ValueError("unsubscribe requires a nonempty 'uri'")
+            try:
+                self.mcp_client.unsubscribe(server.strip(), uri.strip())
+            except McpClientError as exc:
+                raise OSError(str(exc)) from None
+            return f"unsubscribed {server.strip()} {uri.strip()}\n"
+        raise PermissionError(f"Inbox path is read-only: /rio/inbox/{'/'.join(rest)}")
 
     def _read_cmd(self, rest: list[str]) -> str:
         if not rest:

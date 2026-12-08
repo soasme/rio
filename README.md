@@ -38,7 +38,8 @@ custom globals and no stdlib imports). `open()` reaches the working directory, a
 per-call `/tmp`, and Rio's virtual `/rio/` namespace for progressive disclosure
 `/rio/fs/` for directory listings, `/rio/cmd/` for asynchronous command requests,
 `/rio/mcp/` for MCP discovery and `r+` tool calls, `/rio/skills/` for local and
-remote skills). Calls run with a model-chosen
+remote skills, and `/rio/inbox/` for human steering, peer-agent steering, and live
+MCP server notifications). Calls run with a model-chosen
 timeout (default 120 seconds, at most a day); long output shows its head and tail
 with the path of the full output. Rio implements the official MCP extensions for
 OAuth Client Credentials (`ext-auth`, including `private_key_jwt`), asynchronous
@@ -89,6 +90,7 @@ See [the Lean behavior models](tests/lean/README.md) for their scope and limits.
 * [rio.shellenv](src/rio/shellenv.py) filters host secrets out of `/rio/cmd/` subprocess environments (`~/.rio/config.json`).
 * [rio.hooks](src/rio/hooks.py) runs user-configured `pre_cmd` / `post_cmd` / `pre_mcp` / `post_mcp` hooks (`~/.rio/config.json`).
 * [rio.snapshots](src/rio/snapshots.py) stores git-safe out-of-repo workspace snapshots with conflict-checked rollback (`rio snapshot`).
+* [rio.inbox](src/rio/inbox.py) implements human steering, peer-agent steering, and live MCP server notifications (`/rio/inbox/`, `rio steer`).
 * [rio.vfs](src/rio/vfs.py) backs `open("/rio/...")` progressive disclosure, async commands, and MCP RPC.
 * [rio.mcp](src/rio/mcp.py) serves codemode, MCP Tasks, and MCP Skills over stdio MCP.
 * [rio.mcp_client](src/rio/mcp_client.py) connects external stdio and Streamable HTTP MCP servers.
