@@ -146,6 +146,20 @@ def headerAllowed (validToken hasCrLf : Bool) : Bool := validToken && !hasCrLf
 theorem crlf_header_is_rejected (validToken : Bool) :
     headerAllowed validToken true = false := by cases validToken <;> rfl
 
+/-- User-only lifecycle hooks (`pre_cmd`, `pre_mcp`) block execution when they fail;
+    workspace snapshot restore blocks on post-run conflicts unless forced. -/
+def hookAllows (prePassed : Bool) : Bool := prePassed
+
+theorem pre_hook_failure_blocks_execution : hookAllows false = false := rfl
+
+def snapshotRestoreAllowed (hasConflict force : Bool) : Bool := !hasConflict || force
+
+theorem snapshot_conflict_blocks_restore_without_force :
+    snapshotRestoreAllowed true false = false := rfl
+
+theorem snapshot_force_overrides_conflict (hasConflict : Bool) :
+    snapshotRestoreAllowed hasConflict true = true := by cases hasConflict <;> rfl
+
 /-- Every launcher gives the CLI the rio server; Claude additionally gets only rio's python. -/
 structure Launch where
   hasRioServer : Bool

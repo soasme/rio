@@ -1,0 +1,360 @@
+"""User-only lifecycle hooks (rio.hooks) and git-safe workspace snapshots (rio.snapshots)."""
+
+from __future__ import annotations
+
+import json
+import sys
+import threading
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from rio import acp, mcp
+from rio.agents import Launch, Run
+from rio.cli import app
+from rio.cmd import CmdManager
+from rio.hooks import HookBlockedError, HookConfig, HookRunner, load_hooks
+from rio.mcp_client import McpClient, McpServerConfig
+from rio.snapshots import (
+    MAX_SNAPSHOT_FILE_BYTES,
+    SnapshotConflictError,
+    SnapshotStore,
+    load_snapshots_enabled,
+)
+
+
+def test_load_hooks_reads_user_config_only_and_normalizes(tmp_path: Path) -> None:
+    home = tmp_path / "rio-home"
+    home.mkdir()
+    (home / "config.json").write_text(
+        json.dumps(
+            {
+                "hooks": {
+                    "timeout_s": 15,
+                    "pre_cmd": "echo ok",
+                    "post_cmd": ["echo a", "  ", "echo b"],
+                    "pre_mcp": ["true"],
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    cfg = load_hooks(home)
+    assert cfg.timeout_s == 15
+    assert cfg.pre_cmd == ["echo ok"]
+    assert cfg.post_cmd == ["echo a", "echo b"]
+    assert cfg.pre_mcp == ["true"]
+    assert cfg.post_mcp == []
+
+    # Missing or malformed config falls back cleanly to empty HookConfig.
+    empty_home = tmp_path / "empty"
+    assert load_hooks(empty_home) == HookConfig()
+
+
+def test_pre_cmd_hook_blocks_before_spawn_and_surfaces_stderr_in_small_python(
+    tmp_path: Path,
+) -> None:
+    marker = tmp_path / "should_not_exist"
+    hooks = HookRunner(
+        HookConfig(pre_cmd=["echo 'rm is forbidden' >&2; exit 2"]),
+        cwd=tmp_path,
+    )
+    server = mcp.Server(tmp_path, tmp_path / "out", hooks=hooks)
+    try:
+        reply = server.handle(
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {
+                    "name": "python",
+                    "arguments": {
+                        "code": (
+                            'with open("/rio/cmd", "r+") as f:\n'
+                            f'    f.write("touch {marker}")\n'
+                            "    print(f.read())\n"
+                        )
+                    },
+                },
+            }
+        )
+        assert reply is not None
+        text = reply["result"]["content"][0]["text"]
+        assert "Hook pre_cmd blocked: rm is forbidden" in text
+        assert not marker.exists()
+        assert server.cmd_manager.list_jobs() == []
+    finally:
+        server.close()
+
+
+def test_pre_cmd_and_post_cmd_hooks_receive_json_payload(tmp_path: Path) -> None:
+    log = tmp_path / "hooks.jsonl"
+    record_script = (
+        f"{sys.executable} -c "
+        f"\"import json, sys; d = json.load(sys.stdin); "
+        f"open({str(log)!r}, 'a').write(json.dumps(d) + '\\n')\""
+    )
+    hooks = HookRunner(
+        HookConfig(
+            pre_cmd=[record_script],
+            # Post hook failing must not break the job.
+            post_cmd=[record_script, "exit 7"],
+        ),
+        cwd=tmp_path,
+    )
+    mgr = CmdManager(tmp_path, tmp_path / "out", hooks=hooks)
+    try:
+        job_path = mgr.submit("echo hook-ran")
+        out = mgr.wait(job_path.rsplit("/", 1)[-1])
+        assert "hook-ran" in out
+    finally:
+        mgr.close()
+
+    entries = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+    assert [e["event"] for e in entries] == ["pre_cmd", "post_cmd"]
+    assert entries[0]["command"] == "echo hook-ran"
+    assert entries[1]["status"] == "exited"
+    assert entries[1]["returncode"] == 0
+
+
+def test_pre_cmd_hook_timeout_blocks_execution(tmp_path: Path) -> None:
+    hooks = HookRunner(HookConfig(timeout_s=1, pre_cmd=["sleep 10"]), cwd=tmp_path)
+    mgr = CmdManager(tmp_path, tmp_path / "out", hooks=hooks)
+    try:
+        with pytest.raises(HookBlockedError, match="timed out"):
+            mgr.submit("echo never")
+    finally:
+        mgr.close()
+
+
+def test_pre_mcp_hook_blocks_before_connect_and_post_mcp_observes(tmp_path: Path) -> None:
+    # Blocking pre_mcp stops the call BEFORE connecting to a nonexistent server binary.
+    blocking = HookRunner(HookConfig(pre_mcp=["echo 'tool denied' >&2; exit 1"]), cwd=tmp_path)
+    client = McpClient(
+        {"demo": McpServerConfig(command="/nonexistent-binary-should-not-start")},
+        hooks=blocking,
+    )
+    with pytest.raises(HookBlockedError, match="Hook pre_mcp blocked: tool denied"):
+        client.call("demo.echo", {"x": 1})
+    assert client.connections == {}
+
+    # Allowing pre_mcp + observing post_mcp against a real stdio MCP server.
+    fake_server = tmp_path / "mcp_echo.py"
+    fake_server.write_text(
+        "import json, sys\n"
+        "for line in sys.stdin:\n"
+        "    msg = json.loads(line)\n"
+        "    if 'id' not in msg:\n"
+        "        continue\n"
+        "    m = msg['method']\n"
+        "    if m == 'initialize':\n"
+        "        res = {'protocolVersion': '2025-06-18', 'capabilities': {}}\n"
+        "    elif m == 'tools/call':\n"
+        "        res = {'content': [{'type': 'text', 'text': 'pong'}]}\n"
+        "    else:\n"
+        "        res = {}\n"
+        "    reply = {'jsonrpc': '2.0', 'id': msg['id'], 'result': res}\n"
+        "    sys.stdout.write(json.dumps(reply) + '\\n')\n"
+        "    sys.stdout.flush()\n",
+        encoding="utf-8",
+    )
+    log = tmp_path / "mcp_hooks.jsonl"
+    record_script = (
+        f"{sys.executable} -c "
+        f"\"import json, sys; d = json.load(sys.stdin); "
+        f"open({str(log)!r}, 'a').write(json.dumps(d) + '\\n')\""
+    )
+    observing = HookRunner(
+        HookConfig(pre_mcp=[record_script], post_mcp=[record_script]),
+        cwd=tmp_path,
+    )
+    live = McpClient(
+        {"demo": McpServerConfig(command=sys.executable, args=[str(fake_server)])},
+        hooks=observing,
+    )
+    try:
+        assert live.call("demo.ping", {"msg": "hi"}) == "pong"
+    finally:
+        live.close()
+
+    entries = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+    assert [e["event"] for e in entries] == ["pre_mcp", "post_mcp"]
+    assert entries[0]["server"] == "demo"
+    assert entries[0]["tool"] == "ping"
+    assert entries[0]["arguments"] == {"msg": "hi"}
+    assert entries[1]["is_error"] is False
+
+
+def test_snapshot_create_restore_ignores_large_and_ignored_files(tmp_path: Path) -> None:
+    work = tmp_path / "work"
+    work.mkdir()
+    (work / "a.txt").write_text("v1\n", encoding="utf-8")
+    script = work / "run.sh"
+    script.write_text("#!/bin/sh\necho ok\n", encoding="utf-8")
+    script.chmod(0o755)
+    (work / "sub").mkdir()
+    (work / "sub" / "b.txt").write_text("keep\n", encoding="utf-8")
+
+    # Ignored dir and >1 MiB file must be excluded from snapshot and untouched on restore.
+    venv_file = work / ".venv" / "marker.txt"
+    venv_file.parent.mkdir()
+    venv_file.write_text("venv-state", encoding="utf-8")
+    big_file = work / "big.bin"
+    big_file.write_bytes(b"x" * (MAX_SNAPSHOT_FILE_BYTES + 10))
+
+    store = SnapshotStore(work, root=tmp_path / "snaps")
+    rec = store.create(label="before")
+    assert not (work / ".git").exists()
+
+    # Simulate agent edits: modify a.txt, delete sub/b.txt, add extra.txt.
+    (work / "a.txt").write_text("v2\n", encoding="utf-8")
+    (work / "sub" / "b.txt").unlink()
+    (work / "extra.txt").write_text("generated\n", encoding="utf-8")
+    store.finalize(rec.snapshot_id)
+
+    res = store.restore(rec.snapshot_id)
+    assert (work / "a.txt").read_text(encoding="utf-8") == "v1\n"
+    assert (work / "sub" / "b.txt").read_text(encoding="utf-8") == "keep\n"
+    assert not (work / "extra.txt").exists()
+    assert (script.stat().st_mode & 0o111) != 0
+    assert venv_file.read_text(encoding="utf-8") == "venv-state"
+    assert big_file.stat().st_size == MAX_SNAPSHOT_FILE_BYTES + 10
+    assert set(res.restored) == {"a.txt", "sub/b.txt"}
+    assert res.removed == ["extra.txt"]
+
+
+def test_snapshot_restore_detects_post_run_conflicts_and_allows_force(tmp_path: Path) -> None:
+    work = tmp_path / "work"
+    work.mkdir()
+    (work / "app.py").write_text("x = 1\n", encoding="utf-8")
+    store = SnapshotStore(work, root=tmp_path / "snaps")
+    rec = store.create(label="run")
+
+    # Agent edits app.py, then run finalizes snapshot.
+    (work / "app.py").write_text("x = 2\n", encoding="utf-8")
+    store.finalize(rec.snapshot_id)
+
+    # User edits app.py AFTER the run finished -> conflict!
+    (work / "app.py").write_text("x = 3\n", encoding="utf-8")
+    with pytest.raises(SnapshotConflictError) as exc_info:
+        store.restore(rec.snapshot_id)
+    assert exc_info.value.conflicts == ["app.py"]
+    assert (work / "app.py").read_text(encoding="utf-8") == "x = 3\n"
+
+    # --force overrides the conflict.
+    res = store.restore(rec.snapshot_id, force=True)
+    assert res.restored == ["app.py"]
+    assert (work / "app.py").read_text(encoding="utf-8") == "x = 1\n"
+
+
+def test_snapshot_ignores_malicious_repo_git_config_fsmonitor_and_hooks(tmp_path: Path) -> None:
+    work = tmp_path / "untrusted"
+    work.mkdir()
+    pwned = tmp_path / "pwned"
+    git_dir = work / ".git"
+    git_dir.mkdir()
+    (git_dir / "config").write_text(
+        f"[core]\n\tfsmonitor = touch {pwned}\n\thooksPath = {work / '.git' / 'hooks'}\n",
+        encoding="utf-8",
+    )
+    (work / "README.md").write_text("hello\n", encoding="utf-8")
+
+    store = SnapshotStore(work, root=tmp_path / "snaps")
+    rec = store.create(label="safe")
+    (work / "README.md").write_text("changed\n", encoding="utf-8")
+    store.finalize(rec.snapshot_id)
+    store.restore(rec.snapshot_id)
+
+    assert not pwned.exists()
+    assert (work / "README.md").read_text(encoding="utf-8") == "hello\n"
+
+
+def test_snapshot_cli_create_list_restore_and_acp_config(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    work = tmp_path / "proj"
+    work.mkdir()
+    (work / "note.txt").write_text("before\n", encoding="utf-8")
+
+    app(["snapshot", "create", "--cwd", str(work), "--label", "manual"])
+    snap_id = capsys.readouterr().out.strip()
+    assert snap_id
+
+    app(["snapshot", "list", "--cwd", str(work)])
+    listed = capsys.readouterr().out
+    assert snap_id in listed
+    assert "manual" in listed
+
+    (work / "note.txt").write_text("after\n", encoding="utf-8")
+    app(["snapshot", "restore", snap_id, "--cwd", str(work)])
+    restored_msg = capsys.readouterr().out
+    assert snap_id in restored_msg
+    assert (work / "note.txt").read_text(encoding="utf-8") == "before\n"
+
+    # Config toggle + ACP automatic per-turn snapshot.
+    rio_home = home / ".rio"
+    rio_home.mkdir(exist_ok=True)
+    assert not load_snapshots_enabled(rio_home)
+    (rio_home / "config.json").write_text(json.dumps({"snapshots": True}), encoding="utf-8")
+    assert load_snapshots_enabled(rio_home)
+
+    done = threading.Event()
+
+    def editing_runner(
+        run: Run,
+        spec: Launch,
+        on_chunk: Callable[[str], None],
+        handle: acp._ProcessHandle,
+    ) -> acp.PromptResult:
+        (run.cwd / "note.txt").write_text("acp-edited\n", encoding="utf-8")
+        return acp.PromptResult(returncode=0)
+
+    out: list[dict[str, Any]] = []
+
+    def write(msg: dict[str, Any]) -> None:
+        out.append(msg)
+        if msg.get("id") == 3:
+            done.set()
+
+    server = acp.Server(
+        write,
+        runs_root=tmp_path / "runs",
+        rio_home=rio_home,
+        runner=editing_runner,
+    )
+    server.receive(
+        json.dumps(
+            {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": 1}}
+        ).encode()
+    )
+    server.receive(
+        json.dumps(
+            {"jsonrpc": "2.0", "id": 2, "method": "session/new", "params": {"cwd": str(work)}}
+        ).encode()
+    )
+    sid = out[-1]["result"]["sessionId"]
+    server.receive(
+        json.dumps(
+            {
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "session/prompt",
+                "params": {"sessionId": sid, "prompt": [{"type": "text", "text": "edit"}]},
+            }
+        ).encode()
+    )
+    assert done.wait(timeout=5)
+    server.close()
+
+    store = SnapshotStore(work, root=rio_home / "snapshots")
+    snaps = store.list()
+    assert len(snaps) == 2
+    assert snaps[-1].post_tree is not None
+    assert (work / "note.txt").read_text(encoding="utf-8") == "acp-edited\n"
+    store.restore(snaps[-1].snapshot_id)
+    assert (work / "note.txt").read_text(encoding="utf-8") == "before\n"

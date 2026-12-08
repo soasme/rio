@@ -16,6 +16,12 @@ from rio import acp, mcp
 from rio.agents import AGENTS, Launch, Run, resolve_launch
 from rio.cli import status
 from rio.mcp_client import emit_session_event, fetch_session_servers, load_servers
+from rio.snapshots import (
+    SnapshotConflictError,
+    SnapshotError,
+    SnapshotStore,
+    load_snapshots_enabled,
+)
 from rio.version import current_version
 
 
@@ -38,6 +44,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     run_parser.add_argument("-m", "--model", help="Model name, passed to the agent CLI.")
     run_parser.add_argument("--cwd", type=Path, help="Working directory.")
+    run_parser.add_argument(
+        "--snapshot",
+        action="store_true",
+        help="Capture a git-safe workspace snapshot before running for conflict-checked rollback.",
+    )
     run_parser.set_defaults(handler=_run, parser=run_parser)
 
     mcp_parser = commands.add_parser(
@@ -64,6 +75,30 @@ def build_parser() -> argparse.ArgumentParser:
     )
     acp_parser.add_argument("-m", "--model", help="Model name, passed to the agent CLI.")
     acp_parser.set_defaults(handler=_acp)
+
+    snap_parser = commands.add_parser(
+        "snapshot",
+        help="manage out-of-repo workspace snapshots",
+        description="Create, list, and restore git-safe workspace snapshots.",
+    )
+    snap_sub = snap_parser.add_subparsers(title="actions", metavar="ACTION", required=True)
+
+    snap_create = snap_sub.add_parser("create", help="create a workspace snapshot")
+    snap_create.add_argument("--cwd", type=Path, help="Working directory.")
+    snap_create.add_argument("--label", default="", help="Optional human-readable label.")
+    snap_create.set_defaults(handler=_snapshot_create)
+
+    snap_list = snap_sub.add_parser("list", help="list snapshots for a workspace")
+    snap_list.add_argument("--cwd", type=Path, help="Working directory.")
+    snap_list.set_defaults(handler=_snapshot_list)
+
+    snap_restore = snap_sub.add_parser("restore", help="restore a workspace snapshot")
+    snap_restore.add_argument("snapshot_id", metavar="SNAPSHOT_ID", help="Snapshot ID to restore.")
+    snap_restore.add_argument("--cwd", type=Path, help="Working directory.")
+    snap_restore.add_argument(
+        "--force", action="store_true", help="Overwrite post-run local modifications."
+    )
+    snap_restore.set_defaults(handler=_snapshot_restore)
 
     version_parser = commands.add_parser("version", help="print the installed version")
     version_parser.set_defaults(handler=_version)
@@ -92,6 +127,15 @@ def _run(args: argparse.Namespace) -> None:
         raise SystemExit(1) from None
     home = runs_dir() / uuid.uuid4().hex
     home.mkdir(parents=True)
+    snap_store: SnapshotStore | None = None
+    snap_id: str | None = None
+    if args.snapshot or load_snapshots_enabled():
+        try:
+            snap_store = SnapshotStore(cwd)
+            snap_id = snap_store.create(label=f"run:{home.name}").snapshot_id
+        except SnapshotError as exc:
+            print(f"rio: error: {exc}", file=sys.stderr)
+            raise SystemExit(1) from None
     run = Run(task=task, cwd=cwd, home=home, model=args.model, mcp_servers=configured)
     status.report("working")
     try:
@@ -103,8 +147,14 @@ def _run(args: argparse.Namespace) -> None:
         status.report("error")
         print(f"rio: error: {exc}", file=sys.stderr)
         raise SystemExit(1) from None
+    finally:
+        if snap_store is not None and snap_id is not None:
+            with suppress(SnapshotError):
+                snap_store.finalize(snap_id)
     status.report("done" if code == 0 else "error")
     print(f"Run: {home}", file=sys.stderr)
+    if snap_id is not None:
+        print(f"Snapshot: {snap_id}", file=sys.stderr)
     if code:
         raise SystemExit(code)
 
@@ -167,6 +217,48 @@ def _acp(args: argparse.Namespace) -> None:
     code = acp.serve(agent=args.agent, model=args.model)
     if code:
         raise SystemExit(code)
+
+
+def _snapshot_cwd(raw: Path | None) -> Path:
+    cwd = (raw or Path.cwd()).resolve()
+    if not cwd.is_dir():
+        print(f"rio: error: Working directory does not exist: {cwd}", file=sys.stderr)
+        raise SystemExit(1)
+    return cwd
+
+
+def _snapshot_create(args: argparse.Namespace) -> None:
+    cwd = _snapshot_cwd(args.cwd)
+    try:
+        record = SnapshotStore(cwd).create(label=args.label)
+    except SnapshotError as exc:
+        print(f"rio: error: {exc}", file=sys.stderr)
+        raise SystemExit(1) from None
+    print(record.snapshot_id)
+
+
+def _snapshot_list(args: argparse.Namespace) -> None:
+    cwd = _snapshot_cwd(args.cwd)
+    records = SnapshotStore(cwd).list()
+    if not records:
+        print("(no snapshots)")
+        return
+    for record in records:
+        suffix = f"\t{record.label}" if record.label else ""
+        print(f"{record.snapshot_id}\t{record.created_at}{suffix}")
+
+
+def _snapshot_restore(args: argparse.Namespace) -> None:
+    cwd = _snapshot_cwd(args.cwd)
+    try:
+        result = SnapshotStore(cwd).restore(args.snapshot_id, force=args.force)
+    except (SnapshotConflictError, SnapshotError) as exc:
+        print(f"rio: error: {exc}", file=sys.stderr)
+        raise SystemExit(1) from None
+    print(
+        f"Restored {result.snapshot_id} "
+        f"({len(result.restored)} updated, {len(result.removed)} removed)"
+    )
 
 
 def _version(args: argparse.Namespace) -> None:

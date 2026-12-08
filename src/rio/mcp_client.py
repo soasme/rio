@@ -31,6 +31,7 @@ from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from rio.hooks import HookRunner
 from rio.mcp_oauth import McpAuthError, McpOAuth, client_credentials_token
 from rio.mcp_skills import SKILLS_EXTENSION, verify_digest
 from rio.mcp_tasks import TASKS_EXTENSION
@@ -505,8 +506,14 @@ def _parse_sse(body: str) -> list[dict[str, Any]]:
 class McpClient:
     """Lazily connected external MCP servers for one codemode MCP server session."""
 
-    def __init__(self, servers: dict[str, McpServerConfig]) -> None:
+    def __init__(
+        self,
+        servers: dict[str, McpServerConfig],
+        *,
+        hooks: HookRunner | None = None,
+    ) -> None:
         self.servers = dict(servers)
+        self.hooks = hooks
         self.connections: dict[str, _Connection] = {}
         self.skill_digests: dict[tuple[str, str], str] = {}
         self.closed = False
@@ -546,16 +553,39 @@ class McpClient:
         server_name, _, tool_name = name.partition(".")
         if not tool_name:
             raise McpClientError(f"MCP tool name must be server.tool: {name}")
-        result = self._connect(server_name).call_tool(tool_name, args or {})
-        content = result.get("content", [])
-        blocks = content if isinstance(content, list) else []
-        if result.get("isError"):
-            raise McpClientError(_join_text(blocks) or f"{name} failed")
-        if result.get("structuredContent") is not None:
-            return result["structuredContent"]
-        if blocks and all(isinstance(b, dict) and b.get("type") == "text" for b in blocks):
-            return _join_text(blocks)
-        return blocks
+        call_args = args or {}
+        if self.hooks is not None:
+            self.hooks.check(
+                "pre_mcp",
+                {"server": server_name, "tool": tool_name, "arguments": call_args},
+            )
+        is_error = False
+        try:
+            result = self._connect(server_name).call_tool(tool_name, call_args)
+            content = result.get("content", [])
+            blocks = content if isinstance(content, list) else []
+            if result.get("isError"):
+                is_error = True
+                raise McpClientError(_join_text(blocks) or f"{name} failed")
+            if result.get("structuredContent") is not None:
+                return result["structuredContent"]
+            if blocks and all(isinstance(b, dict) and b.get("type") == "text" for b in blocks):
+                return _join_text(blocks)
+            return blocks
+        except McpClientError:
+            is_error = True
+            raise
+        finally:
+            if self.hooks is not None:
+                self.hooks.run(
+                    "post_mcp",
+                    {
+                        "server": server_name,
+                        "tool": tool_name,
+                        "arguments": call_args,
+                        "is_error": is_error,
+                    },
+                )
 
     def task_get(self, server_name: str, task_id: str) -> dict[str, Any]:
         """Inspect a task on an external MCP server via ``tasks/get``."""

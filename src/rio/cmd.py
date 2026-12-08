@@ -23,6 +23,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel
 
+from rio.hooks import HookRunner, load_hooks
 from rio.shellenv import EnvPolicy, filter_env, load_env_policy
 
 DEFAULT_CMD_TIMEOUT_S = 120
@@ -135,10 +136,12 @@ class CmdManager:
         env_policy: EnvPolicy | None = None,
         *,
         on_event: Callable[[dict[str, Any]], None] | None = None,
+        hooks: HookRunner | None = None,
     ) -> None:
         self.cwd = cwd.resolve()
         self.out_dir = out_dir.resolve()
         self.env_policy = env_policy if env_policy is not None else load_env_policy()
+        self.hooks = hooks if hooks is not None else HookRunner(load_hooks(), cwd=self.cwd)
         self._on_event = on_event
         self._instance_id = uuid.uuid4().hex[:8]
         self._lock = threading.Lock()
@@ -161,6 +164,7 @@ class CmdManager:
             or not (1 <= timeout_s <= MAX_CMD_TIMEOUT_S)
         ):
             raise ValueError(f"timeout_s must be an integer from 1 to {MAX_CMD_TIMEOUT_S}")
+        self.hooks.check("pre_cmd", {"command": command, "timeout_s": timeout_s}, cwd=self.cwd)
         with self._lock:
             if self._closed:
                 raise OSError("Command manager is closed")
@@ -249,6 +253,16 @@ class CmdManager:
                             "returncode": final_info.returncode,
                         },
                     }
+                )
+                self.hooks.run(
+                    "post_cmd",
+                    {
+                        "job_id": final_info.job_id,
+                        "command": final_info.command,
+                        "status": final_info.status,
+                        "returncode": final_info.returncode,
+                    },
+                    cwd=self.cwd,
                 )
                 running.done.set()
 

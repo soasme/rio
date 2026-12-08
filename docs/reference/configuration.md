@@ -62,6 +62,32 @@ By default (`inherit: "all"`), Rio drops any variable matching `*KEY*`, `*SECRET
 | `include_only` | `[]` | When non-empty, keeps only matching variable names (still filtered by `exclude`). |
 | `set` | `{}` | Explicit literal key/value overrides applied last. |
 
+## Lifecycle Hooks (`~/.rio/config.json`)
+
+Define user-owned lifecycle hooks under `"hooks"` in `~/.rio/config.json` (never loaded from a repository). Because hooks execute inside `rio mcp`, they apply uniformly across all supported agent CLIs (`claude`, `codex`, `gemini`, `agy`):
+
+```json
+{
+  "hooks": {
+    "timeout_s": 30,
+    "pre_cmd": ["python3 ~/.rio/hooks/guard_cmd.py"],
+    "post_cmd": [],
+    "pre_mcp": ["python3 ~/.rio/hooks/guard_mcp.py"],
+    "post_mcp": []
+  }
+}
+```
+
+- Each hook receives one JSON line on stdin (`event`, `cwd`, plus `command`/`timeout_s` for `cmd` hooks or `server`/`tool`/`arguments` for `mcp` hooks) and runs in its own process group with a strict timeout (`1` to `300` seconds, default `30`).
+- A nonzero exit code or timeout from `pre_cmd` or `pre_mcp` blocks the operation before it starts and returns the hook's stderr/stdout message to the model as a `PermissionError`.
+- `post_cmd` and `post_mcp` run after completion on a best-effort basis.
+
+## Workspace Snapshots (`~/.rio/config.json`)
+
+Set `"snapshots": true` in `~/.rio/config.json` (or pass `--snapshot` to `rio run`) to automatically capture an out-of-repo git snapshot before every `rio run` or `rio acp` turn and record the post-turn baseline on completion.
+
+Snapshots live under `~/.rio/snapshots/<workspace-hash>/repo.git`, run git with `core.fsmonitor=false` and `core.hooksPath=/dev/null` (so untrusted `.git/config` files cannot execute hooks), skip `.git/`, `.venv/`, `node_modules/`, build caches, symlinks, and files larger than 1 MiB, and refuse to overwrite post-run local edits during `rio snapshot restore` unless `--force` is passed.
+
 ## OAuth Client Credentials
 
 HTTP MCP servers can declare an `oauth` object for the `io.modelcontextprotocol/oauth-client-credentials` extension (`ext-auth`). Supply either `clientSecret` or `privateKeyFile` (never both):

@@ -23,6 +23,8 @@ flowchart LR
 | `rio.tools` | Run one Small Python codemode call: `std=False` (builtins only), closure-wrapped `open()`, model-chosen timeout, bounded output. |
 | `rio.cmd` | Run asynchronous `/rio/cmd/<id>` background command jobs in isolated process groups with filtered environments and timeout/cancel cleanup. |
 | `rio.shellenv` | Filter host secrets (`*KEY*`, `*SECRET*`, `*TOKEN*`) out of `/rio/cmd/` subprocess environments using `~/.rio/config.json`. |
+| `rio.hooks` | Run user-only `pre_cmd` / `post_cmd` / `pre_mcp` / `post_mcp` hooks from `~/.rio/config.json`. |
+| `rio.snapshots` | Out-of-repo bare-git workspace snapshots under `~/.rio/snapshots/` with conflict-checked rollback. |
 | `rio.vfs` | Virtual `/rio/` filesystem for progressive disclosure (`/rio/fs/`, `/rio/cmd/`, `/rio/mcp/`, `/rio/skills/`) and `r+` RPC. |
 | `rio.mcp` | Serve `python`, `io.modelcontextprotocol/tasks`, and `io.modelcontextprotocol/skills` over stdio MCP. |
 | `rio.mcp_client` | Connect external stdio and Streamable HTTP MCP servers behind `/rio/mcp/` and `/rio/skills/`. |

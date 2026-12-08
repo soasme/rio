@@ -13,6 +13,7 @@ from typing import Any, TextIO
 
 from rio import tools
 from rio.cmd import CmdManager
+from rio.hooks import HookRunner, load_hooks
 from rio.mcp_client import McpClient, McpServerConfig
 from rio.mcp_skills import SKILLS_EXTENSION, SkillCatalog
 from rio.mcp_tasks import TASKS_EXTENSION, TaskManager, client_supports_tasks
@@ -58,6 +59,7 @@ class Server:
         skills_dirs: list[Path] | None = None,
         async_tasks: bool = False,
         on_event: Callable[[dict[str, Any]], None] | None = None,
+        hooks: HookRunner | None = None,
     ) -> None:
         self.cwd = cwd
         self.out = out
@@ -65,8 +67,9 @@ class Server:
         self._call_lock = threading.Lock()
         self._instance_id = uuid.uuid4().hex[:8]
         self._on_event = on_event
-        self.mcp_client = McpClient(servers or {})
-        self.cmd_manager = CmdManager(cwd, out, on_event=on_event)
+        self.hooks = hooks if hooks is not None else HookRunner(load_hooks(), cwd=cwd)
+        self.mcp_client = McpClient(servers or {}, hooks=self.hooks)
+        self.cmd_manager = CmdManager(cwd, out, on_event=on_event, hooks=self.hooks)
         self.tasks = TaskManager()
         self.skills = SkillCatalog(cwd, roots=skills_dirs)
         self.async_tasks = async_tasks

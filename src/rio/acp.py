@@ -43,6 +43,7 @@ from rio.mcp_client import (
     valid_http_url,
     valid_server_name,
 )
+from rio.snapshots import SnapshotError, SnapshotStore, load_snapshots_enabled
 from rio.version import current_version
 
 PROTOCOL_VERSION = 1
@@ -454,11 +455,16 @@ class _Session:
         write: Callable[[dict[str, Any]], None],
         runner: Runner,
         broker: _McpSocketBroker | None = None,
+        *,
+        snapshots_root: Path | None = None,
+        snapshots_enabled: bool = False,
     ) -> None:
         self.config = config
         self.write = write
         self.runner = runner
         self.broker = broker
+        self.snapshots_root = snapshots_root
+        self.snapshots_enabled = snapshots_enabled
         self.lock = threading.RLock()
         self.active = False
         self.handle: _ProcessHandle | None = None
@@ -506,6 +512,13 @@ class _Session:
                     content={"type": "text", "text": chunk},
                 )
 
+            snap_store: SnapshotStore | None = None
+            snap_id: str | None = None
+            if self.snapshots_enabled:
+                with contextlib.suppress(SnapshotError):
+                    snap_store = SnapshotStore(self.config.cwd, root=self.snapshots_root)
+                    snap_id = snap_store.create(label=f"acp:{self.config.session_id}").snapshot_id
+
             try:
                 outcome = self.runner(run, spec, _chunk, handle)
                 if outcome.cancelled or handle.cancelled:
@@ -523,6 +536,9 @@ class _Session:
             except Exception:
                 reply = {"error": {"code": -32603, "message": "Rio could not complete the turn."}}
             finally:
+                if snap_store is not None and snap_id is not None:
+                    with contextlib.suppress(SnapshotError):
+                        snap_store.finalize(snap_id)
                 with self.lock:
                     self.active = False
                     self.handle = None
@@ -707,7 +723,14 @@ class Server:
             mcp_socket_token=broker.token,
             mcp_names=all_names,
         )
-        session = _Session(config, self.write, self.runner, broker=broker)
+        session = _Session(
+            config,
+            self.write,
+            self.runner,
+            broker=broker,
+            snapshots_root=self.rio_home / "snapshots",
+            snapshots_enabled=load_snapshots_enabled(self.rio_home),
+        )
         broker.set_on_event(session.emit_tool_event)
         self.sessions[session_id] = session
         return {"sessionId": session_id}

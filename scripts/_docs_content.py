@@ -56,7 +56,7 @@ MD_PAGES: list[tuple[str, str, str, str, str, str, str | None]] = [
         "CLI Reference",
         "Manual",
         "manual",
-        "rio run, rio mcp, rio acp, rio version: options, exit codes, and OSC 7501 status.",
+        "rio run, rio mcp, rio acp, rio snapshot, rio version: options, exit codes, and OSC 7501 status.",
         "reference/cli.md",
         None,
     ),
@@ -74,7 +74,7 @@ MD_PAGES: list[tuple[str, str, str, str, str, str, str | None]] = [
         "Configuration",
         "Manual",
         "manual",
-        "User-owned ~/.rio/mcp.json, /rio/cmd env_policy, OAuth client credentials, and ACP session broker.",
+        "User-owned ~/.rio/mcp.json, /rio/cmd env_policy, hooks, snapshots, OAuth, and ACP broker.",
         "reference/configuration.md",
         None,
     ),
@@ -119,7 +119,7 @@ MD_PAGES: list[tuple[str, str, str, str, str, str, str | None]] = [
         "Formal Verification",
         "Verification",
         "verification",
-        "16 Temporal Typing models checked by Tanny and 3 Lean 4 behavior models.",
+        "18 Temporal Typing models checked by Tanny and 3 Lean 4 behavior models.",
         "verification/formal.md",
         None,
     ),
@@ -311,7 +311,7 @@ language features and builtins only.</p>
   <li><strong>MCP extensions &amp; ACP v1.</strong> Supports OAuth Client Credentials
   (<code>ext-auth</code>), async Tasks (<code>ext-tasks</code>), Agent Skills
   (<code>ext-skills</code>), and editor integration via <code>rio acp</code>.</li>
-  <li><strong>Formally checked behavior.</strong> 16 <a href="{TT}/" target="_blank" rel="noopener">Temporal Typing</a>
+  <li><strong>Formally checked behavior.</strong> 18 <a href="{TT}/" target="_blank" rel="noopener">Temporal Typing</a>
   models verified by <a href="{TANNY}/" target="_blank" rel="noopener">Tanny</a> plus Lean 4
   behavior models.</li>
 </ul>
@@ -436,7 +436,7 @@ running in <a href="{SMALL_PYTHON}" target="_blank" rel="noopener">Small Python<
   <tbody>
     <tr><td>First-party CLIs</td><td>Many built-in tools + shell</td><td>Injected into prompt schemas</td><td>Unit tests</td></tr>
     <tr><td>Shell-only harnesses</td><td>Raw <code>bash</code></td><td>CLI wrapper via bash</td><td>Benchmarks &amp; tests</td></tr>
-    <tr><td><strong>Rio</strong></td><td>One Small Python <code>python</code> tool (builtins only)</td><td>Virtual <code>open("/rio/...")</code> (async <code>/rio/cmd/</code> + MCP + skills)</td><td>16 Temporal Typing models + Lean 4 + Docker evals</td></tr>
+    <tr><td><strong>Rio</strong></td><td>One Small Python <code>python</code> tool (builtins only)</td><td>Virtual <code>open("/rio/...")</code> (async <code>/rio/cmd/</code> + MCP + skills)</td><td>18 Temporal Typing models + Lean 4 + Docker evals</td></tr>
   </tbody>
 </table>
 

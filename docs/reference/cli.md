@@ -1,9 +1,10 @@
 # Command-line interface
 
 ```text
-rio run [-a AGENT] [-m MODEL] [--cwd PATH] TASK...
+rio run [-a AGENT] [-m MODEL] [--cwd PATH] [--snapshot] TASK...
 rio mcp [--cwd PATH] [--out PATH] [--mcp-socket PATH]
 rio acp [-a AGENT] [-m MODEL]
+rio snapshot {create,list,restore} ...
 rio version
 ```
 
@@ -20,6 +21,7 @@ arguments are joined.
 | `-a`, `--agent claude\|codex\|gemini\|agy` | Agent CLI; defaults to `claude`. It must be installed and logged in. |
 | `-m`, `--model MODEL` | Model name, passed to the agent CLI. |
 | `--cwd PATH` | Project directory; defaults to the current directory. |
+| `--snapshot` | Capture a git-safe out-of-repo workspace snapshot before running (also enabled via `"snapshots": true` in `~/.rio/config.json`). |
 
 The agent CLI writes to the terminal directly. Rio then prints `Run: DIR` on
 stderr and exits with the CLI's exit code; 1 if `--cwd` does not exist or the CLI
@@ -65,6 +67,21 @@ newline-delimited JSON-RPC 2.0 on stdin/stdout (`initialize`, `session/new`,
 
 `session/new` accepts `cwd` (existing absolute directory) and optional `mcpServers`
 (stdio and Streamable HTTP). Diagnostics go to stderr; stdout is reserved for ACP.
+
+## `rio snapshot`
+
+Creates, lists, and restores git-safe out-of-repo workspace snapshots stored under
+`~/.rio/snapshots/`. Snapshots never modify the project's `.git/` directory and ignore
+`.git/`, `.venv/`, `node_modules/`, build caches, and files over 1 MiB.
+
+```text
+rio snapshot create [--cwd PATH] [--label TEXT]
+rio snapshot list [--cwd PATH]
+rio snapshot restore SNAPSHOT_ID [--cwd PATH] [--force]
+```
+
+`restore` checks for post-run local edits and refuses to overwrite conflicted files unless
+`--force` is passed.
 
 ## `rio version`
 

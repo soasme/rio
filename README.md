@@ -87,6 +87,8 @@ See [the Lean behavior models](tests/lean/README.md) for their scope and limits.
 * [rio.tools](src/rio/tools.py) runs the Small Python codemode tool.
 * [rio.cmd](src/rio/cmd.py) runs asynchronous `/rio/cmd/<id>` command jobs with filtered environments.
 * [rio.shellenv](src/rio/shellenv.py) filters host secrets out of `/rio/cmd/` subprocess environments (`~/.rio/config.json`).
+* [rio.hooks](src/rio/hooks.py) runs user-configured `pre_cmd` / `post_cmd` / `pre_mcp` / `post_mcp` hooks (`~/.rio/config.json`).
+* [rio.snapshots](src/rio/snapshots.py) stores git-safe out-of-repo workspace snapshots with conflict-checked rollback (`rio snapshot`).
 * [rio.vfs](src/rio/vfs.py) backs `open("/rio/...")` progressive disclosure, async commands, and MCP RPC.
 * [rio.mcp](src/rio/mcp.py) serves codemode, MCP Tasks, and MCP Skills over stdio MCP.
 * [rio.mcp_client](src/rio/mcp_client.py) connects external stdio and Streamable HTTP MCP servers.

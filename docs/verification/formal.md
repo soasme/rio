@@ -10,7 +10,7 @@ Rio validates its runtime contracts, protocol state machines, and grading invari
 uv run tanny check src/rio/tools.py specs
 ```
 
-Tanny explores every reachable state of all 16 models without executing user code:
+Tanny explores every reachable state of all 18 models without executing user code:
 
 | Model | Target | Checked invariants & liveness properties |
 | --- | --- | --- |
@@ -20,6 +20,7 @@ Tanny explores every reachable state of all 16 models without executing user cod
 | `specs/rio_vfs.py::rio_vfs_model` | `rio.vfs.RioVfs` | Reading `/rio/` or `/rio/mcp/` never connects eagerly; only `/rio/cmd`, `/rio/cmd/<id>/ctl`, and `/rio/mcp/<server>/<tool>` are writable; write-then-read executes once |
 | `specs/cmd_jobs.py::cmd_jobs_model` | `rio.cmd.CmdManager` | Async `/rio/cmd/<id>` jobs bound elapsed by timeout, kill process groups on timeout/cancel/close, leave zero orphans, and always terminate |
 | `specs/security_hardening.py::security_hardening_model` | `rio.mcp_client`, `rio.shellenv`, `rio.acp` | Repo `.mcp.json` is never auto-loaded; ACP session secrets never touch disk; `/rio/cmd/` subprocesses never observe filtered secrets; token-gated Unix socket closes cleanly |
+| `specs/hooks_snapshots.py::hook_gate_model`, `snapshot_rollback_model` | `rio.hooks`, `rio.snapshots` | Repo hooks are never loaded and failing `pre_*` hooks block execution; snapshot rollback never overwrites unforced post-run conflicts or deletes ignored files |
 | `specs/agent_run.py::no_prior_file_model`, `prior_file_model` | `rio.cli._run`, `launch` | Launch files written only while working and always restored on exit or interrupt; OSC 7501 reports exact 2-state lifecycle; every pending tool call is answered or run ends |
 | `specs/mcp_server.py::mcp_server_model` | `rio.mcp.serve` | One reply per request in arrival order; notifications get no reply; every request is answered |
 | `specs/mcp_client.py::mcp_client_model` | `rio.mcp_client.McpClient` | Only configured servers connect; lazy connect until called; `close()` disconnects all servers and stays closed |
@@ -38,7 +39,7 @@ cd tests/lean && lake build
 
 | Module | Theorems |
 | --- | --- |
-| `RioAgent.lean` | MCP notifications get no reply, known methods (`initialize`, `server/discover`, `tools/*`, `tasks/*`, `skills/*`, `resources/*`) are answered; only `python` is listed (`bash` and unknown tools are errors); distinct output files per call; only `/rio/cmd`, `/rio/cmd/<id>/ctl`, and `/rio/mcp/<server>/<tool>` are writable in `/rio/`; repo `.mcp.json` is never auto-loaded, default `env_policy` drops secrets, CRLF HTTP headers are rejected; task handles require client capability; tampered skill digests and ungated directory reads are rejected; session MCP name collisions rejected; ACP rejects sessions before `initialize` and gates tool updates on an active prompt and valid token; desktop CLI `PATH` fallback preserves user `PATH` priority; every agent CLI receives the `rio` MCP server |
+| `RioAgent.lean` | MCP notifications get no reply, known methods (`initialize`, `server/discover`, `tools/*`, `tasks/*`, `skills/*`, `resources/*`) are answered; only `python` is listed (`bash` and unknown tools are errors); distinct output files per call; only `/rio/cmd`, `/rio/cmd/<id>/ctl`, and `/rio/mcp/<server>/<tool>` are writable in `/rio/`; repo `.mcp.json` is never auto-loaded, default `env_policy` drops secrets, CRLF HTTP headers are rejected; failing `pre_*` hooks block execution and snapshot conflicts block restore without `--force`; task handles require client capability; tampered skill digests and ungated directory reads are rejected; session MCP name collisions rejected; ACP rejects sessions before `initialize` and gates tool updates on an active prompt and valid token; desktop CLI `PATH` fallback preserves user `PATH` priority; every agent CLI receives the `rio` MCP server |
 | `RioCli.lean` | Bare `rio` exits 2; known `--agent` validation; OSC 7501 environment override beats TTY detection; 2-state lifecycle (`working` -> `done`/`error`/`idle`); exit codes (`0`, agent code, `1` missing CLI, `130` interrupt); release checks run before publishing |
 | `RioEvals.lean` | Timeouts, skipped tests, missing required tests, and zero exits without tests never pass grading; changed inputs or dropped trials block comparison; Git index staging/committing cannot hide file diffs; failed attempts contribute to cost and unknown usage is never treated as free |
 
