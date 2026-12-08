@@ -247,9 +247,7 @@ class RioVfs:
             raise FileNotFoundError("Rio documentation is not installed")
         if not rest:
             files = self._iter_doc_files(self.docs_root)
-            lines = [
-                f"{p.relative_to(self.docs_root).as_posix()}\t{_doc_title(p)}" for p in files
-            ]
+            lines = [f"{p.relative_to(self.docs_root).as_posix()}\t{_doc_title(p)}" for p in files]
             header = (
                 'read: open("/rio/docs/<path>").read()'
                 '  (shorthand: open("/rio/docs/extensions").read())\n'
@@ -277,11 +275,7 @@ class RioVfs:
                     return with_md.read_text(encoding="utf-8")
         if len(rest) == 1:
             needle = rest[0].removesuffix(".md").lower()
-            matches = [
-                p
-                for p in self._iter_doc_files(self.docs_root)
-                if p.stem.lower() == needle
-            ]
+            matches = [p for p in self._iter_doc_files(self.docs_root) if p.stem.lower() == needle]
             if len(matches) == 1:
                 return matches[0].read_text(encoding="utf-8")
         raise FileNotFoundError(f"No such documentation path: /rio/docs/{'/'.join(rest)}")
@@ -306,7 +300,7 @@ class RioVfs:
                         f"tool: {info.name}\n"
                         f"extension: {info.extension}\n"
                         f"description: {info.description}\n"
-                        f"input_schema: {repr(info.input_schema)}\n"
+                        f"input_schema: {info.input_schema!r}\n"
                         f'call: with open("/rio/ext/{info.name}", "r+") as f: '
                         "f.write(repr({...})); result = eval(f.read())\n"
                     )
@@ -365,7 +359,7 @@ class RioVfs:
                 f"ts: {event.ts}\n"
                 f"status: {event.status_label()}\n"
                 f"body: {event.body}\n"
-                f"data: {repr(event.data)}\n"
+                f"data: {event.data!r}\n"
             )
         raise FileNotFoundError(f"No such inbox path: /rio/inbox/{'/'.join(rest)}")
 
@@ -514,7 +508,7 @@ class RioVfs:
                     return (
                         f"tool: {server}.{tool_name}\n"
                         f"description: {desc}\n"
-                        f"input_schema: {repr(schema)}\n"
+                        f"input_schema: {schema!r}\n"
                         f'call: with open("/rio/mcp/{server}/{tool_name}", "r+") as f: '
                         "f.write(repr({...})); result = eval(f.read())\n"
                     )

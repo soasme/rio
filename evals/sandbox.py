@@ -254,7 +254,7 @@ def build_task(case: Path, base: Path, runtime: str) -> str:
         return checked(["docker", "build", "-q", str(context)], timeout=900).splitlines()[-1]
 
 
-def installed_workspace(image: str, base: Path) -> dict:
+def installed_workspace(image: str, base: Path) -> dict[str, Any]:
     """Retain trusted generated metadata (e.g. pytest's _version.py) before mounting source."""
     name = checked(["docker", "create", image, "true"])
     try:

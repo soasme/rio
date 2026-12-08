@@ -37,14 +37,10 @@ class ServerName(ModelValue):
 
 
 @spec(
-    init=Init(
-        lambda s: s.connected == frozenset() and s.called == frozenset() and not s.closed
-    ),
+    init=Init(lambda s: s.connected == frozenset() and s.called == frozenset() and not s.closed),
     only_known_connected=Invariant(lambda s: s.connected <= s.configured),
     lazy_until_called=Invariant(lambda s: s.connected <= s.called),
-    closed_disconnects_all=Invariant(
-        lambda s: implies(s.closed, s.connected == frozenset())
-    ),
+    closed_disconnects_all=Invariant(lambda s: implies(s.closed, s.connected == frozenset())),
     fair=Fairness(lambda s: weak_fairness(s.close())),
     eventually_closed=Property(lambda s: eventually(s.closed and s.connected == frozenset())),
 )
@@ -61,8 +57,7 @@ class McpClientSpec(Protocol):
         Requires(lambda s, name: not s.closed and name in s.configured),
         Action(
             lambda s, name: (
-                prime(s.called) == s.called | {name}
-                and prime(s.connected) == s.connected | {name}
+                prime(s.called) == s.called | {name} and prime(s.connected) == s.connected | {name}
             )
         ),
         Modifies("called", "connected"),

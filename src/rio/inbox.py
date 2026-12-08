@@ -485,9 +485,7 @@ class EventInbox:
             raw_data = params.get("data")
             level = str(params.get("level", "info"))
             body = (
-                raw_data
-                if isinstance(raw_data, str)
-                else json.dumps(raw_data, ensure_ascii=False)
+                raw_data if isinstance(raw_data, str) else json.dumps(raw_data, ensure_ascii=False)
             )
             body = f"[{level}] {body}"
             priority: EventPriority = (
@@ -625,9 +623,7 @@ class EventInbox:
         if not self._allow_cross_workspace_peers():
             allowed = {run.run_id for run in self.peers()}
             if target_run_id not in allowed:
-                raise PermissionError(
-                    f"Peer run {target_run_id!r} is outside workspace {self.cwd}"
-                )
+                raise PermissionError(f"Peer run {target_run_id!r} is outside workspace {self.cwd}")
         send_steering(
             self.runs_root,
             target_run_id,

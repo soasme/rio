@@ -30,7 +30,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from rio._util import kill_process_group
 from rio.hooks import HookRunner
@@ -139,6 +139,12 @@ class McpServerConfig(BaseModel):
             if not name or "\x00" in name or "\x00" in val:
                 raise ValueError(f"Invalid MCP env entry: {name!r}")
         return value
+
+    @model_validator(mode="after")
+    def _one_transport(self) -> McpServerConfig:
+        if bool(self.command) == bool(self.url):
+            raise ValueError("MCP server needs exactly one of 'command' or 'url'")
+        return self
 
     def resolved_env(self) -> dict[str, str]:
         """Environment overrides for a stdio server."""
@@ -518,9 +524,7 @@ class _Connection:
         deadline = time.monotonic() + TASK_POLL_TIMEOUT_S
         poll_ms = created.get("pollIntervalMs", 100)
         while True:
-            sleep_s = (
-                min(max(int(poll_ms) if isinstance(poll_ms, int) else 100, 10), 2000) / 1000.0
-            )
+            sleep_s = min(max(int(poll_ms) if isinstance(poll_ms, int) else 100, 10), 2000) / 1000.0
             time.sleep(sleep_s)
             current = self.request("tasks/get", {"taskId": task_id})
             status = current.get("status")
@@ -800,9 +804,7 @@ class McpClient:
         """Read direct children of a skill directory via ``resources/directory/read``."""
         conn = self._connect(server_name)
         if not conn.supports_skill_directory_read():
-            raise McpClientError(
-                f"{server_name}: server does not support resources/directory/read"
-            )
+            raise McpClientError(f"{server_name}: server does not support resources/directory/read")
         result = conn.request("resources/directory/read", {"uri": uri})
         resources = result.get("resources", [])
         return [r for r in resources if isinstance(r, dict)] if isinstance(resources, list) else []

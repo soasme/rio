@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import os
 import sys
-from typing import TextIO
+from typing import Literal, TextIO
+
+StatusState = Literal["working", "done", "error", "idle"]
 
 
 def enabled(stream: TextIO) -> bool:
@@ -15,7 +17,7 @@ def enabled(stream: TextIO) -> bool:
     return stream.isatty() and os.environ.get("TERM") != "dumb"
 
 
-def report(state: str, stream: TextIO | None = None) -> None:
+def report(state: StatusState, stream: TextIO | None = None) -> None:
     """Write one program status record for Rio."""
     stream = stream or sys.stderr
     if enabled(stream):

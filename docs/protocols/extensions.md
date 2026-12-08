@@ -127,7 +127,9 @@ EXTENSION_API_VERSION = 1
 
 
 def setup(rio: ExtensionAPI) -> None:
-    rio.register_flag("plan-first", flag_type="bool", default=False, description="Plan before editing")
+    rio.register_flag(
+        "plan-first", flag_type="bool", default=False, description="Plan before editing"
+    )
 
     def guard_cmd(event: BeforeCmdEvent, ctx: ExtensionContext) -> BeforeCmdResult | None:
         if "rm -rf" in event.command:

@@ -84,10 +84,10 @@ def test_mcp_progressive_disclosure_and_rpc_via_open(tmp_path: Path) -> None:
             'assert "input_schema:" in spec\n'
             'with open("/rio/mcp/calc/add", "r+") as f:\n'
             '    f.write(repr({"a": 20, "b": 22}))\n'
-            '    r1 = eval(f.read())\n'
+            "    r1 = eval(f.read())\n"
             'with open("/rio/mcp/calc/add", "r+") as f:\n'
             '    f.write(\'{"a": 3, "b": 4}\')\n'
-            '    r2 = eval(f.read())\n'
+            "    r2 = eval(f.read())\n"
             'print(r1["sum"], r2["sum"])\n',
             10,
             tmp_path,
@@ -110,7 +110,7 @@ def test_local_skills_via_open(tmp_path: Path) -> None:
         'idx = open("/rio/skills/").read()\n'
         'assert "local/review/SKILL.md\\tCode review rules" in idx\n'
         'body = open("/rio/skills/local/review/SKILL.md").read()\n'
-        'print(body.splitlines()[-1])\n',
+        "print(body.splitlines()[-1])\n",
         5,
         tmp_path,
         tmp_path / "o.txt",
@@ -239,7 +239,7 @@ def test_vfs_docs_progressive_disclosure_and_readonly(tmp_path: Path) -> None:
         'full = open("/rio/docs/protocols/extensions.md").read()\n'
         'shorthand = open("/rio/docs/extensions").read()\n'
         'no_ext = open("/rio/docs/protocols/extensions").read()\n'
-        'assert full == shorthand == no_ext\n'
+        "assert full == shorthand == no_ext\n"
         'assert "ExtensionAPI" in full\n'
         'for bad in ("/rio/docs/../README.md", "/rio/docs/protocols/../../pyproject.toml"):\n'
         "    try:\n"

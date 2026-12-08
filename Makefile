@@ -2,7 +2,16 @@ OBJ = .obj
 DOCS_DIR := $(OBJ)/site
 DOCS_REMOTE ?= $(shell git remote get-url origin)
 
-.PHONY: build-docs deploy-docs
+.PHONY: check build-docs deploy-docs
+
+check:
+	uv run --no-sync ruff check .
+	uv run --no-sync ruff format --check .
+	uv run --no-sync mypy
+	uv run --no-sync pytest
+	uv run --no-sync tanny check src/rio/tools.py specs
+	$(MAKE) build-docs
+	cd tests/lean && lake build
 
 build-docs:
 	uv run --quiet --no-project --with markdown==3.7 python scripts/build_docs.py $(DOCS_DIR)

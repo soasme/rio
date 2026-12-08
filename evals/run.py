@@ -51,7 +51,7 @@ def environment(workspace: Path) -> dict[str, Any]:
     }
 
 
-def environment_changes(before: dict, after: dict) -> dict[str, list[str]]:
+def environment_changes(before: dict[str, Any], after: dict[str, Any]) -> dict[str, list[str]]:
     locks = before["lockfiles"].keys() | after["lockfiles"].keys()
     old, new = set(before["distributions"]), set(after["distributions"])
     return {
@@ -83,7 +83,7 @@ def fingerprints(cases: list[Path]) -> dict[str, str]:
     }
 
 
-def save(path: Path, value: dict) -> None:
+def save(path: Path, value: dict[str, Any]) -> None:
     """Write through a sibling temp file so a stopped batch never leaves partial JSON."""
     temp = path.with_name(f".{path.name}.tmp")
     temp.write_text(json.dumps(value, indent=2) + "\n")
@@ -98,7 +98,7 @@ def overlay(source: Path, target: Path) -> None:
             shutil.copy2(path, dest)
 
 
-def validate_case(case: Path, base: Path, image: str, timeout: float) -> dict:
+def validate_case(case: Path, base: Path, image: str, timeout: float) -> dict[str, Any]:
     """Calibrate the grader against broken, correct, and plausible incomplete submissions."""
     spec = Case.load(case)
     probes: dict[str, GradeResult] = {}
@@ -239,7 +239,9 @@ def run_case(
         }
 
 
-def trial_status(spec: Case, process: ProcessResult, metrics: dict, graded: GradeResult) -> str:
+def trial_status(
+    spec: Case, process: ProcessResult, metrics: dict[str, Any], graded: GradeResult
+) -> str:
     if process.timed_out:
         return "agent_timeout"
     if process.returncode != 0:

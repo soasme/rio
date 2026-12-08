@@ -1,13 +1,12 @@
-"""Security boundaries (`rio.shellenv`, `rio.mcp_client`, `rio.acp`):
+"""Security boundaries (`rio.shellenv`, `rio.mcp_client`, `rio.acp_broker`):
 
-Models three core security invariants:
-- Repository `.mcp.json` files are never auto-loaded (`repo_mcp_loaded` stays False).
-- Under default `EnvPolicy(drop_secrets=True)`, `/rio/cmd/` subprocesses never
-  receive secret environment variables (`*KEY*`, `*SECRET*`, `*TOKEN*`, including
-  `RIO_MCP_SOCKET_TOKEN`).
-- ACP session MCP credentials stay in memory (never written to disk), and the
-  private Unix domain socket only serves specs to callers presenting the valid
-  session token.
+Models core security invariants including adversarial / rejected transitions:
+- Repository `.mcp.json` load attempts are rejected; only user and session
+  sources are accepted.
+- `/rio/cmd/` subprocesses never receive `RIO_MCP_SOCKET_TOKEN`, and under
+  `drop_secrets=True` never receive secret-named environment variables.
+- The in-memory ACP Unix socket broker only serves credentials while open and
+  only when the caller presents a valid token.
 
 Expected:
     security_hardening_model: PASS
@@ -15,11 +14,10 @@ Expected:
 
 from __future__ import annotations
 
-from typing import Annotated, Protocol
+from typing import Annotated, Literal, Protocol
 
 from temporal_typing import (
     Action,
-    Constant,
     Init,
     Invariant,
     Model,
@@ -31,59 +29,89 @@ from temporal_typing import (
     spec,
 )
 
+ConfigSource = Literal["user", "repo", "session"]
+
 
 @spec(
     init=Init(
         lambda s: (
-            not s.repo_mcp_loaded
-            and not s.secrets_on_disk
+            s.last_source == "user"
+            and not s.last_source_loaded
+            and not s.cmd_saw_broker_token
             and not s.cmd_saw_secret
+            and s.last_drop_secrets
             and not s.socket_open
-            and not s.socket_served
+            and not s.last_fetch_served
+            and not s.last_token_valid
         )
     ),
-    repo_mcp_never_loaded=Invariant(lambda s: not s.repo_mcp_loaded),
-    no_secrets_on_disk=Invariant(lambda s: not s.secrets_on_disk),
-    cmd_never_sees_secrets=Invariant(
-        lambda s: implies(s.drop_secrets, not s.cmd_saw_secret)
+    repo_source_never_loaded=Invariant(
+        lambda s: implies(s.last_source == "repo", not s.last_source_loaded)
     ),
-    socket_requires_open=Invariant(lambda s: implies(s.socket_served, s.socket_open)),
+    broker_token_never_leaks_to_cmd=Invariant(lambda s: not s.cmd_saw_broker_token),
+    cmd_respects_drop_secrets=Invariant(
+        lambda s: implies(s.last_drop_secrets, not s.cmd_saw_secret)
+    ),
+    broker_requires_open_and_valid_token=Invariant(
+        lambda s: implies(s.last_fetch_served, s.socket_open and s.last_token_valid)
+    ),
 )
 class SecurityBoundarySpec(Protocol):
-    drop_secrets: Constant[bool]
-    repo_mcp_loaded: State[bool]
-    secrets_on_disk: State[bool]
+    last_source: State[ConfigSource]
+    last_source_loaded: State[bool]
+    cmd_saw_broker_token: State[bool]
     cmd_saw_secret: State[bool]
+    last_drop_secrets: State[bool]
     socket_open: State[bool]
-    socket_served: State[bool]
+    last_fetch_served: State[bool]
+    last_token_valid: State[bool]
+
+    def attempt_load_mcp(
+        self, source: ConfigSource
+    ) -> Annotated[
+        None,
+        Action(
+            lambda s, source: (
+                prime(s.last_source) == source and prime(s.last_source_loaded) == (source != "repo")
+            )
+        ),
+        Modifies("last_source", "last_source_loaded"),
+    ]: ...
 
     def open_acp_broker(
         self,
     ) -> Annotated[
         None,
         Requires(lambda s: not s.socket_open),
-        Action(lambda s: prime(s.socket_open) is True and prime(s.secrets_on_disk) is False),
-        Modifies("socket_open", "secrets_on_disk"),
+        Action(lambda s: prime(s.socket_open) is True),
+        Modifies("socket_open"),
     ]: ...
 
     def fetch_from_broker(
         self, token_valid: bool
     ) -> Annotated[
         None,
-        Requires(lambda s, token_valid: s.socket_open),
         Action(
-            lambda s, token_valid: prime(s.socket_served)
-            == (True if token_valid else s.socket_served)
+            lambda s, token_valid: (
+                prime(s.last_token_valid) == token_valid
+                and prime(s.last_fetch_served) == (s.socket_open and token_valid)
+            )
         ),
-        Modifies("socket_served"),
+        Modifies("last_token_valid", "last_fetch_served"),
     ]: ...
 
     def spawn_cmd(
-        self,
+        self, drop_secrets: bool
     ) -> Annotated[
         None,
-        Action(lambda s: prime(s.cmd_saw_secret) == (not s.drop_secrets)),
-        Modifies("cmd_saw_secret"),
+        Action(
+            lambda s, drop_secrets: (
+                prime(s.last_drop_secrets) == drop_secrets
+                and prime(s.cmd_saw_secret) == (not drop_secrets)
+                and prime(s.cmd_saw_broker_token) is False
+            )
+        ),
+        Modifies("last_drop_secrets", "cmd_saw_secret", "cmd_saw_broker_token"),
     ]: ...
 
     def close_broker(
@@ -91,13 +119,12 @@ class SecurityBoundarySpec(Protocol):
     ) -> Annotated[
         None,
         Requires(lambda s: s.socket_open),
-        Action(lambda s: prime(s.socket_open) is False and prime(s.socket_served) is False),
-        Modifies("socket_open", "socket_served"),
+        Action(lambda s: prime(s.socket_open) is False and prime(s.last_fetch_served) is False),
+        Modifies("socket_open", "last_fetch_served"),
     ]: ...
 
 
 security_hardening_model = Model(
     SecurityBoundarySpec,
-    constants={"drop_secrets": True},
     check_deadlock=False,
 )

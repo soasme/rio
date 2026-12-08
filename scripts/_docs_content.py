@@ -219,9 +219,7 @@ def _link_map() -> dict[tuple[str, str], tuple[str, str]]:
     return links
 
 
-def _href(
-    href: str, name: str, slug: str, links: dict[tuple[str, str], tuple[str, str]]
-) -> str:
+def _href(href: str, name: str, slug: str, links: dict[tuple[str, str], tuple[str, str]]) -> str:
     """Resolve a Markdown link inside docs/<name> to a site-relative or GitHub URL."""
     if re.match(r"[a-z]+:", href):
         return href
@@ -255,9 +253,7 @@ def _md_body(
             parts.extend(
                 line[1:] if line.startswith("###") and "{#" in line else line for line in lines
             )
-    body = markdown.markdown(
-        "\n".join(parts), extensions=["tables", "fenced_code", "attr_list"]
-    )
+    body = markdown.markdown("\n".join(parts), extensions=["tables", "fenced_code", "attr_list"])
 
     def _code_open(match: re.Match[str]) -> str:
         lang = LANGS.get(match.group(1) or "", "text")
@@ -320,7 +316,9 @@ language features and builtins only.</p>
   <li><strong>MCP extensions &amp; ACP v1.</strong> Supports OAuth Client Credentials
   (<code>ext-auth</code>), async Tasks (<code>ext-tasks</code>), Agent Skills
   (<code>ext-skills</code>), and editor integration via <code>rio acp</code>.</li>
-  <li><strong>Formally checked behavior.</strong> 20 <a href="{TT}/" target="_blank" rel="noopener">Temporal Typing</a>
+  <li><strong>Formally checked behavior.</strong> 20 <a href="{
+                TT
+            }/" target="_blank" rel="noopener">Temporal Typing</a>
   models verified by <a href="{TANNY}/" target="_blank" rel="noopener">Tanny</a> plus Lean 4
   behavior models.</li>
 </ul>

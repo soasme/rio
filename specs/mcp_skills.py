@@ -36,12 +36,7 @@ ReadOutcome = Literal["none", "accepted", "rejected"]
 
 @spec(
     init=Init(
-        lambda s: (
-            not s.listed
-            and not s.dir_read
-            and s.outcome == "none"
-            and not s.digest_verified
-        )
+        lambda s: not s.listed and not s.dir_read and s.outcome == "none" and not s.digest_verified
     ),
     list_requires_cap=Invariant(lambda s: implies(s.listed, s.server_skills)),
     dir_requires_cap=Invariant(lambda s: implies(s.dir_read, s.server_dir_read)),

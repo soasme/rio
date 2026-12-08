@@ -115,8 +115,10 @@ def prepare_release(root: Path, part: str) -> str:
     run_checked("uv", "lock", cwd=root)
     run_checked("uv", "sync", "--locked", "--dev", cwd=root)
     run_checked("uv", "run", "--no-sync", "ruff", "check", ".", cwd=root)
+    run_checked("uv", "run", "--no-sync", "ruff", "format", "--check", ".", cwd=root)
     run_checked("uv", "run", "--no-sync", "mypy", cwd=root)
     run_checked("uv", "run", "--no-sync", "pytest", cwd=root)
+    run_checked("uv", "run", "--no-sync", "tanny", "check", "src/rio/tools.py", "specs", cwd=root)
     run_checked("lake", "build", cwd=root / "tests" / "lean")
     return version
 

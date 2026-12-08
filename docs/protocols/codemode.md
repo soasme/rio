@@ -112,8 +112,8 @@ print(open(job + "/wait").read())
 
 ```python
 # Progressive MCP discovery and call via open()
-print(open("/rio/mcp/").read())           # server names only
-print(open("/rio/mcp/docs/").read())      # tool names + 1-line summaries
+print(open("/rio/mcp/").read())  # server names only
+print(open("/rio/mcp/docs/").read())  # tool names + 1-line summaries
 print(open("/rio/mcp/docs/search").read())  # single tool schema
 
 with open("/rio/mcp/docs/search", "r+") as f:

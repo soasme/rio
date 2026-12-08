@@ -126,9 +126,7 @@ class McpSocketBroker:
         self._sock.listen(16)
         self._sock.settimeout(0.2)
         self._stop = threading.Event()
-        self._thread = threading.Thread(
-            target=self._serve, name="rio-acp-mcp-broker", daemon=True
-        )
+        self._thread = threading.Thread(target=self._serve, name="rio-acp-mcp-broker", daemon=True)
         self._thread.start()
 
     def set_on_event(self, callback: Callable[[dict[str, Any]], None] | None) -> None:

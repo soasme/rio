@@ -537,6 +537,7 @@ def test_malformed_guard_return_fails_closed_and_acp_flags_are_session_isolated(
 
     # Malformed dict returned by a guard must raise ExtensionBlockedError (not ValidationError).
     rt_bad = ExtensionRuntime()
+
     def setup_bad(rio: ExtensionAPI) -> None:
         rio.on("before_python", lambda ev, ctx: {"block": "nope"})
 

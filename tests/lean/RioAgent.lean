@@ -7,6 +7,7 @@ namespace RioAgent
 /-- MCP messages, reduced to what the server decides on. -/
 inductive Message where
   | notification
+  | steerNotification
   | request (method : String)
   | unparsable
   deriving DecidableEq, Repr
@@ -26,26 +27,33 @@ def methods : List String :=
 
 def reply : Message → Reply
   | .notification => .none
+  | .steerNotification => .none
   | .unparsable => .parseError
   | .request m => if m ∈ methods then .result else .methodNotFound
 
 theorem notifications_get_no_reply : reply .notification = .none := rfl
+theorem steer_notifications_get_no_reply : reply .steerNotification = .none := rfl
 theorem tool_calls_are_answered : reply (.request "tools/call") = .result := by decide
 theorem unknown_methods_are_errors : reply (.request "prompts/list") = .methodNotFound := by
   decide
 theorem bad_json_is_a_parse_error : reply .unparsable = .parseError := rfl
 
-/-- The server lists exactly one codemode tool (`python`); bash and other names are tool errors. -/
-def tools : List String := ["python"]
+/-- The server always lists `python` plus any opt-in extension `direct` tools;
+    built-ins like `bash` and unregistered names remain errors. -/
+def coreTools : List String := ["python"]
+def exposedTools (directExtTools : List String) : List String := coreTools ++ directExtTools
 
-def callError (name : String) (timeoutOk : Bool) : Bool := !(name ∈ tools ∧ timeoutOk)
+def callError (directExtTools : List String) (name : String) (timeoutOk : Bool) : Bool :=
+  !(name ∈ exposedTools directExtTools ∧ timeoutOk)
 
-theorem only_python_is_listed : tools = ["python"] := rfl
-theorem bash_is_not_exposed (ok : Bool) : callError "bash" ok = true := by
+theorem python_is_always_listed (direct : List String) : "python" ∈ exposedTools direct := by
+  simp [exposedTools, coreTools]
+theorem bash_is_not_exposed_without_ext (ok : Bool) : callError [] "bash" ok = true := by
   cases ok <;> decide
-theorem unknown_tool_is_an_error (ok : Bool) : callError "edit" ok = true := by
+theorem unknown_tool_is_an_error (ok : Bool) : callError [] "edit" ok = true := by
   cases ok <;> decide
-theorem valid_python_call_runs : callError "python" true = false := by decide
+theorem valid_python_call_runs (direct : List String) : callError direct "python" true = false := by
+  simp [callError, exposedTools, coreTools]
 
 /-- Each call keeps its full output in its own numbered file. -/
 def outputFiles (calls : Nat) : List Nat := List.range' 1 calls
@@ -117,11 +125,11 @@ theorem dir_read_requires_flag (skillsCap : Bool) :
     dirReadAllowed skillsCap false = false := by cases skillsCap <;> rfl
 
 /-- Virtual `/rio/` paths: only `/rio/cmd`, `/rio/cmd/<id>/ctl`,
-    `/rio/mcp/<server>/<tool>`, and `/rio/inbox` write endpoints are writable;
-    all discovery, status, output, wait, inbox reads, and skill paths are strictly read-only. -/
+    `/rio/mcp/<server>/<tool>`, `/rio/inbox*`, and `/rio/ext/<tool>` are writable;
+    all discovery, status, output, wait, inbox reads, docs, and skill paths are read-only. -/
 inductive VfsPath where
   | root | fs | cmdRead | cmdSubmit | cmdCtl | mcpIndex | mcpServer | mcpTool
-  | skills | docs | inboxRead | inboxWrite
+  | skills | docs | inboxRead | inboxWrite | extRead | extWrite
   deriving DecidableEq, Repr
 
 def vfsWritable : VfsPath → Bool
@@ -129,6 +137,7 @@ def vfsWritable : VfsPath → Bool
   | .cmdCtl => true
   | .mcpTool => true
   | .inboxWrite => true
+  | .extWrite => true
   | _ => false
 
 theorem only_writable_vfs_paths :
@@ -140,10 +149,12 @@ theorem only_writable_vfs_paths :
     vfsWritable .skills = false ∧
     vfsWritable .docs = false ∧
     vfsWritable .inboxRead = false ∧
+    vfsWritable .extRead = false ∧
     vfsWritable .cmdSubmit = true ∧
     vfsWritable .cmdCtl = true ∧
     vfsWritable .mcpTool = true ∧
-    vfsWritable .inboxWrite = true := by decide
+    vfsWritable .inboxWrite = true ∧
+    vfsWritable .extWrite = true := by decide
 
 /-- Steering & MCP event inbox: an unread event is piggybacked onto a tool result once
     (`unread → delivered`), and subsequent drains do not re-emit already-delivered events. -/

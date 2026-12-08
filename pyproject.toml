@@ -46,10 +46,15 @@ addopts = "-ra"
 line-length = 100
 target-version = "py312"
 src = ["src", "tests"]
+extend-exclude = ["evals/cases"]
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "UP", "B", "SIM", "ANN", "TID251"]
-ignore = ["ANN401"]  # Dynamic JSON and forwarding keyword arguments may use Any.
+select = ["E", "F", "I", "UP", "B", "SIM", "ANN", "TID251", "RUF", "PT"]
+ignore = [
+    "ANN401",  # Dynamic JSON and forwarding keyword arguments may use Any.
+    "PT011",   # Broad pytest.raises(ValueError) is used in eval grading fixtures.
+    "PT018",   # Compound assertions are used in eval grading fixtures.
+]
 
 [tool.ruff.lint.per-file-ignores]
 "scripts/build_docs.py" = ["E501"]
@@ -66,7 +71,11 @@ mypy_path = "src"
 explicit_package_bases = true
 disallow_untyped_defs = true
 check_untyped_defs = true
+disallow_any_generics = true
+warn_redundant_casts = true
 warn_unused_ignores = true
+strict_equality = true
+no_implicit_reexport = true
 
 [tool.ruff.format]
 quote-style = "double"

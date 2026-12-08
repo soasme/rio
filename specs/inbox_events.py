@@ -41,12 +41,7 @@ EventOrigin = Literal["human", "agent", "mcp"]
 
 @spec(
     init=Init(
-        lambda s: (
-            s.registered
-            and s.phase == "empty"
-            and s.piggyback_count == 0
-            and not s.closed
-        )
+        lambda s: s.registered and s.phase == "empty" and s.piggyback_count == 0 and not s.closed
     ),
     piggyback_at_most_once=Invariant(lambda s: s.piggyback_count <= 1),
     delivered_matches_phase=Invariant(
@@ -83,8 +78,7 @@ class InboxEventsSpec(Protocol):
         Requires(lambda s: not s.closed and s.phase == "unread"),
         Action(
             lambda s: (
-                prime(s.phase) == "delivered"
-                and prime(s.piggyback_count) == s.piggyback_count + 1
+                prime(s.phase) == "delivered" and prime(s.piggyback_count) == s.piggyback_count + 1
             )
         ),
         Modifies("phase", "piggyback_count"),

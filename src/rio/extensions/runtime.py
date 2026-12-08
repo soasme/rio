@@ -720,9 +720,7 @@ class ExtensionRuntime:
             ctx,
             BeforePythonResult,
             lambda _cur, p: {
-                k: v
-                for k, v in (("code", p.code), ("timeout_s", p.timeout_s))
-                if v is not None
+                k: v for k, v in (("code", p.code), ("timeout_s", p.timeout_s)) if v is not None
             },
         )
 
@@ -735,9 +733,7 @@ class ExtensionRuntime:
             ctx,
             AfterPythonResult,
             lambda _cur, p: {
-                k: v
-                for k, v in (("output", p.output), ("is_error", p.is_error))
-                if v is not None
+                k: v for k, v in (("output", p.output), ("is_error", p.is_error)) if v is not None
             },
         )
 

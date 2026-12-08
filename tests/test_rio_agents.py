@@ -256,9 +256,7 @@ def test_thinking_flag_is_forwarded_to_supported_agents(tmp_path: Path) -> None:
     configs = [cx.argv[i + 1] for i, arg in enumerate(cx.argv) if arg == "-c"]
     assert 'model_reasoning_effort="xhigh"' in configs
 
-    ag = AGENTS["agy"](
-        Run(task="t", cwd=tmp_path, home=tmp_path / "r", thinking="high")
-    )
+    ag = AGENTS["agy"](Run(task="t", cwd=tmp_path, home=tmp_path / "r", thinking="high"))
     assert ag.argv[ag.argv.index("--effort") + 1] == "high"
 
     # Custom per-agent model catalog in ~/.rio/config.json.

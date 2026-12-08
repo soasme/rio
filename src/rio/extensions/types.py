@@ -26,7 +26,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, get_args
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from rio._util import append_private_jsonl, kill_process_group
 from rio.inbox import EventInbox, EventPriority
@@ -314,6 +314,14 @@ class FlagDefinition(BaseModel):
     default: bool | str = False
     description: str = ""
     extension: str = ""
+
+    @model_validator(mode="after")
+    def _default_matches_type(self) -> FlagDefinition:
+        if self.flag_type == "bool" and not isinstance(self.default, bool):
+            raise ValueError(f"bool flag {self.name!r} requires a bool default")
+        if self.flag_type == "str" and not isinstance(self.default, str):
+            raise ValueError(f"str flag {self.name!r} requires a str default")
+        return self
 
 
 class CommandDefinition(BaseModel):

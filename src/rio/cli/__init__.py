@@ -110,9 +110,7 @@ def _prescan_extensions(argv: Sequence[str]) -> list[Path]:
     return list(ns.extensions)
 
 
-def build_parser(
-    *, extra_flags: Sequence[FlagDefinition] = ()
-) -> argparse.ArgumentParser:
+def build_parser(*, extra_flags: Sequence[FlagDefinition] = ()) -> argparse.ArgumentParser:
     """Build Rio's command-line parser."""
     thinking_choices = tuple(THINKING_LABELS)
     parser = argparse.ArgumentParser(
@@ -448,9 +446,7 @@ def _mcp(args: argparse.Namespace) -> None:
     token = os.environ.pop("RIO_MCP_SOCKET_TOKEN", "")
     sock_path: Path | None = args.mcp_socket
     try:
-        session_servers = (
-            fetch_session_servers(sock_path, token) if sock_path is not None else None
-        )
+        session_servers = fetch_session_servers(sock_path, token) if sock_path is not None else None
         servers = load_servers(session_servers=session_servers)
         runtime, _paths = _load_runtime(args.extensions)
         raw_flags = os.environ.get("RIO_EXT_FLAGS")

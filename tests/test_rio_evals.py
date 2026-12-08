@@ -151,7 +151,7 @@ def test_comparison_requires_complete_matching_metadata(field: str) -> None:
 
 
 @pytest.mark.parametrize("change", [{"valid": False}, {"complete": False}, {"schema_version": 1}])
-def test_invalid_or_partial_runs_cannot_compare(change: dict) -> None:
+def test_invalid_or_partial_runs_cannot_compare(change: dict[str, Any]) -> None:
     baseline = summary(row("001", 10))
     candidate = {**baseline, **change}
     with pytest.raises(ValueError, match="complete, valid"):

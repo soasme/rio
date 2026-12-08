@@ -6,11 +6,12 @@ import math
 import statistics
 from collections import Counter, defaultdict
 from pathlib import Path
+from typing import Any
 
 from rio.tools import MAX_OUTPUT_BYTES
 
 
-def run_metrics(runs: Path, max_output_bytes: int = MAX_OUTPUT_BYTES) -> dict:
+def run_metrics(runs: Path, max_output_bytes: int = MAX_OUTPUT_BYTES) -> dict[str, Any]:
     """Count Rio codemode calls from their output files; agent CLIs report usage themselves."""
     outputs = sorted(runs.glob("*/out/*.txt"))
     return {
@@ -38,7 +39,7 @@ def percentile(values: list[float], fraction: float) -> float | None:
     return ordered[max(0, math.ceil(fraction * len(ordered)) - 1)]
 
 
-def aggregate(results: list[dict]) -> dict:
+def aggregate(results: list[dict[str, Any]]) -> dict[str, Any]:
     groups = defaultdict(list)
     for result in results:
         groups[result["case"]].append(result)
@@ -76,7 +77,7 @@ def aggregate(results: list[dict]) -> dict:
     return output
 
 
-def compare(baseline: dict, candidate: dict) -> dict:
+def compare(baseline: dict[str, Any], candidate: dict[str, Any]) -> dict[str, Any]:
     """Report each case separately. Never label a faster failed trial an improvement."""
     required = (
         "schema_version",

@@ -469,10 +469,10 @@ def test_official_acp_sdk_conformance_tool_updates_path_fallback_and_cancel(
         "    return json.loads(proc.stdout.readline())\n"
         "rpc({'jsonrpc': '2.0', 'id': 1, 'method': 'initialize', 'params': {}})\n"
         "code = (\n"
-        "    'with open(\"/rio/cmd\", \"r+\") as f:\\n'\n"
+        '    \'with open("/rio/cmd", "r+") as f:\\n\'\n'
         "    '    f.write(\"echo sdk-cmd-ok\")\\n'\n"
         "    '    job = f.read().strip()\\n'\n"
-        "    'print(\"py:\", 2 + 2, open(job + \"/wait\").read().strip())\\n'\n"
+        '    \'print("py:", 2 + 2, open(job + "/wait").read().strip())\\n\'\n'
         ")\n"
         "res = rpc({'jsonrpc': '2.0', 'id': 2, 'method': 'tools/call',\n"
         "           'params': {'name': 'python', 'arguments': {'code': code}}})\n"

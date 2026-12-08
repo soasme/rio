@@ -266,9 +266,7 @@ def enhance_body(body_html: str, rel_root: str) -> tuple[str, list[tuple[str, st
         hid = id_m.group(1)
         label_m = re.search(r'data-toc-label="([^"]+)"', attrs)
         label = (
-            label_m.group(1)
-            if label_m
-            else re.sub(r"<[^>]+>", "", inner).replace("#", "").strip()
+            label_m.group(1) if label_m else re.sub(r"<[^>]+>", "", inner).replace("#", "").strip()
         )
         toc.append((tag, hid, label))
         if 'class="anchor"' in inner:
@@ -899,9 +897,7 @@ def render_page(
     toc_items: list[str] = []
     for tag, hid, label in toc:
         cls = ' class="toc-h3"' if tag == "h3" else ""
-        toc_items.append(
-            f'<li{cls}><a href="#{html.escape(hid)}">{html.escape(label)}</a></li>'
-        )
+        toc_items.append(f'<li{cls}><a href="#{html.escape(hid)}">{html.escape(label)}</a></li>')
     toc_html = (
         '<aside class="toc-col" aria-label="On this page">'
         '<div class="toc-title">On this page</div>'
@@ -932,9 +928,7 @@ def render_page(
     nav_links.append('<span class="nav-sep" aria-hidden="true"></span>')
     for ename, eurl, is_current in ECOSYSTEM:
         if not is_current:
-            nav_links.append(
-                f'<a class="eco-link" href="{eurl}">{html.escape(ename)} &nearr;</a>'
-            )
+            nav_links.append(f'<a class="eco-link" href="{eurl}">{html.escape(ename)} &nearr;</a>')
 
     page_title = (
         f"{NAME} — Small Python Codemode for Coding Agents" if not slug else f"{title} — {NAME}"
@@ -1021,7 +1015,7 @@ def render_page(
 <meta property="og:image" content="{OG_IMAGE_URL}">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="{html.escape(f'{NAME}: {TAGLINE}')}">
+<meta property="og:image:alt" content="{html.escape(f"{NAME}: {TAGLINE}")}">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="{html.escape(page_title)}">
 <meta name="twitter:description" content="{html.escape(desc)}">

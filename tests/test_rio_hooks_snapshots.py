@@ -93,7 +93,7 @@ def test_pre_cmd_and_post_cmd_hooks_receive_json_payload(tmp_path: Path) -> None
     log = tmp_path / "hooks.jsonl"
     record_script = (
         f"{sys.executable} -c "
-        f"\"import json, sys; d = json.load(sys.stdin); "
+        f'"import json, sys; d = json.load(sys.stdin); '
         f"open({str(log)!r}, 'a').write(json.dumps(d) + '\\n')\""
     )
     hooks = HookRunner(
@@ -163,7 +163,7 @@ def test_pre_mcp_hook_blocks_before_connect_and_post_mcp_observes(tmp_path: Path
     log = tmp_path / "mcp_hooks.jsonl"
     record_script = (
         f"{sys.executable} -c "
-        f"\"import json, sys; d = json.load(sys.stdin); "
+        f'"import json, sys; d = json.load(sys.stdin); '
         f"open({str(log)!r}, 'a').write(json.dumps(d) + '\\n')\""
     )
     observing = HookRunner(

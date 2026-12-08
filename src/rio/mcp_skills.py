@@ -229,9 +229,7 @@ class SkillCatalog:
             if data is None:
                 continue
             budget[0] -= len(data)
-            manifest.append(
-                SkillResource(uri=item_uri, digest=sha256_digest(data), size=len(data))
-            )
+            manifest.append(SkillResource(uri=item_uri, digest=sha256_digest(data), size=len(data)))
         return SkillEntry(uri=uri, frontmatter=frontmatter, resources=manifest)
 
     def list_skills(self, cursor: str | None = None, page_size: int = 50) -> dict[str, Any]:

@@ -44,9 +44,7 @@ Phase = Literal["idle", "challenged", "retrying", "ok", "failed"]
             and weak_fairness(s.retry_fail())
         )
     ),
-    challenge_resolves=Property(
-        lambda s: eventually(s.phase in ("idle", "ok", "failed"))
-    ),
+    challenge_resolves=Property(lambda s: eventually(s.phase in ("idle", "ok", "failed"))),
 )
 class McpOAuthSpec(Protocol):
     phase: State[Phase]

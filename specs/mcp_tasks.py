@@ -40,10 +40,7 @@ Status = Literal["none", "working", "completed", "failed", "cancelled"]
 @spec(
     init=Init(
         lambda s: (
-            s.status == "none"
-            and not s.has_result
-            and not s.has_error
-            and not s.cancel_requested
+            s.status == "none" and not s.has_result and not s.has_error and not s.cancel_requested
         )
     ),
     task_requires_client_cap=Invariant(

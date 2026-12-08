@@ -13,7 +13,7 @@ from typing import Any
 import pytest
 
 from rio import acp, tools
-from rio.acp_broker import fetch_session_servers
+from rio.acp_broker import McpSocketBroker, fetch_session_servers
 from rio.mcp_client import (
     McpServerConfig,
     load_servers,
@@ -177,7 +177,7 @@ def test_acp_rejects_bad_headers_duplicate_env_and_userinfo_urls(tmp_path: Path)
 
 
 def test_acp_mcp_socket_broker_holds_secrets_in_memory_and_requires_token(tmp_path: Path) -> None:
-    broker = acp._McpSocketBroker(
+    broker = McpSocketBroker(
         {
             "docs": McpServerConfig(
                 url="http://127.0.0.1:9999/mcp",
@@ -426,4 +426,3 @@ def test_config_relative_extension_resolves_against_rio_home(
 
     paths = discover_extension_paths(home=rio_home)
     assert paths == [(rio_home / "my_ext.py").resolve()]
-

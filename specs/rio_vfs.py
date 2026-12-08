@@ -1,12 +1,7 @@
 """Plan-9 virtual filesystem (`rio.vfs.RioVfs`, `open('/rio/...')`).
 
-Models progressive disclosure, lazy MCP connection, read-only path gating, and
-write-then-read RPC semantics:
-- Reading `/rio/` or `/rio/mcp/` never opens an external MCP connection.
-- Only `/rio/mcp/<server>/<tool>` is writable; `/rio/`, `/rio/fs/`, `/rio/mcp/`,
-  `/rio/mcp/<server>/`, and `/rio/skills/` are strictly read-only.
-- Reading `/rio/mcp/<server>/<tool>` in `"r+"` mode executes the buffered call
-  once and caches the response until another write.
+Models progressive disclosure, lazy MCP connection, read-only path gating across
+all `/rio/` namespaces (including rejected writes), and write-then-read RPC semantics.
 
 Expected:
     rio_vfs_model: PASS
@@ -40,7 +35,13 @@ PathKind = Literal[
     "mcp_tool",
     "skills",
     "docs",
+    "inbox_read",
+    "inbox_write",
+    "ext_read",
+    "ext_write",
 ]
+
+WRITABLE_KINDS = ("cmd_submit", "cmd_ctl", "mcp_tool", "inbox_write", "ext_write")
 
 
 @spec(
@@ -55,11 +56,11 @@ PathKind = Literal[
     ),
     lazy_until_server_accessed=Invariant(lambda s: implies(s.executions > 0, s.mcp_connected)),
     only_writable_paths=Invariant(
-        lambda s: implies(
-            s.write_accepted, s.last_write_kind in ("mcp_tool", "cmd_submit", "cmd_ctl")
-        )
+        lambda s: implies(s.write_accepted, s.last_write_kind in WRITABLE_KINDS)
     ),
-    buffered_implies_written=Invariant(lambda s: implies(s.buffered, s.write_accepted)),
+    buffered_implies_mcp_tool=Invariant(
+        lambda s: implies(s.buffered, s.write_accepted and s.last_write_kind == "mcp_tool")
+    ),
 )
 class RioVfsSpec(Protocol):
     mcp_connected: State[bool]
@@ -69,7 +70,10 @@ class RioVfsSpec(Protocol):
     last_write_kind: State[PathKind]
 
     def read_index(
-        self, kind: Literal["root", "fs", "cmd_read", "mcp_index", "skills", "docs"]
+        self,
+        kind: Literal[
+            "root", "fs", "cmd_read", "mcp_index", "skills", "docs", "inbox_read", "ext_read"
+        ],
     ) -> Annotated[
         None,
         Action(lambda s, kind: prime(s.mcp_connected) == s.mcp_connected),
@@ -84,29 +88,19 @@ class RioVfsSpec(Protocol):
         Modifies("mcp_connected"),
     ]: ...
 
-    def write_cmd(
-        self, kind: Literal["cmd_submit", "cmd_ctl"]
+    def attempt_write(
+        self, kind: PathKind
     ) -> Annotated[
         None,
+        Requires(lambda s, kind: not s.buffered),
         Action(
-            lambda s, kind: prime(s.write_accepted) is True and prime(s.last_write_kind) == kind
-        ),
-        Modifies("write_accepted", "last_write_kind"),
-    ]: ...
-
-    def write_mcp_tool(
-        self,
-    ) -> Annotated[
-        None,
-        Requires(lambda s: s.executions < 2),
-        Action(
-            lambda s: (
-                prime(s.write_accepted) is True
-                and prime(s.last_write_kind) == "mcp_tool"
-                and prime(s.buffered) is True
+            lambda s, kind: (
+                prime(s.last_write_kind) == kind
+                and prime(s.write_accepted) == (kind in WRITABLE_KINDS)
+                and prime(s.buffered) == (kind == "mcp_tool" and s.executions < 2)
             )
         ),
-        Modifies("write_accepted", "last_write_kind", "buffered"),
+        Modifies("last_write_kind", "write_accepted", "buffered"),
     ]: ...
 
     def read_after_write(
