@@ -241,3 +241,30 @@ def test_bare_rio_requires_a_command(capsys: pytest.CaptureFixture[str]) -> None
     with pytest.raises(SystemExit) as error:
         app([])
     assert error.value.code == 2
+
+
+def test_thinking_flag_is_forwarded_to_supported_agents(tmp_path: Path) -> None:
+    cl = AGENTS["claude"](
+        Run(task="t", cwd=tmp_path, home=tmp_path / "r", model="opus", thinking="max")
+    )
+    assert cl.argv[cl.argv.index("--effort") + 1] == "max"
+
+    cx = AGENTS["codex"](
+        Run(task="t", cwd=tmp_path, home=tmp_path / "r", model="o3", thinking="xhigh")
+    )
+    configs = [cx.argv[i + 1] for i, arg in enumerate(cx.argv) if arg == "-c"]
+    assert 'model_reasoning_effort="xhigh"' in configs
+
+    ag = AGENTS["agy"](
+        Run(task="t", cwd=tmp_path, home=tmp_path / "r", thinking="high")
+    )
+    assert ag.argv[ag.argv.index("--effort") + 1] == "high"
+
+    # Custom per-agent model catalog in ~/.rio/config.json.
+    rio_home = tmp_path / "rio-home"
+    rio_home.mkdir()
+    (rio_home / "config.json").write_text(
+        json.dumps({"models": {"claude": ["claude-custom-1"], "unknown": ["x"]}}),
+        encoding="utf-8",
+    )
+    assert agents.load_agent_models(rio_home) == {"claude": ["claude-custom-1"]}

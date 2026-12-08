@@ -563,4 +563,185 @@ def test_official_acp_sdk_conformance_tool_updates_path_fallback_and_cancel(
             cancel_resp = await asyncio.wait_for(prompt_task, timeout=10)
             assert cancel_resp.stop_reason == "cancelled"
 
+            # Exercise ACP v1 configOptions & set_config_option / set_session_mode via SDK.
+            assert sess.config_options is not None
+            by_id = {opt.id: opt for opt in sess.config_options}
+            assert by_id["agent"].current_value == "codex"
+            assert by_id["model"].current_value == "default"
+            assert by_id["thought_level"].current_value == "default"
+            assert by_id["snapshots"].current_value is False
+            assert sess.modes is not None
+            assert sess.modes.current_mode_id == "codex"
+
+            set_think = await conn.set_config_option(
+                config_id="thought_level", session_id=sess.session_id, value="high"
+            )
+            assert {o.id: o.current_value for o in set_think.config_options}["thought_level"] == (
+                "high"
+            )
+
+            set_model = await conn.set_config_option(
+                config_id="model", session_id=sess.session_id, value="o3"
+            )
+            assert {o.id: o.current_value for o in set_model.config_options}["model"] == "o3"
+
+            # Switching mode to gemini omits thought_level and resets non-gemini model.
+            await conn.set_session_mode(session_id=sess.session_id, mode_id="gemini")
+            assert any(
+                isinstance(u, acp_schema.CurrentModeUpdate) and u.current_mode_id == "gemini"
+                for _sid, u in recorder.updates
+            )
+            assert any(
+                isinstance(u, acp_schema.ConfigOptionUpdate)
+                and not any(o.id == "thought_level" for o in u.config_options)
+                for _sid, u in recorder.updates
+            )
+
     asyncio.run(_exercise())
+
+
+def test_acp_config_options_switching_validation_and_extension_flags(tmp_path: Path) -> None:
+    from rio.extensions import ExtensionRuntime
+
+    rio_home = tmp_path / "home"
+    rio_home.mkdir()
+    (rio_home / "config.json").write_text(
+        json.dumps({"models": {"claude": ["claude-opus-custom", "sonnet"]}}),
+        encoding="utf-8",
+    )
+    rt = ExtensionRuntime()
+    rt.load_setup(
+        "plan_ext",
+        lambda rio: rio.register_flag(
+            "plan-first", flag_type="bool", default=False, description="Plan before editing"
+        ),
+    )
+
+    out: list[dict[str, Any]] = []
+    seen_specs: list[tuple[Run, Launch]] = []
+    done = threading.Event()
+
+    def runner(
+        run: Run,
+        spec: Launch,
+        on_chunk: Callable[[str], None],
+        handle: acp._ProcessHandle,
+    ) -> acp.PromptResult:
+        seen_specs.append((run, spec))
+        return acp.PromptResult(returncode=0)
+
+    def write(msg: dict[str, Any]) -> None:
+        out.append(msg)
+        if msg.get("id") == 10:
+            done.set()
+
+    server = acp.Server(
+        write,
+        agent="claude",
+        model="claude-opus-custom",
+        thinking="max",
+        runs_root=tmp_path / "runs",
+        rio_home=rio_home,
+        runner=runner,
+        extension_runtime=rt,
+    )
+    try:
+        _send(
+            server,
+            {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": 1}},
+        )
+        _send(
+            server,
+            {
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "session/new",
+                "params": {
+                    "cwd": str(tmp_path),
+                    "configOptions": [{"configId": "ext:plan-first", "value": True}],
+                },
+            },
+        )
+        new_res = out[-1]["result"]
+        sid = new_res["sessionId"]
+        opts = {o["id"]: o for o in new_res["configOptions"]}
+        assert opts["agent"]["currentValue"] == "claude"
+        assert opts["model"]["currentValue"] == "claude-opus-custom"
+        assert opts["thought_level"]["currentValue"] == "max"
+        assert opts["ext:plan-first"]["currentValue"] is True
+
+        # Switch to codex: 'max' is invalid on codex so thinking resets to 'default'.
+        _send(
+            server,
+            {
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "session/set_config_option",
+                "params": {"sessionId": sid, "configId": "agent", "value": "codex"},
+            },
+        )
+        opts2 = {o["id"]: o for o in out[-1]["result"]["configOptions"]}
+        assert opts2["agent"]["currentValue"] == "codex"
+        assert opts2["model"]["currentValue"] == "default"
+        assert opts2["thought_level"]["currentValue"] == "default"
+
+        # Invalid thinking level for codex ('max') is rejected with -32602.
+        _send(
+            server,
+            {
+                "jsonrpc": "2.0",
+                "id": 4,
+                "method": "session/set_config_option",
+                "params": {"sessionId": sid, "configId": "thought_level", "value": "max"},
+            },
+        )
+        assert out[-1]["error"]["code"] == -32602
+
+        # Set valid codex model + xhigh thinking + snapshots.
+        _send(
+            server,
+            {
+                "jsonrpc": "2.0",
+                "id": 5,
+                "method": "session/set_config_option",
+                "params": {"sessionId": sid, "configId": "model", "value": "gpt-5.4"},
+            },
+        )
+        _send(
+            server,
+            {
+                "jsonrpc": "2.0",
+                "id": 6,
+                "method": "session/set_config_option",
+                "params": {"sessionId": sid, "configId": "thought_level", "value": "xhigh"},
+            },
+        )
+        _send(
+            server,
+            {
+                "jsonrpc": "2.0",
+                "id": 7,
+                "method": "session/set_config_option",
+                "params": {"sessionId": sid, "configId": "snapshots", "value": True},
+            },
+        )
+
+        # Prompt uses updated codex agent, gpt-5.4 model, xhigh thinking, and ext flag.
+        _send(
+            server,
+            {
+                "jsonrpc": "2.0",
+                "id": 10,
+                "method": "session/prompt",
+                "params": {"sessionId": sid, "prompt": [{"type": "text", "text": "go"}]},
+            },
+        )
+        assert done.wait(timeout=5)
+        ran, spec = seen_specs[0]
+        assert spec.argv[:2] == ["codex", "exec"]
+        assert ran.model == "gpt-5.4"
+        assert ran.thinking == "xhigh"
+        assert ran.extension_flags == {"plan-first": True}
+        assert 'model_reasoning_effort="xhigh"' in spec.argv
+    finally:
+        server.close()

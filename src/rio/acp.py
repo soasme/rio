@@ -35,7 +35,17 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
-from rio.agents import AGENTS, Launch, Run, resolve_launch
+from rio.agents import (
+    AGENT_SPECS,
+    AGENTS,
+    THINKING_LABELS,
+    Launch,
+    Run,
+    fallback_path,
+    load_agent_models,
+    resolve_executable,
+    resolve_launch,
+)
 from rio.extensions.runtime import ExtensionRuntime, discover_extension_paths
 from rio.extensions.types import (
     BeforeRunEvent,
@@ -95,18 +105,28 @@ class PromptResult(BaseModel):
 
 
 class SessionConfig(BaseModel):
-    """Immutable metadata for one ACP session."""
+    """Configuration for one ACP session (updated safely via ``session/set_config_option``)."""
 
     session_id: str
     cwd: Path
     home: Path
     agent: str
     model: str | None = None
+    thinking: str | None = None
     mcp_socket: Path | None = None
     mcp_socket_token: str | None = None
     mcp_names: list[str] = Field(default_factory=list)
     extension_paths: list[Path] = Field(default_factory=list)
+    extension_flags: dict[str, bool | str] = Field(default_factory=dict)
     direct_tools: list[str] = Field(default_factory=list)
+
+
+def _valid_model_id(value: str) -> bool:
+    return (
+        bool(value)
+        and len(value) <= 128
+        and not any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in value)
+    )
 
 
 def _require_string(obj: dict[str, Any], key: str) -> str:
@@ -470,6 +490,7 @@ class _Session:
         snapshots_root: Path | None = None,
         snapshots_enabled: bool = False,
         extensions: ExtensionRuntime | None = None,
+        custom_models: dict[str, list[str]] | None = None,
     ) -> None:
         self.config = config
         self.write = write
@@ -478,10 +499,189 @@ class _Session:
         self.snapshots_root = snapshots_root
         self.snapshots_enabled = snapshots_enabled
         self.extensions = extensions
+        self.custom_models = custom_models or {}
         self.lock = threading.RLock()
         self.active = False
         self.handle: _ProcessHandle | None = None
         self.thread: threading.Thread | None = None
+
+    def _models_for(self, agent: str) -> list[str]:
+        if agent in self.custom_models:
+            return list(self.custom_models[agent])
+        return list(AGENT_SPECS[agent].models)
+
+    def mode_state(self) -> dict[str, Any]:
+        """Build ACP ``SessionModeState`` listing available agent CLIs."""
+        search_path = fallback_path(os.environ.get("PATH"))
+        with self.lock:
+            current_agent = self.config.agent
+        modes: list[dict[str, Any]] = []
+        for name, spec in AGENT_SPECS.items():
+            installed = resolve_executable(name, path=search_path) is not None
+            desc = spec.description if installed else f"{spec.description} (not found on PATH)"
+            modes.append({"id": name, "name": spec.label, "description": desc})
+        return {"currentModeId": current_agent, "availableModes": modes}
+
+    def config_options(self) -> list[dict[str, Any]]:
+        """Build ACP v1 ``configOptions`` for agent, model, thinking, snapshots, and extensions."""
+        search_path = fallback_path(os.environ.get("PATH"))
+        with self.lock:
+            agent = self.config.agent
+            model = self.config.model
+            thinking = self.config.thinking
+            snapshots = self.snapshots_enabled
+            ext_flags = dict(self.config.extension_flags)
+
+        agent_opts: list[dict[str, Any]] = []
+        for name, spec in AGENT_SPECS.items():
+            installed = resolve_executable(name, path=search_path) is not None
+            desc = spec.description if installed else f"{spec.description} (not found on PATH)"
+            agent_opts.append({"value": name, "name": spec.label, "description": desc})
+
+        model_ids = self._models_for(agent)
+        if model and model not in model_ids:
+            model_ids = [model, *model_ids]
+        model_opts: list[dict[str, Any]] = [
+            {
+                "value": "default",
+                "name": "Default",
+                "description": f"Use {AGENT_SPECS[agent].label}'s default model.",
+            },
+            *({"value": m, "name": m} for m in model_ids),
+        ]
+
+        options: list[dict[str, Any]] = [
+            {
+                "type": "select",
+                "id": "agent",
+                "name": "Agent",
+                "description": "Headless agent CLI backend driving the bare LLM loop.",
+                "category": "mode",
+                "currentValue": agent,
+                "options": agent_opts,
+            },
+            {
+                "type": "select",
+                "id": "model",
+                "name": "Model",
+                "description": f"Model passed to {AGENT_SPECS[agent].label}.",
+                "category": "model",
+                "currentValue": model or "default",
+                "options": model_opts,
+            },
+        ]
+
+        levels = AGENT_SPECS[agent].thinking_levels
+        if levels:
+            thinking_opts: list[dict[str, Any]] = [
+                {
+                    "value": "default",
+                    "name": "Default",
+                    "description": "Use the agent CLI's default reasoning effort.",
+                },
+                *({"value": lvl, "name": THINKING_LABELS.get(lvl, lvl.title())} for lvl in levels),
+            ]
+            options.append(
+                {
+                    "type": "select",
+                    "id": "thought_level",
+                    "name": "Thinking",
+                    "description": "Reasoning effort passed to the agent CLI.",
+                    "category": "thought_level",
+                    "currentValue": thinking if thinking in levels else "default",
+                    "options": thinking_opts,
+                }
+            )
+
+        options.append(
+            {
+                "type": "boolean",
+                "id": "snapshots",
+                "name": "Workspace Snapshots",
+                "description": "Capture a git-safe workspace snapshot before each turn.",
+                "category": "model_config",
+                "currentValue": snapshots,
+            }
+        )
+
+        if self.extensions is not None:
+            for flag in self.extensions.flags():
+                if flag.flag_type == "bool":
+                    options.append(
+                        {
+                            "type": "boolean",
+                            "id": f"ext:{flag.name}",
+                            "name": flag.name,
+                            "description": flag.description
+                            or f"Extension flag ({flag.extension}).",
+                            "currentValue": bool(ext_flags.get(flag.name, flag.default)),
+                        }
+                    )
+        return options
+
+    def set_config_option(
+        self, config_id: str, value: Any, *, notify: bool = True
+    ) -> list[dict[str, Any]]:
+        """Update one session config option and optionally emit ACP update notifications."""
+        agent_changed = False
+        with self.lock:
+            if config_id == "agent":
+                if not isinstance(value, str) or value not in AGENTS:
+                    raise RpcError(-32602, f"Unsupported agent: {value!r}.")
+                if value != self.config.agent:
+                    self.config.agent = value
+                    agent_changed = True
+                    if self.config.model and self.config.model not in self._models_for(value):
+                        self.config.model = None
+                    if (
+                        self.config.thinking
+                        and self.config.thinking not in AGENT_SPECS[value].thinking_levels
+                    ):
+                        self.config.thinking = None
+            elif config_id == "model":
+                if not isinstance(value, str) or not _valid_model_id(value):
+                    raise RpcError(-32602, "model must be a valid non-whitespace model identifier.")
+                self.config.model = None if value == "default" else value
+            elif config_id == "thought_level":
+                levels = AGENT_SPECS[self.config.agent].thinking_levels
+                if not levels:
+                    raise RpcError(
+                        -32602,
+                        f"{AGENT_SPECS[self.config.agent].label} does not support thought_level.",
+                    )
+                if not isinstance(value, str) or (value != "default" and value not in levels):
+                    raise RpcError(
+                        -32602,
+                        f"thought_level must be 'default' or one of {levels}.",
+                    )
+                self.config.thinking = None if value == "default" else value
+            elif config_id == "snapshots":
+                if not isinstance(value, bool):
+                    raise RpcError(-32602, "snapshots must be a boolean.")
+                self.snapshots_enabled = value
+            elif config_id.startswith("ext:") and self.extensions is not None:
+                flag_name = config_id[4:]
+                known = {f.name: f for f in self.extensions.flags()}
+                flag_def = known.get(flag_name)
+                if flag_def is None or flag_def.flag_type != "bool":
+                    raise RpcError(-32602, f"Unknown configId: {config_id!r}.")
+                if not isinstance(value, bool):
+                    raise RpcError(-32602, f"{config_id} must be a boolean.")
+                self.config.extension_flags[flag_name] = value
+                self.extensions.set_flag_values({flag_name: value})
+            else:
+                raise RpcError(-32602, f"Unknown configId: {config_id!r}.")
+            new_agent = self.config.agent
+
+        updated = self.config_options()
+        if notify:
+            if agent_changed:
+                self.update(sessionUpdate="current_mode_update", currentModeId=new_agent)
+            self.update(sessionUpdate="config_option_update", configOptions=updated)
+        return updated
+
+    def set_mode(self, mode_id: str) -> None:
+        self.set_config_option("agent", mode_id, notify=True)
 
     def update(self, **payload: Any) -> None:
         self.write(
@@ -514,9 +714,16 @@ class _Session:
                     content={"type": "text", "text": chunk},
                 )
 
+            with self.lock:
+                turn_agent = self.config.agent
+                turn_model = self.config.model
+                turn_thinking = self.config.thinking
+                turn_snapshots = self.snapshots_enabled
+                turn_ext_flags = dict(self.config.extension_flags)
+
             snap_store: SnapshotStore | None = None
             snap_id: str | None = None
-            if self.snapshots_enabled:
+            if turn_snapshots:
                 with contextlib.suppress(SnapshotError):
                     snap_store = SnapshotStore(self.config.cwd, root=self.snapshots_root)
                     snap_id = snap_store.create(label=f"acp:{self.config.session_id}").snapshot_id
@@ -543,11 +750,13 @@ class _Session:
                         task=current_task,
                         cwd=self.config.cwd,
                         home=self.config.home,
-                        model=self.config.model,
+                        model=turn_model,
+                        thinking=turn_thinking,
                         mcp_socket=self.config.mcp_socket,
                         mcp_socket_token=self.config.mcp_socket_token,
                         mcp_servers=self.config.mcp_names,
                         extensions=self.config.extension_paths,
+                        extension_flags=turn_ext_flags,
                         direct_tools=self.config.direct_tools,
                     )
                     if self.extensions is not None and ext_ctx is not None:
@@ -555,7 +764,7 @@ class _Session:
                             checked = self.extensions.dispatch_before_run(
                                 BeforeRunEvent(
                                     task=run.task,
-                                    agent=self.config.agent,
+                                    agent=turn_agent,
                                     model=run.model,
                                     cwd=run.cwd,
                                     system_prompt=run.system,
@@ -577,7 +786,7 @@ class _Session:
                         self.extensions.dispatch_run_start(
                             RunStartEvent(
                                 task=run.task,
-                                agent=self.config.agent,
+                                agent=turn_agent,
                                 model=run.model,
                                 cwd=run.cwd,
                                 run_id=self.config.session_id,
@@ -585,7 +794,7 @@ class _Session:
                             ),
                             ext_ctx,
                         )
-                    spec = AGENTS[self.config.agent](run)
+                    spec = AGENTS[turn_agent](run)
                     outcome = self.runner(run, spec, _chunk, handle)
                     cancelled = outcome.cancelled or handle.cancelled
                     next_task: str | None = None
@@ -593,7 +802,7 @@ class _Session:
                         next_task = self.extensions.dispatch_run_end(
                             RunEndEvent(
                                 task=run.task,
-                                agent=self.config.agent,
+                                agent=turn_agent,
                                 model=run.model,
                                 cwd=run.cwd,
                                 run_id=self.config.session_id,
@@ -658,6 +867,7 @@ class Server:
         *,
         agent: str = "claude",
         model: str | None = None,
+        thinking: str | None = None,
         runs_root: Path | None = None,
         rio_home: Path | None = None,
         runner: Runner = _default_runner,
@@ -667,6 +877,7 @@ class Server:
         self.write = write
         self.agent = agent
         self.model = model
+        self.thinking = thinking
         self.runs_root = runs_root or (Path.home() / ".rio" / "runs")
         self.rio_home = rio_home or (Path.home() / ".rio")
         self.runner = runner
@@ -778,6 +989,24 @@ class Server:
             raise RpcError(-32002, "Server must be initialized before session calls.")
         if method == "session/new":
             return self._new_session(params)
+        if method == "session/set_config_option":
+            sid = _require_string(params, "sessionId")
+            session = self.sessions.get(sid)
+            if session is None:
+                raise RpcError(-32602, f"Unknown session: {sid}.")
+            config_id = _require_string(params, "configId")
+            if "value" not in params:
+                raise RpcError(-32602, "value is required.")
+            updated = session.set_config_option(config_id, params["value"])
+            return {"configOptions": updated}
+        if method == "session/set_mode":
+            sid = _require_string(params, "sessionId")
+            session = self.sessions.get(sid)
+            if session is None:
+                raise RpcError(-32602, f"Unknown session: {sid}.")
+            mode_id = _require_string(params, "modeId")
+            session.set_mode(mode_id)
+            return {}
         if method == "session/prompt":
             sid = _require_string(params, "sessionId")
             session = self.sessions.get(sid)
@@ -863,6 +1092,7 @@ class Server:
             home=home,
             agent=self.agent,
             model=self.model,
+            thinking=self.thinking,
             mcp_socket=broker.path,
             mcp_socket_token=broker.token,
             mcp_names=all_names,
@@ -877,10 +1107,31 @@ class Server:
             snapshots_root=self.rio_home / "snapshots",
             snapshots_enabled=load_snapshots_enabled(self.rio_home),
             extensions=self.extensions,
+            custom_models=load_agent_models(self.rio_home),
         )
+        initial_opts = params.get("configOptions")
+        if initial_opts is not None:
+            if not isinstance(initial_opts, list):
+                broker.close()
+                raise RpcError(-32602, "configOptions must be a list.")
+            try:
+                for item in initial_opts:
+                    if not isinstance(item, dict):
+                        raise RpcError(-32602, "configOptions entries must be objects.")
+                    cid = _require_string(item, "configId")
+                    if "value" not in item:
+                        raise RpcError(-32602, "configOptions entries require value.")
+                    session.set_config_option(cid, item["value"], notify=False)
+            except Exception:
+                broker.close()
+                raise
         broker.set_on_event(session.emit_tool_event)
         self.sessions[session_id] = session
-        return {"sessionId": session_id}
+        return {
+            "sessionId": session_id,
+            "configOptions": session.config_options(),
+            "modes": session.mode_state(),
+        }
 
     def close(self) -> None:
         for session in list(self.sessions.values()):
@@ -937,11 +1188,12 @@ def serve(
     *,
     agent: str = "claude",
     model: str | None = None,
+    thinking: str | None = None,
     extensions: Sequence[Path] = (),
 ) -> int:
     """Serve ACP v1 on stdin/stdout until EOF, SIGTERM, or client disconnect."""
     wire = _StdioWire()
-    server = Server(wire.send, agent=agent, model=model, extensions=extensions)
+    server = Server(wire.send, agent=agent, model=model, thinking=thinking, extensions=extensions)
     buffer = b""
     previous = signal.getsignal(signal.SIGTERM)
 

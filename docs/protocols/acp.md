@@ -51,10 +51,24 @@ Pass `-m MODEL` in `args` to select a specific model for the underlying agent CL
 | Method | Kind | Behavior |
 | --- | --- | --- |
 | `initialize` | Request | Negotiates `protocolVersion: 1`, returns `agentCapabilities` (`mcpCapabilities: {"http": true, "sse": false}`, `promptCapabilities: {"embeddedContext": true}`) and `agentInfo`. Duplicate `initialize` returns `-32600`. |
-| `session/new` | Request | Requires `initialize` first (`-32002` otherwise). Validates `cwd` (existing absolute directory) and optional `mcpServers`. Creates `~/.rio/runs/<sessionId>/` and returns `{"sessionId": "..."}`. |
+| `session/new` | Request | Requires `initialize` first (`-32002` otherwise). Validates `cwd` (existing absolute directory), optional `mcpServers`, and optional initial `configOptions`. Creates `~/.rio/runs/<sessionId>/` and returns `{"sessionId": "...", "configOptions": [...], "modes": {...}}`. |
+| `session/set_config_option` | Request | Updates `agent`, `model`, `thought_level`, `snapshots`, or `ext:<flag>` on an open session (`-32602` on invalid `configId` or unsupported value), emits `config_option_update` (and `current_mode_update` when switching `agent`), and returns `{"configOptions": [...]}`. |
+| `session/set_mode` | Request | Switches the active agent CLI (`claude`, `codex`, `gemini`, `agy`), cascades incompatible model/thinking values to `default`, and emits `current_mode_update` + `config_option_update`. |
 | `session/prompt` | Request | Validates `sessionId` and content blocks (`text`, `resource_link`, text `resource`). Rejects concurrent prompts on the same session (`-32000`). Runs the agent CLI with `rio mcp`, streams `session/update` notifications (`tool_call`, `tool_call_update`, and `agent_message_chunk`), and returns `{"stopReason": "end_turn"}` or `{"stopReason": "cancelled"}`. |
 | `session/cancel` | Notification | Cancels the active prompt by terminating its subprocess group cleanly. |
 | `rio/steer`, `session/steer` | Request or Notification | Appends a human or peer steering message (`sessionId`, `body`/`message`, optional `sender`/`source`/`priority`) to the session's `0600` `inbox.jsonl` so the running agent picks it up on its next tool result or `/rio/inbox/wait` without cancelling the turn. |
+
+## Session Config Options (`agent`, `model`, `thought_level`, `snapshots`, `ext:*`)
+
+`session/new` returns ACP v1 `configOptions` and `modes` (`SessionModeState`) so editors render native dropdowns and toggles:
+
+| `configId` | Type | Category | Values & Behavior |
+| --- | --- | --- | --- |
+| `agent` | `select` | `mode` | `claude`, `codex`, `gemini`, `agy` (also exposed via `modes` / `session/set_mode`; descriptions note whether each binary is found via `PATH` fallback). Switching `agent` refreshes `model` and `thought_level` options and resets incompatible values to `default`. |
+| `model` | `select` | `model` | `default` plus per-agent model list (overridable via `~/.rio/config.json` `"models"`). Also accepts any valid non-whitespace custom model identifier (`<= 128` chars). |
+| `thought_level` | `select` | `thought_level` | Shown for CLIs supporting reasoning effort: `claude` & `agy` (`default`, `low`, `medium`, `high`, `xhigh`, `max` via `--effort`); `codex` (`default`, `low`, `medium`, `high`, `xhigh` via `-c model_reasoning_effort=...`). Omitted (and rejected with `-32602`) for `gemini`. |
+| `snapshots` | `boolean` | `model_config` | Toggle per-turn git-safe workspace snapshots live in the session. |
+| `ext:<flag>` | `boolean` | — | Automatically exposed for every boolean flag registered by loaded Rio extensions (`rio.register_flag(..., flag_type="bool")`). |
 
 ## Live Tool Updates, Extensions & Desktop `PATH` Fallback
 

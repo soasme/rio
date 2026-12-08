@@ -78,6 +78,17 @@ theorem acp_tool_event_blocked_when_idle (tok kind : Bool) :
 theorem acp_tool_event_requires_token (active kind : Bool) :
     acpToolEventAllowed active false kind = false := by cases active <;> rfl
 
+/-- ACP config options: `thought_level` is accepted only for agents supporting that level. -/
+def thinkingAllowed : String → String → Bool
+  | "claude", lvl => lvl ∈ ["default", "low", "medium", "high", "xhigh", "max"]
+  | "codex", lvl => lvl ∈ ["default", "low", "medium", "high", "xhigh"]
+  | "agy", lvl => lvl ∈ ["default", "low", "medium", "high", "xhigh", "max"]
+  | _, _ => false
+
+theorem codex_rejects_max_thinking : thinkingAllowed "codex" "max" = false := by decide
+theorem gemini_rejects_thinking (lvl : String) : thinkingAllowed "gemini" lvl = false := rfl
+theorem claude_accepts_max_thinking : thinkingAllowed "claude" "max" = true := by decide
+
 /-- Desktop CLI PATH fallback appends standard bin dirs after the user's explicit PATH
     so user-chosen binaries are never shadowed. -/
 def fallbackPath (userPath fallbackDirs : List String) : List String :=

@@ -4,12 +4,12 @@ Rio does not bundle an LLM HTTP client or manage model credentials. Instead, it 
 
 ## Supported CLIs
 
-| Agent | Flag | Headless invocation | System prompt | Built-in tools | Rio MCP wiring |
-| --- | --- | --- | --- | --- | --- |
-| Claude Code | `--agent claude` (default) | `claude -p <task>` | `--system-prompt` | Disabled (`--tools ""`) | `--mcp-config`, `--strict-mcp-config`, `--allowedTools mcp__rio__python[,mcp__rio__<direct_tool>...]` |
-| Codex CLI | `--agent codex` | `codex exec --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox -C <cwd> -- <task>` | `-c developer_instructions=...` | Shell disabled (`features.shell_tool=false`, `features.unified_exec=false`) | `-c mcp_servers.rio.command=...`, `-c mcp_servers.rio.args=...` |
-| Gemini CLI | `--agent gemini` | `gemini --yolo --skip-trust --prompt=<task>` | `GEMINI_SYSTEM_MD` file in run dir | Excluded in `tools.exclude` | `GEMINI_CLI_SYSTEM_SETTINGS_PATH` file in run dir |
-| Antigravity | `--agent agy` | `agy -p <prompt+task> --dangerously-skip-permissions --print-timeout 0s` | Prepended to task text | Kept (no CLI flag to disable) | Workspace `.agents/mcp_config.json` |
+| Agent | Flag | Headless invocation | System prompt | Thinking / effort | Built-in tools | Rio MCP wiring |
+| --- | --- | --- | --- | --- | --- | --- |
+| Claude Code | `--agent claude` (default) | `claude -p <task>` | `--system-prompt` | `--effort low\|medium\|high\|xhigh\|max` | Disabled (`--tools ""`) | `--mcp-config`, `--strict-mcp-config`, `--allowedTools mcp__rio__python[,mcp__rio__<direct_tool>...]` |
+| Codex CLI | `--agent codex` | `codex exec --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox -C <cwd> -- <task>` | `-c developer_instructions=...` | `-c model_reasoning_effort=low\|medium\|high\|xhigh` | Shell disabled (`features.shell_tool=false`, `features.unified_exec=false`) | `-c mcp_servers.rio.command=...`, `-c mcp_servers.rio.args=...` |
+| Gemini CLI | `--agent gemini` | `gemini --yolo --skip-trust --prompt=<task>` | `GEMINI_SYSTEM_MD` file in run dir | — | Excluded in `tools.exclude` | `GEMINI_CLI_SYSTEM_SETTINGS_PATH` file in run dir |
+| Antigravity | `--agent agy` | `agy -p <prompt+task> --dangerously-skip-permissions --print-timeout 0s` | Prepended to task text | `--effort low\|medium\|high\|xhigh\|max` | Kept (no CLI flag to disable) | Workspace `.agents/mcp_config.json` |
 
 ## The System Prompt
 

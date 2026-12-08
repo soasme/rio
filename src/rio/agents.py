@@ -47,6 +47,80 @@ GEMINI_BUILTINS = [
 ]
 
 
+class AgentSpec(BaseModel):
+    """Metadata describing one supported headless agent CLI for ACP & CLI selection."""
+
+    name: str
+    label: str
+    description: str
+    models: list[str] = Field(default_factory=list)
+    thinking_levels: list[str] = Field(default_factory=list)
+
+
+THINKING_LABELS: dict[str, str] = {
+    "low": "Low",
+    "medium": "Medium",
+    "high": "High",
+    "xhigh": "Extra High",
+    "max": "Max",
+}
+
+AGENT_SPECS: dict[str, AgentSpec] = {
+    "claude": AgentSpec(
+        name="claude",
+        label="Claude Code",
+        description="Anthropic Claude Code CLI with Rio codemode MCP.",
+        models=["sonnet", "opus", "haiku"],
+        thinking_levels=["low", "medium", "high", "xhigh", "max"],
+    ),
+    "codex": AgentSpec(
+        name="codex",
+        label="Codex CLI",
+        description="OpenAI Codex CLI with Rio codemode MCP.",
+        models=["gpt-5.4", "gpt-5.3-codex", "o3"],
+        thinking_levels=["low", "medium", "high", "xhigh"],
+    ),
+    "gemini": AgentSpec(
+        name="gemini",
+        label="Gemini CLI",
+        description="Google Gemini CLI with Rio codemode MCP.",
+        models=["gemini-2.5-pro", "gemini-2.5-flash"],
+        thinking_levels=[],
+    ),
+    "agy": AgentSpec(
+        name="agy",
+        label="Antigravity",
+        description="Antigravity CLI with Rio codemode MCP.",
+        models=["gemini-2.5-pro", "claude-sonnet-4-5", "claude-opus-4-5"],
+        thinking_levels=["low", "medium", "high", "xhigh", "max"],
+    ),
+}
+
+
+def load_agent_models(home: Path | None = None) -> dict[str, list[str]]:
+    """Read optional per-agent model lists from user-owned ``~/.rio/config.json``."""
+    rio_home = home or (Path.home() / ".rio")
+    path = rio_home / "config.json"
+    if not path.is_file():
+        return {}
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(raw, dict):
+        return {}
+    section = raw.get("models")
+    if not isinstance(section, dict):
+        return {}
+    out: dict[str, list[str]] = {}
+    for agent_name, items in section.items():
+        if agent_name in AGENT_SPECS and isinstance(items, list):
+            cleaned = [m.strip() for m in items if isinstance(m, str) and m.strip()]
+            if cleaned:
+                out[agent_name] = cleaned
+    return out
+
+
 class Launch(BaseModel):
     """How to start one agent CLI: argv, extra environment, and files to write first."""
 
@@ -62,6 +136,7 @@ class Run(BaseModel):
     cwd: Path
     home: Path
     model: str | None = None
+    thinking: str | None = None
     mcp_socket: Path | None = None
     mcp_socket_token: str | None = None
     mcp_servers: list[str] = Field(default_factory=list)
@@ -123,6 +198,8 @@ def claude(run: Run) -> Launch:
     ]
     if run.model:
         argv += ["--model", run.model]
+    if run.thinking:
+        argv += ["--effort", run.thinking]
     allowed = ["mcp__rio__python", *(f"mcp__rio__{name}" for name in run.direct_tools)]
     return Launch(
         argv=[*argv, "--allowedTools", ",".join(allowed)],
@@ -154,6 +231,8 @@ def codex(run: Run) -> Launch:
     ]
     if run.model:
         argv += ["-m", run.model]
+    if run.thinking:
+        argv += ["-c", f"model_reasoning_effort={json.dumps(run.thinking)}"]
     return Launch(argv=[*argv, "--", run.task], env=run.server_env)
 
 
@@ -184,6 +263,8 @@ def agy(run: Run) -> Launch:
     argv = ["agy", "-p", f"{run.system}\n{run.task}", "--dangerously-skip-permissions"]
     if run.model:
         argv += ["--model", run.model]
+    if run.thinking:
+        argv += ["--effort", run.thinking]
     return Launch(
         argv=[*argv, "--print-timeout", "0s"],
         env=run.server_env,

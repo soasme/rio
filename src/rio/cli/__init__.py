@@ -117,6 +117,12 @@ def build_parser(
         "-a", "--agent", choices=list(AGENTS), default="claude", help="Agent CLI (default: claude)."
     )
     run_parser.add_argument("-m", "--model", help="Model name, passed to the agent CLI.")
+    run_parser.add_argument(
+        "-t",
+        "--thinking",
+        choices=("low", "medium", "high", "xhigh", "max"),
+        help="Reasoning effort level, passed to the agent CLI.",
+    )
     run_parser.add_argument("--cwd", type=Path, help="Working directory.")
     run_parser.add_argument(
         "--snapshot",
@@ -167,6 +173,12 @@ def build_parser(
         "-a", "--agent", choices=list(AGENTS), default="claude", help="Agent CLI (default: claude)."
     )
     acp_parser.add_argument("-m", "--model", help="Model name, passed to the agent CLI.")
+    acp_parser.add_argument(
+        "-t",
+        "--thinking",
+        choices=("low", "medium", "high", "xhigh", "max"),
+        help="Default reasoning effort level for new ACP sessions.",
+    )
     acp_parser.add_argument(
         "-e",
         "--extension",
@@ -315,6 +327,7 @@ def _execute_agent_run(
     agent: str,
     model: str | None,
     cwd: Path,
+    thinking: str | None = None,
     snapshot: bool = False,
     runtime: ExtensionRuntime | None = None,
     ext_paths: Sequence[Path] = (),
@@ -362,6 +375,7 @@ def _execute_agent_run(
                 cwd=cwd,
                 home=home,
                 model=model,
+                thinking=thinking,
                 mcp_servers=all_mcp_names,
                 extensions=list(ext_paths),
                 extension_flags=dict(flag_values or {}),
@@ -447,6 +461,7 @@ def _run(args: argparse.Namespace) -> None:
             task=task,
             agent=args.agent,
             model=args.model,
+            thinking=args.thinking,
             cwd=cwd,
             snapshot=args.snapshot,
             runtime=runtime,
@@ -538,7 +553,12 @@ def _mcp(args: argparse.Namespace) -> None:
 
 def _acp(args: argparse.Namespace) -> None:
     try:
-        code = acp.serve(agent=args.agent, model=args.model, extensions=args.extensions)
+        code = acp.serve(
+            agent=args.agent,
+            model=args.model,
+            thinking=args.thinking,
+            extensions=args.extensions,
+        )
     except ExtensionError as exc:
         print(f"rio: error: {exc}", file=sys.stderr)
         raise SystemExit(1) from None

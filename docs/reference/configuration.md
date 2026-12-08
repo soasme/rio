@@ -105,6 +105,20 @@ Place Python extensions in `~/.rio/extensions/<name>.py` or `~/.rio/extensions/<
 
 Repository directories (`<cwd>/.rio/extensions/`) are never auto-loaded. See [Extensions API (v1)](../protocols/extensions.md) for the full contract.
 
+## ACP Model Catalog (`~/.rio/config.json`)
+
+Override the model dropdown options shown in `rio acp` for any agent CLI under `"models"` in `~/.rio/config.json`:
+
+```json
+{
+  "models": {
+    "claude": ["opus", "sonnet", "haiku"],
+    "codex": ["gpt-5.4", "gpt-5.3-codex", "o3"],
+    "gemini": ["gemini-2.5-pro", "gemini-2.5-flash"]
+  }
+}
+```
+
 ## `~/.rio/` Directory Layout
 
 | Path | Mode | Purpose |
