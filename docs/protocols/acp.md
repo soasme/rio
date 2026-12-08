@@ -56,12 +56,55 @@ Pass `-m MODEL` in `args` to select a specific model for the underlying agent CL
 | `session/cancel` | Notification | Cancels the active prompt by terminating its subprocess group cleanly. |
 | `rio/steer`, `session/steer` | Request or Notification | Appends a human or peer steering message (`sessionId`, `body`/`message`, optional `sender`/`source`/`priority`) to the session's `0600` `inbox.jsonl` so the running agent picks it up on its next tool result or `/rio/inbox/wait` without cancelling the turn. |
 
-## Live Tool Updates & Desktop `PATH` Fallback
+## Live Tool Updates, Extensions & Desktop `PATH` Fallback
 
-Every ACP session runs an authenticated `0600` Unix domain socket broker (`--mcp-socket` + `RIO_MCP_SOCKET_TOKEN`) shared with `rio mcp`:
+Every ACP session owns a private `0600` Unix domain socket inside a `0700` temporary directory (`--mcp-socket`), authenticated with a 32-byte random hex bearer token passed via `RIO_MCP_SOCKET_TOKEN` (verified with `hmac.compare_digest` and stripped from `/rio/cmd/` by `rio.shellenv`). Requests are capped at 256 KiB and support two actions:
 
-- **`tool_call` / `tool_call_update` streaming**: `rio mcp` reports each Small Python `python` call and each `/rio/cmd/` command job over the broker socket so Zed and JetBrains render live tool cards (`in_progress` -> `completed` / `failed`) alongside `agent_message_chunk` output across all supported agent CLIs. Events are forwarded only while a prompt is active and only for whitelisted `tool_call` / `tool_call_update` payloads.
-- **Desktop `PATH` fallback**: GUI editors launched from macOS Finder or Dock often pass a minimal `PATH` (`/usr/bin:/bin`). Before spawning `claude`, `codex`, `gemini`, or `agy`, Rio appends standard user and package directories (`~/.local/bin`, `~/.npm-global/bin`, `~/.bun/bin`, `~/.volta/bin`, `~/.cargo/bin`, latest `~/.nvm/versions/node/*/bin`, `/opt/homebrew/bin`, `/usr/local/bin`) without shadowing explicit `PATH` entries.
+- `{"token": "...", "action": "get_servers"}` — returns the session's literal `mcpServers` map in memory (never written to disk).
+- `{"token": "...", "action": "event", "event": {...}}` — accepts whitelisted ACP `tool_call` (`ToolCallStart`) and `tool_call_update` (`ToolCallProgress`) payloads from `rio mcp` (for `python` calls, `direct` extension tools, and `/rio/cmd/` jobs) and forwards them as `session/update` notifications **only while a prompt is active**.
+
+```json
+{
+  "jsonrpc": "2.0",
+  "method": "session/update",
+  "params": {
+    "sessionId": "<sessionId>",
+    "update": {
+      "sessionUpdate": "tool_call",
+      "toolCallId": "rio-py-a1b2c3d4-0001",
+      "title": "python: print(2 + 2)",
+      "kind": "execute",
+      "status": "in_progress",
+      "rawInput": {"code": "print(2 + 2)"}
+    }
+  }
+}
+```
+
+- **Extensions & snapshots**: `rio acp` loads extensions from `~/.rio/extensions/`, `~/.rio/config.json`, and `-e` / `--extension` flags, honoring `before_run`, `run_start`, and bounded `run_end` continuations, and automatically creates/finalizes workspace snapshots per turn when `"snapshots": true` is set in `~/.rio/config.json`.
+- **Desktop `PATH` fallback**: GUI editors launched from macOS Finder or Dock often pass a minimal `PATH` (`/usr/bin:/bin`). Before spawning `claude`, `codex`, `gemini`, or `agy`, Rio appends `Path(sys.executable).parent`, `~/.local/bin`, `~/.npm-global/bin`, `~/.bun/bin`, `~/.volta/bin`, `~/.cargo/bin`, latest `~/.nvm/versions/node/*/bin`, `/opt/homebrew/bin`, `/opt/homebrew/sbin`, and `/usr/local/bin` without shadowing explicit `PATH` entries.
+
+## Live Steering (`rio/steer`, `session/steer`)
+
+Clients may send `rio/steer` or `session/steer` as either a JSON-RPC request (receiving `{"ok": true, "sessionId": "..."}`) or a notification (no reply):
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 9,
+  "method": "rio/steer",
+  "params": {
+    "sessionId": "<sessionId>",
+    "body": "Focus on parser tests first.",
+    "sender": "human",
+    "source": "human",
+    "kind": "steer",
+    "priority": "high"
+  }
+}
+```
+
+`body` (or alias `message`) must be a nonempty string without NUL bytes; `source` ∈ `{"human", "agent", "system"}`, `kind` ∈ `{"steer", "notify"}`, `priority` ∈ `{"normal", "high", "interrupt"}`. Invalid parameters or unknown `sessionId` return `-32602`. Valid messages append to `0600` `~/.rio/runs/<sessionId>/inbox.jsonl`.
 
 ## Session MCP Servers
 

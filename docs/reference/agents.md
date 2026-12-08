@@ -6,7 +6,7 @@ Rio does not bundle an LLM HTTP client or manage model credentials. Instead, it 
 
 | Agent | Flag | Headless invocation | System prompt | Built-in tools | Rio MCP wiring |
 | --- | --- | --- | --- | --- | --- |
-| Claude Code | `--agent claude` (default) | `claude -p <task>` | `--system-prompt` | Disabled (`--tools ""`) | `--mcp-config`, `--strict-mcp-config`, `--allowedTools mcp__rio__python` |
+| Claude Code | `--agent claude` (default) | `claude -p <task>` | `--system-prompt` | Disabled (`--tools ""`) | `--mcp-config`, `--strict-mcp-config`, `--allowedTools mcp__rio__python[,mcp__rio__<direct_tool>...]` |
 | Codex CLI | `--agent codex` | `codex exec --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox -C <cwd> -- <task>` | `-c developer_instructions=...` | Shell disabled (`features.shell_tool=false`, `features.unified_exec=false`) | `-c mcp_servers.rio.command=...`, `-c mcp_servers.rio.args=...` |
 | Gemini CLI | `--agent gemini` | `gemini --yolo --skip-trust --prompt=<task>` | `GEMINI_SYSTEM_MD` file in run dir | Excluded in `tools.exclude` | `GEMINI_CLI_SYSTEM_SETTINGS_PATH` file in run dir |
 | Antigravity | `--agent agy` | `agy -p <prompt+task> --dangerously-skip-permissions --print-timeout 0s` | Prepended to task text | Kept (no CLI flag to disable) | Workspace `.agents/mcp_config.json` |
@@ -17,9 +17,18 @@ Rio sends a lean system prompt telling the model how the runtime behaves without
 
 - Use the `python` tool from the `rio` MCP server.
 - Write code using only core Python 3 language features and builtins (no standard library imports).
-- Use `open()` for files in `{cwd}`, a per-call `/tmp`, and `/rio/` (`open("/rio/").read()` for progressive disclosure of `/rio/fs/`, `/rio/cmd/`, `/rio/mcp/`, and `/rio/skills/`).
+- Use `open()` for files in `{cwd}`, a per-call `/tmp`, and `/rio/` (`open("/rio/").read()` for progressive disclosure of `/rio/fs/`, `/rio/cmd/`, `/rio/mcp/`, `/rio/skills/`, and `/rio/inbox/`).
 - When external MCP servers are configured, their names are noted under `/rio/mcp/`.
 - Reply without calling a tool to end the task.
+- Extensions may append sections or override the system prompt in `before_run`.
+
+## Desktop `PATH` Fallback
+
+When launched from GUI editors (macOS Finder/Dock) with a minimal `PATH`, `rio.agents.resolve_launch()` appends existing standard install directories after the caller's explicit `PATH` (never shadowing user-chosen binaries):
+
+1. `Path(sys.executable).parent`
+2. `~/.local/bin`, `~/.npm-global/bin`, `~/.bun/bin`, `~/.volta/bin`, `~/.cargo/bin`, latest `~/.nvm/versions/node/*/bin`
+3. `/opt/homebrew/bin`, `/opt/homebrew/sbin`, `/usr/local/bin`
 
 ## Tool Timeouts
 

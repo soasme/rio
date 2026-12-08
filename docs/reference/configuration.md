@@ -46,7 +46,8 @@ By default (`inherit: "all"`), Rio drops any variable matching `*KEY*`, `*SECRET
 {
   "env_policy": {
     "inherit": "all",
-    "exclude": ["*KEY*", "*SECRET*", "*TOKEN*", "AWS_*"],
+    "drop_secrets": true,
+    "exclude": ["AWS_*"],
     "include_only": [],
     "set": {
       "CI": "1"
@@ -57,9 +58,10 @@ By default (`inherit: "all"`), Rio drops any variable matching `*KEY*`, `*SECRET
 
 | Field | Default | Behavior |
 | --- | --- | --- |
-| `inherit` | `"all"` | `"all"` inherits host env minus `exclude`; `"core"` keeps only minimal POSIX/macOS vars (`PATH`, `HOME`, `USER`, `LANG`, `TERM`, `TMPDIR`, etc.); `"none"` starts empty. |
-| `exclude` | `["*KEY*", "*SECRET*", "*TOKEN*"]` | Case-insensitive glob patterns removed after inheritance. |
-| `include_only` | `[]` | When non-empty, keeps only matching variable names (still filtered by `exclude`). |
+| `inherit` | `"all"` | `"all"` inherits host env; `"core"` keeps only minimal POSIX/macOS vars (`HOME`, `LANG`, `LC_ALL`, `LC_CTYPE`, `LOGNAME`, `PATH`, `SHELL`, `TERM`, `TMPDIR`, `USER`, `TZ`); `"none"` starts empty. |
+| `drop_secrets` | `true` | When `true`, prepends `*KEY*`, `*SECRET*`, `*TOKEN*` to the exclude list (dropping `RIO_MCP_SOCKET_TOKEN` and host API secrets). |
+| `exclude` | `[]` | Additional case-insensitive glob patterns removed after inheritance. |
+| `include_only` | `[]` | When non-empty, keeps only matching variable names (still filtered by `drop_secrets` and `exclude`). |
 | `set` | `{}` | Explicit literal key/value overrides applied last. |
 
 ## Lifecycle Hooks (`~/.rio/config.json`)
@@ -86,7 +88,35 @@ Define user-owned lifecycle hooks under `"hooks"` in `~/.rio/config.json` (never
 
 Set `"snapshots": true` in `~/.rio/config.json` (or pass `--snapshot` to `rio run`) to automatically capture an out-of-repo git snapshot before every `rio run` or `rio acp` turn and record the post-turn baseline on completion.
 
-Snapshots live under `~/.rio/snapshots/<workspace-hash>/repo.git`, run git with `core.fsmonitor=false` and `core.hooksPath=/dev/null` (so untrusted `.git/config` files cannot execute hooks), skip `.git/`, `.venv/`, `node_modules/`, build caches, symlinks, and files larger than 1 MiB, and refuse to overwrite post-run local edits during `rio snapshot restore` unless `--force` is passed.
+Snapshots live under `~/.rio/snapshots/<workspace-hash>/repo.git`, run git with `core.fsmonitor=false`, `core.hooksPath=/dev/null`, and isolated config (`GIT_CONFIG_NOSYSTEM=1`, `GIT_CONFIG_GLOBAL=/dev/null`), skip `.git/`, `.venv/`, `venv/`, `node_modules/`, `__pycache__/`, `.mypy_cache/`, `.pytest_cache/`, `.ruff_cache/`, `.obj/`, `.worktrees/`, `.tox/`, `dist/`, `build/`, symlinks, and files larger than 1 MiB, and refuse to overwrite post-run local edits during `rio snapshot restore` unless `--force` is passed.
+
+## Extensions (`~/.rio/config.json` & `~/.rio/extensions/`)
+
+Place Python extensions in `~/.rio/extensions/<name>.py` or `~/.rio/extensions/<pkg>/__init__.py`, or list explicit paths in `~/.rio/config.json`:
+
+```json
+{
+  "extensions": [
+    "~/my-workflows/plan_mode.py",
+    "~/my-workflows/pr_review"
+  ]
+}
+```
+
+Repository directories (`<cwd>/.rio/extensions/`) are never auto-loaded. See [Extensions API (v1)](../protocols/extensions.md) for the full contract.
+
+## `~/.rio/` Directory Layout
+
+| Path | Mode | Purpose |
+| --- | --- | --- |
+| `~/.rio/mcp.json` | user | Global external MCP server definitions (`${VAR}` expanded). |
+| `~/.rio/config.json` | user | `env_policy`, `hooks`, `snapshots`, and `extensions` configuration. |
+| `~/.rio/extensions/` | user | Auto-discovered Python extensions (`*.py` excluding `_*.py`, `<pkg>/__init__.py`). |
+| `~/.rio/runs/<run_id>/out/` | user | Numbered full codemode outputs (`0001.txt`, ...) and `/rio/cmd` outputs (`cmd-0001.txt`, ...). |
+| `~/.rio/runs/<run_id>/inbox.jsonl` | `0600` | Append-only steering and event inbox (Rio Event Protocol v1). |
+| `~/.rio/runs/<run_id>/run.json` | `0600` | Active run registration (`run_id`, `pid`, `cwd`, `started_at`); removed on close. |
+| `~/.rio/runs/<run_id>/entries.jsonl` | `0600` | Durable non-context entries written by extensions (`append_entry()`). |
+| `~/.rio/snapshots/<hash>/` | user | Out-of-repo bare git store (`repo.git`) and snapshot index (`index.json`). |
 
 ## OAuth Client Credentials
 

@@ -9,11 +9,14 @@ model sees and provides the tool.
 flowchart LR
     E[Editor / ACP Client] -->|ACP v1 JSON-RPC| P[rio acp]
     P --> A[Agent CLI]
-    R[rio run] -->|headless argv, prompt, MCP config| A
+    R[rio run / rio ext] -->|headless argv, prompt, extensions| A
     A -->|tools/call python| M[rio mcp]
     M -->|std=False, cwd + /tmp + /rio/| S[Small Python]
     S -->|open /rio/mcp & /rio/skills| X[External MCP servers]
-    M -->|full output| O[run dir/out]
+    X -.->|live notifications| I[inbox.jsonl / EventInbox]
+    H[rio steer / Peer Agent] -->|NDJSON| I
+    I -->|piggyback + /rio/inbox/| M
+    M -->|full output & entries| O[run dir]
 ```
 
 ## Modules
@@ -84,18 +87,23 @@ applicable:
 ## Runs
 
 Each run or ACP session gets `~/.rio/runs/RUN_ID/`. `out/` holds the full output of
-each codemode call, numbered in call order; generated settings and prompt files sit
-beside it. ACP session MCP credentials stay in memory behind a `0600` Unix socket
-that is removed when the ACP server closes. Conversation history, resume and usage
-belong to the agent CLI.
+each codemode call (`0001.txt`, ...) and `/rio/cmd` job (`cmd-0001.txt`, ...); generated
+settings and prompt files sit beside it, along with `0600` `inbox.jsonl` (steering and
+MCP events), `0600` `run.json` (active run registration, removed on close), and `0600`
+`entries.jsonl` (durable extension entries). ACP session MCP credentials stay in memory
+behind a `0600` Unix socket that is removed when the ACP server closes. Optional
+out-of-repo snapshots live under `~/.rio/snapshots/<workspace-hash>/`. Conversation
+history, resume and usage belong to the agent CLI.
 
 ## Safety
 
 Small Python runs each call in its own worker process with `std=False` and mounts
-only `cwd`, a fresh per-call `/tmp`, and `/rio/` (no shell/bash tool). Repository
-`<cwd>/.mcp.json` files are never auto-loaded, and `/rio/cmd/` subprocesses drop
-`*KEY*`, `*SECRET*`, and `*TOKEN*` environment variables by default (configurable
-only via `~/.rio/config.json`). However, approvals are turned off on the agent CLI,
+only `cwd`, a fresh per-call `/tmp`, and `/rio/` (no shell/bash tool). Untrusted
+repository files (`<cwd>/.mcp.json`, `<cwd>/.rio/extensions/`, `<cwd>/.git/config`)
+are never auto-loaded or executed by Rio's loader or snapshot store; `/rio/cmd/`
+subprocesses drop `*KEY*`, `*SECRET*`, and `*TOKEN*` environment variables by default
+(configurable only via `~/.rio/config.json`); and extension `before_*` guards fail
+closed on block or error. However, approvals are turned off on the agent CLI,
 codemode can write files inside `cwd` and submit commands via `/rio/cmd`, and
-user-configured external stdio MCP servers run with your user permissions. Use a
-container or VM for untrusted repositories or untrusted MCP servers.
+user-configured external stdio MCP servers and extensions run with your user
+permissions. Use a container or VM for untrusted repositories or untrusted MCP servers.

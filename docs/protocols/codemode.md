@@ -13,7 +13,7 @@ Each `python` call runs in a fresh, isolated Small Python worker process configu
 
 ## Tool Schema
 
-`rio mcp` exposes one tool in `tools/list`:
+By default, `rio mcp` exposes one tool in `tools/list` (`python`). Loaded extensions that register tools with `exposure="direct"` append additional entries to `tools/list`.
 
 ```json
 {
@@ -30,7 +30,7 @@ Each `python` call runs in a fresh, isolated Small Python worker process configu
 }
 ```
 
-Any other tool name (including `bash` or `edit`), a non-string `code`, or an out-of-range / boolean `timeout_s` returns an MCP tool error (`isError: true`) without starting a runtime.
+Any unknown tool name (including `bash` or `edit`), a non-string `code`, or an out-of-range / boolean `timeout_s` returns an MCP tool error (`isError: true`) without starting a runtime. `rio mcp` also accepts `rio/steer` (JSON-RPC request returning `{"ok": true, "id": "..."}`) and `notifications/rio/steer` (JSON-RPC notification with no reply) to inject events directly into the server's inbox.
 
 ## Progressive Disclosure via `open("/rio/...")`
 
@@ -38,10 +38,11 @@ Instead of injecting schemas or helper globals into the prompt, the model discov
 
 | Path | Mode | Behavior |
 | --- | --- | --- |
-| `/rio/` | `"r"` | Top-level index of available namespaces (`/rio/fs/`, `/rio/cmd/`, `/rio/mcp/`, `/rio/skills/`, `/rio/inbox/`). |
-| `/rio/fs/` or `/rio/fs/<dir>` | `"r"` | Sorted directory listing inside `cwd` (trailing `/` on subdirectories; traversal outside `cwd` raises `PermissionError`). |
+| `/rio/` | `"r"` | Top-level index of available namespaces (`/rio/fs/`, `/rio/cmd/`, `/rio/mcp/`, `/rio/skills/`, `/rio/inbox/`, plus `/rio/ext/` and custom `/rio/<ns>/` mounts when extensions are loaded). |
+| `/rio/fs/` or `/rio/fs/<dir>` | `"r"` | Sorted directory listing inside `cwd` (trailing `/` on subdirectories; `.git` and `__pycache__` skipped; traversal outside `cwd` raises `PermissionError`). |
 | `/rio/cmd/` | `"r"` | Usage notes and list of submitted asynchronous command jobs (`id`, `status`, `command`). |
-| `/rio/cmd` | `"r+"` / `"w"` | Write a command string (or `repr({"command": ..., "timeout_s": ...})`) to submit an async background request; `read()` immediately returns its job path (`/rio/cmd/0001`). |
+| `/rio/cmd` or `/rio/cmd/new` | `"r+"` / `"w"` | Write a command string (or JSON / Python dict `{"command": ..., "timeout_s": ...}`, timeout `1..86400`, default `120`) to submit an async background request; `read()` immediately returns its job path (`/rio/cmd/0001`). |
+| `/rio/cmd/<id>` | `"r"` | Summary of one job (`job`, `status`, `command`, `output_file`, available sub-files). |
 | `/rio/cmd/<id>/status` | `"r"` | Non-blocking job state: `running`, `exited N (Ts)`, `killed (Ns timeout)`, or `cancelled`. |
 | `/rio/cmd/<id>/output` | `"r"` | Non-blocking truncated output snapshot plus current status footer. |
 | `/rio/cmd/<id>/wait` | `"r"` | Blocks until the job finishes and returns the final truncated output plus status footer. |
@@ -54,16 +55,41 @@ Instead of injecting schemas or helper globals into the prompt, the model discov
 | `/rio/skills/<source>/<path>` | `"r"` | Reads a skill file (SHA-256 verified for remote MCP servers) or lists a skill directory. |
 | `/rio/inbox/` | `"r"` | Usage notes and list of all human/peer steering messages and live MCP server notifications. |
 | `/rio/inbox/unread` | `"r"` | Unacknowledged events in the inbox. |
-| `/rio/inbox/peers` | `"r"` | Active sibling Rio runs (`run_id`, `pid`, `cwd`) available for peer-to-peer steering. |
-| `/rio/inbox/wait` | `"r"` / `"r+"` | Blocks until a new event arrives (default 30s; write integer seconds `1..300` in `"r+"` mode for a custom timeout). |
-| `/rio/inbox/<id>` | `"r"` | Full metadata, body, and structured `data` for one event. |
-| `/rio/inbox/<id>/ack` | `"w"` | Marks event `<id>` acknowledged (`/rio/inbox/ack` acknowledges all). |
-| `/rio/inbox` | `"w"` / `"r+"` | Write `repr({"to": "<run_id>", "body": "..."})` to steer or notify a peer Rio run. |
-| `/rio/inbox/subscribe` | `"w"` / `"r+"` | Write `repr({"server": "<name>"})` (listen for MCP notifications) or `repr({"server": "<name>", "uri": "..."})` (`resources/subscribe`; `/rio/inbox/unsubscribe` to cancel). |
+| `/rio/inbox/peers` | `"r"` | Active sibling Rio runs (`run_id`, `pid`, `cwd`; `(self)` marks the current run). |
+| `/rio/inbox/wait` | `"r"` / `"r+"` | Blocks until a new undelivered event arrives (default 30s; write integer seconds `1..300` or `{"timeout_s": N}` in `"r+"` mode). |
+| `/rio/inbox/<id>` | `"r"` | Full metadata (`id`, `source`, `kind`, `sender`, `priority`, `ts`, `status`, `body`, `data`) for one event. |
+| `/rio/inbox/<id>/ack` | `"w"` | Marks event `<id>` delivered and acknowledged (`/rio/inbox/ack` acknowledges all). |
+| `/rio/inbox` or `/rio/inbox/send` | `"w"` / `"r+"` | Write `repr({"to": "<run_id>", "body": "...", "kind": "steer\|notify", "priority": "normal\|high\|interrupt"})` to steer a peer Rio run under the same runs root. |
+| `/rio/inbox/subscribe` | `"w"` / `"r+"` | Write `repr({"server": "<name>"})` (connect & listen for notifications) or `repr({"server": "<name>", "uri": "..."})` (`resources/subscribe`). |
+| `/rio/inbox/unsubscribe` | `"w"` / `"r+"` | Write `repr({"server": "<name>", "uri": "..."})` (`resources/unsubscribe`). |
+| `/rio/ext/` | `"r"` | Lists extension tools registered with `"codemode"` or `"direct"` exposure. |
+| `/rio/ext/<tool>` | `"r"` / `"r+"` | Read schema & description, or write `repr(args)` in `"r+"` mode and `eval(f.read())` to execute. |
+| `/rio/<namespace>/<path>` | `"r"` / `"r+"` / `"w"` | Custom virtual namespace mounted by a loaded extension via `rio.register_vfs()`. |
 
-All `/rio/` paths except `/rio/cmd`, `/rio/cmd/<id>/ctl`, `/rio/mcp/<server>/<tool>`, and `/rio/inbox` write endpoints are strictly read-only (`PermissionError` on write). Path traversal (`..` or NUL bytes) is always rejected with `PermissionError`.
+All `/rio/` paths except `/rio/cmd`, `/rio/cmd/new`, `/rio/cmd/<id>/ctl`, `/rio/mcp/<server>/<tool>`, `/rio/inbox*` write endpoints, `/rio/ext/<tool>`, and writable custom extension VFS mounts are strictly read-only (`PermissionError` on write). Path traversal (`..` or NUL bytes) is always rejected with `PermissionError`.
 
-Undelivered inbox events (human steering from `rio steer` or ACP `rio/steer`, peer-agent steering, or live MCP server notifications pushed over stdio or Streamable HTTP SSE) are automatically piggybacked onto the next `python` tool result once so every headless CLI picks them up immediately without polling.
+## Steering & Event Inbox Protocol (v1)
+
+Every running `rio mcp` server maintains a private `0600` append-only NDJSON file (`<run_dir>/inbox.jsonl`) and registers `<run_dir>/run.json` (`{run_id, pid, cwd, started_at}`, removed on close) so humans (`rio steer`), editors (ACP `rio/steer`), peer agents (`/rio/inbox`), and external MCP servers (`McpClient` live notifications) all feed one ordered inbox.
+
+Each line in `inbox.jsonl` follows the v1 schema:
+
+```json
+{
+  "v": 1,
+  "ts": "2026-12-09T10:00:00+00:00",
+  "source": "human",
+  "kind": "steer",
+  "sender": "human",
+  "priority": "high",
+  "body": "Stop editing auth.py; focus on parser.py tests.",
+  "data": {}
+}
+```
+
+- **Allowed enums**: `source` ∈ `{"human", "agent", "mcp", "system"}`; `kind` ∈ `{"steer", "notify", "mcp_notification"}`; `priority` ∈ `{"normal", "high", "interrupt"}`.
+- **Bounds & hygiene**: `run_id` must match `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$` (preventing path traversal); `body` is capped at 16,384 characters; stale `run.json` files from exited PIDs are ignored.
+- **Exactly-once piggybacking**: undelivered events (`unread`) are appended once to the next `python` tool result right above `[exit N, Ts]` and transition to `delivered`, remaining visible in `/rio/inbox/unread` until explicitly acknowledged (`acked`) via `/rio/inbox/<id>/ack`. Model-checked in `specs/inbox_events.py`.
 
 Command jobs submitted to `/rio/cmd` run asynchronously in their own process group on the `rio mcp` server with host secrets (`*KEY*`, `*SECRET*`, `*TOKEN*`) stripped by default (configurable in `~/.rio/config.json`). A job started in one `python` call can continue running across turns and be polled, awaited, or cancelled in later calls. When `rio mcp` closes, all remaining jobs are killed cleanly.
 

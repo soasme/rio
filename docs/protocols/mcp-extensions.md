@@ -64,3 +64,16 @@ Publishes local [Agent Skills](https://agentskills.io/) directories over MCP Res
   - `resources/list` and `resources/read`: serves skill files as UTF-8 `text` or base64 `blob`.
   - `resources/directory/read`: returns direct children (`inode/directory` for subdirectories), gated by `directoryRead: true`.
 - **Client integrity**: `McpClient` only calls `skills/list` / `skills/get` when the server advertises `io.modelcontextprotocol/skills`, and only calls `resources/directory/read` when `directoryRead: true`. Reading `/rio/skills/<server>/<path>` verifies every read against the held SHA-256 digest and raises an error on mismatch (`specs/mcp_skills.py`).
+
+## Live MCP Event Client & Steering Notifications
+
+`McpClient` (`src/rio/mcp_client.py`) acts as a live MCP event client for both stdio and Streamable HTTP servers:
+
+- **Stdio background reader**: each connected stdio server runs a dedicated reader thread that demultiplexes JSON-RPC responses by `id` while forwarding every server-initiated notification (messages with `"method"` and no `"id"`) immediately to `EventInbox`.
+- **Streamable HTTP SSE**: server-initiated notifications interleaved inside `text/event-stream` responses are dispatched identically.
+- **Subscriptions**: `McpClient.listen(server)`, `subscribe(server, uri)` (`resources/subscribe`), and `unsubscribe(server, uri)` (`resources/unsubscribe`) are exposed to Small Python via `/rio/inbox/subscribe` and `/rio/inbox/unsubscribe`.
+- **Notification mapping**:
+  - `notifications/message` -> `source="mcp"`, `kind="mcp_notification"` (`priority="high"` for `warning`/`error`/`critical`).
+  - `notifications/resources/updated`, `notifications/tools/list_changed`, `notifications/progress`, and custom `notifications/*` -> `source="mcp"`, `kind="mcp_notification"`.
+  - `notifications/rio/steer` -> `source="agent"`, `kind="steer"` (using `params.body` or `params.message`).
+- **Inbound steering on `rio mcp`**: `rio mcp` also accepts `notifications/rio/steer` (notification, no JSON-RPC reply) and `rio/steer` (request returning `{"ok": true, "id": "..."}`) directly on stdin.

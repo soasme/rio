@@ -45,28 +45,32 @@ Serves the `python` codemode tool over stdio MCP until stdin closes.
 | `--cwd PATH` | Working directory mounted for `open()`; defaults to the current directory. |
 | `--out PATH` | Directory for full call output; defaults to a new `~/.rio/runs/RUN_ID/out`. |
 | `--mcp-socket PATH` | Optional `0600` Unix domain socket serving per-session MCP servers and relaying ACP tool updates (authenticated with `RIO_MCP_SOCKET_TOKEN`). |
+| `-e`, `--extension PATH` | Load a Rio extension file or package directory (repeatable). |
 
 `python` takes `code` and an optional `timeout_s` (1 to 86400, default 120). Code runs
 in a fresh Small Python runtime (`std=False`, core Python 3 language features and
 builtins only — zero custom globals) with `open()` accessing `cwd`, a per-call `/tmp`,
-and virtual paths under `/rio/` (`/rio/fs/`, `/rio/cmd/`, `/rio/mcp/`, `/rio/skills/`). `rio mcp`
-also advertises the `io.modelcontextprotocol/tasks` (`tasks/get`, `tasks/cancel`) and
-`io.modelcontextprotocol/skills` (`skills/list`, `skills/get`, `resources/read`,
-`resources/directory/read`) extensions. It returns
-captured output ending in `[exit N, Ts]`, `[killed after Ns timeout]`, or
-`[worker error, Ts]`. Output over 40,000 bytes shows its head and tail and the path
-of the full output.
+and virtual paths under `/rio/` (`/rio/fs/`, `/rio/cmd/`, `/rio/mcp/`, `/rio/skills/`,
+`/rio/inbox/`, `/rio/ext/`, and extension VFS mounts). `rio mcp` also advertises the
+`io.modelcontextprotocol/tasks` (`tasks/get`, `tasks/cancel`, `tasks/update`) and
+`io.modelcontextprotocol/skills` (`skills/list`, `skills/get`, `resources/list`,
+`resources/read`, `resources/directory/read`) extensions, plus `rio/steer` and
+`notifications/rio/steer`. It returns captured output ending in `[exit N, Ts]`,
+`[killed after Ns timeout]`, or `[worker error, Ts]`. Output over 40,000 bytes shows
+its head and tail and the path of the full output.
 
 ## `rio acp`
 
 Serves [Agent Client Protocol v1](https://agentclientprotocol.com/) over
 newline-delimited JSON-RPC 2.0 on stdin/stdout (`initialize`, `session/new`,
-`session/prompt`, `session/cancel`, streaming `session/update`).
+`session/prompt`, `session/cancel`, `rio/steer` / `session/steer`, streaming
+`session/update` with `tool_call`, `tool_call_update`, and `agent_message_chunk`).
 
 | Option | Description |
 | --- | --- |
 | `-a`, `--agent claude\|codex\|gemini\|agy` | Agent CLI used for prompts; defaults to `claude`. |
 | `-m`, `--model MODEL` | Model name, passed to the agent CLI. |
+| `-e`, `--extension PATH` | Load a Rio extension file or package directory (repeatable). |
 
 `session/new` accepts `cwd` (existing absolute directory) and optional `mcpServers`
 (stdio and Streamable HTTP). Diagnostics go to stderr; stdout is reserved for ACP.
@@ -113,6 +117,24 @@ rio steer [--run RUN_ID | --cwd PATH] [--from SENDER] [--source human|agent|syst
 
 When `--run` is omitted, Rio matches the active run whose working directory equals `--cwd`
 (defaulting to the current directory).
+
+| Option | Description |
+| --- | --- |
+| `--list` | List active Rio runs (`run_id`, `pid`, `cwd`, `started_at`). |
+| `--run RUN_ID` | Target a specific run ID under `~/.rio/runs/`. |
+| `--cwd PATH` | Match the most recent active run in `PATH` (default: current directory). |
+| `--from SENDER` | Sender label (default: `human`). |
+| `--source human\|agent\|system` | Event source (default: `human`). |
+| `--kind steer\|notify` | Event kind (default: `steer`). |
+| `--priority normal\|high\|interrupt` | Event priority (default: `high`). |
+
+## Environment Variables
+
+| Variable | Surface | Purpose |
+| --- | --- | --- |
+| `RIO_PROGRAM_STATUS` | `rio run` | Set `1` or `0` to force OSC 7501 status reporting on or off. |
+| `RIO_MCP_SOCKET_TOKEN` | `rio acp` -> `rio mcp` | Per-session bearer token for `--mcp-socket` (stripped from `/rio/cmd/` by default). |
+| `RIO_EXT_FLAGS` | `rio run` -> `rio mcp` | JSON object forwarding parsed extension CLI flag values into `rio mcp`. |
 
 ## `rio version`
 
