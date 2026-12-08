@@ -114,6 +114,7 @@ def test_custom_vfs_and_codemode_vs_direct_tools_and_dynamic_exposure(tmp_path: 
             lambda ev, ctx: lifecycle.append(f"stop:{ev.run_id}"),
         )
         rio.events.on("plan:updated", lambda payload: bus_seen.append(payload))
+
         def write_plan(rest: list[str], body: str, ctx: ExtensionContext) -> str:
             plan_store["/".join(rest) or "current"] = body
             rio.events.emit("plan:updated", body.strip())
@@ -526,3 +527,150 @@ def test_cli_flags_continuation_workflow_ext_commands_and_acp(
     cl = AGENTS["claude"](run_obj)
     assert cl.argv[cl.argv.index("--allowedTools") + 1] == "mcp__rio__python,mcp__rio__custom_a"
     assert cl.argv[-2:] == ["--", "t"]
+
+
+def test_malformed_guard_return_fails_closed_and_acp_flags_are_session_isolated(
+    tmp_path: Path,
+) -> None:
+    work = tmp_path / "proj"
+    work.mkdir()
+
+    # Malformed dict returned by a guard must raise ExtensionBlockedError (not ValidationError).
+    rt_bad = ExtensionRuntime()
+    def setup_bad(rio: ExtensionAPI) -> None:
+        rio.on("before_python", lambda ev, ctx: {"block": "nope"})
+
+    rt_bad.load_setup("bad", setup_bad)
+    ctx_bad = ExtensionContext(
+        cwd=work, run_dir=tmp_path / "r", run_id="r", mode="mcp", runtime=rt_bad
+    )
+    with pytest.raises(ExtensionBlockedError):
+        rt_bad.dispatch_before_python(
+            BeforePythonEvent(code="1+1", timeout_s=10, call_num=1), ctx_bad
+        )
+
+    # ACP extension flags must not leak across concurrent sessions sharing one ExtensionRuntime.
+    rt_shared = ExtensionRuntime()
+    seen_flags: dict[str, bool | str | None] = {}
+
+    def setup_flag(rio: ExtensionAPI) -> None:
+        rio.register_flag("strict", flag_type="bool", default=False)
+
+        def on_before(ev: Any, ctx: ExtensionContext) -> None:
+            seen_flags[ev.task] = ctx.get_flag("strict")
+
+        rio.on("before_run", on_before)
+
+    rt_shared.load_setup("shared", setup_flag)
+    out: list[dict[str, Any]] = []
+    done_a = threading.Event()
+    done_b = threading.Event()
+
+    def write(msg: dict[str, Any]) -> None:
+        out.append(msg)
+        if msg.get("id") == 10:
+            done_a.set()
+        elif msg.get("id") == 11:
+            done_b.set()
+
+    def runner(
+        run: Run,
+        spec: Launch,
+        on_chunk: Callable[[str], None],
+        handle: acp._ProcessHandle,
+    ) -> acp.PromptResult:
+        return acp.PromptResult(returncode=0)
+
+    srv = acp.Server(
+        write,
+        runs_root=tmp_path / "runs",
+        rio_home=tmp_path / "home",
+        runner=runner,
+        extension_runtime=rt_shared,
+    )
+    try:
+        srv.receive(
+            json.dumps(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": "initialize",
+                    "params": {"protocolVersion": 1},
+                }
+            ).encode()
+        )
+        srv.receive(
+            json.dumps(
+                {"jsonrpc": "2.0", "id": 2, "method": "session/new", "params": {"cwd": str(work)}}
+            ).encode()
+        )
+        sid_a = out[-1]["result"]["sessionId"]
+        srv.receive(
+            json.dumps(
+                {"jsonrpc": "2.0", "id": 3, "method": "session/new", "params": {"cwd": str(work)}}
+            ).encode()
+        )
+        sid_b = out[-1]["result"]["sessionId"]
+        # Toggle ext:strict=True ONLY in session A.
+        srv.receive(
+            json.dumps(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 4,
+                    "method": "session/set_config_option",
+                    "params": {"sessionId": sid_a, "configId": "ext:strict", "value": True},
+                }
+            ).encode()
+        )
+        srv.receive(
+            json.dumps(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 10,
+                    "method": "session/prompt",
+                    "params": {"sessionId": sid_a, "prompt": [{"type": "text", "text": "task-a"}]},
+                }
+            ).encode()
+        )
+        srv.receive(
+            json.dumps(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 11,
+                    "method": "session/prompt",
+                    "params": {"sessionId": sid_b, "prompt": [{"type": "text", "text": "task-b"}]},
+                }
+            ).encode()
+        )
+        assert done_a.wait(timeout=5)
+        assert done_b.wait(timeout=5)
+        assert seen_flags == {"task-a": True, "task-b": False}
+    finally:
+        srv.close()
+
+
+def test_mcp_server_custom_skills_dirs_visible_in_vfs(tmp_path: Path) -> None:
+    custom = tmp_path / "custom-skills"
+    (custom / "deploy").mkdir(parents=True)
+    (custom / "deploy" / "SKILL.md").write_text("---\nname: deploy\n---\nDeploy steps\n")
+    work = tmp_path / "repo"
+    work.mkdir()
+    server = mcp.Server(work, tmp_path / "out", skills_dirs=[custom])
+    try:
+        res = server.handle(
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {
+                    "name": "python",
+                    "arguments": {
+                        "code": 'print(open("/rio/skills/local/deploy/SKILL.md").read())'
+                    },
+                },
+            }
+        )
+        assert res is not None
+        assert "Deploy steps" in res["result"]["content"][0]["text"]
+    finally:
+        server.close()

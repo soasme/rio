@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any, TextIO
 
 from rio import tools
+from rio._util import ensure_private_dir
 from rio.cmd import CmdManager
 from rio.extensions.runtime import ExtensionRuntime
 from rio.extensions.types import (
@@ -23,7 +24,7 @@ from rio.extensions.types import (
     SessionShutdownEvent,
     SessionStartEvent,
 )
-from rio.hooks import HookRunner, load_hooks, register_shell_hooks
+from rio.hooks import HookRunner, load_hooks
 from rio.inbox import (
     EventInbox,
     EventRecord,
@@ -34,6 +35,7 @@ from rio.mcp_client import McpClient, McpServerConfig
 from rio.mcp_skills import SKILLS_EXTENSION, SkillCatalog
 from rio.mcp_tasks import TASKS_EXTENSION, TaskManager, client_supports_tasks
 from rio.version import current_version
+from rio.vfs import RioVfs
 
 PROTOCOL_VERSION = "2025-06-18"
 
@@ -88,11 +90,6 @@ class Server:
         self.hooks = hooks if hooks is not None else HookRunner(load_hooks(), cwd=cwd)
         run_dir = out.parent if out.name == "out" else out
         self.inbox = inbox if inbox is not None else EventInbox(run_dir, cwd)
-        # Unify shell hooks onto ExtensionRuntime so one hook pipeline runs for cmd + mcp.
-        if self.hooks.has_hooks():
-            rt = extensions if extensions is not None else ExtensionRuntime()
-            rt.load_setup("rio.shell_hooks", lambda rio: register_shell_hooks(rio, self.hooks))
-            extensions = rt
         self.extensions = extensions
         self.ext_ctx: ExtensionContext | None = (
             ExtensionContext(
@@ -114,6 +111,7 @@ class Server:
             merged_servers.update(servers)
         self.mcp_client = McpClient(
             merged_servers,
+            hooks=self.hooks,
             on_notification=self.inbox.push_mcp_notification,
             extensions=extensions,
             ext_ctx=self.ext_ctx,
@@ -121,12 +119,22 @@ class Server:
         self.cmd_manager = CmdManager(
             cwd,
             out,
+            hooks=self.hooks,
             on_event=on_event,
             extensions=extensions,
             ext_ctx=self.ext_ctx,
         )
         self.tasks = TaskManager()
         self.skills = SkillCatalog(cwd, roots=skills_dirs)
+        self.vfs = RioVfs(
+            cwd,
+            self.mcp_client,
+            self.cmd_manager,
+            skills=self.skills,
+            inbox=self.inbox,
+            extensions=self.extensions,
+            ext_ctx=self.ext_ctx,
+        )
         self.async_tasks = async_tasks
         if self.extensions is not None and self.ext_ctx is not None:
             self.extensions.dispatch_session_start(
@@ -189,31 +197,28 @@ class Server:
         elif method == "tools/call":
             result = self._call(params)
         elif method == "tasks/get":
-            task_id = params.get("taskId")
-            if not isinstance(task_id, str) or not task_id:
+            task_id = _require_str(params, "taskId")
+            if task_id is None:
                 return _error(rid, -32602, "taskId must be a nonempty string")
             found = self.tasks.get(task_id)
             if found is None:
                 return _error(rid, -32602, f"Unknown task: {task_id}")
             result = found
         elif method == "tasks/cancel":
-            task_id = params.get("taskId")
-            if not isinstance(task_id, str) or not task_id:
+            task_id = _require_str(params, "taskId")
+            if task_id is None:
                 return _error(rid, -32602, "taskId must be a nonempty string")
             if not self.tasks.cancel(task_id):
                 return _error(rid, -32602, f"Unknown task: {task_id}")
             result = {"resultType": "complete"}
         elif method == "tasks/update":
-            task_id = params.get("taskId")
-            if not isinstance(task_id, str) or not self.tasks.is_input_required(task_id):
-                return _error(rid, -32602, "Task is not waiting for input")
-            result = {"resultType": "complete"}
+            return _error(rid, -32602, "Task is not waiting for input")
         elif method == "skills/list":
             cursor = params.get("cursor")
             result = self.skills.list_skills(cursor=cursor if isinstance(cursor, str) else None)
         elif method == "skills/get":
-            uri = params.get("uri")
-            if not isinstance(uri, str) or not uri:
+            uri = _require_str(params, "uri")
+            if uri is None:
                 return _error(rid, -32602, "uri must be a nonempty string")
             skill = self.skills.get_skill(uri)
             if skill is None:
@@ -222,16 +227,16 @@ class Server:
         elif method == "resources/list":
             result = {"resources": self.skills.list_resources()}
         elif method == "resources/read":
-            uri = params.get("uri")
-            if not isinstance(uri, str) or not uri:
+            uri = _require_str(params, "uri")
+            if uri is None:
                 return _error(rid, -32602, "uri must be a nonempty string")
             resource = self.skills.read_resource(uri)
             if resource is None:
                 return _error(rid, -32602, f"Unknown resource: {uri}")
             result = resource
         elif method == "resources/directory/read":
-            uri = params.get("uri")
-            if not isinstance(uri, str) or not uri:
+            uri = _require_str(params, "uri")
+            if uri is None:
                 return _error(rid, -32602, "uri must be a nonempty string")
             listing = self.skills.read_directory(uri)
             if listing is None:
@@ -266,6 +271,18 @@ class Server:
             kept.append(event.model_copy(update={"body": processed.body}))
         return kept
 
+    def _finish_tool_call(self, tool_call_id: str, text: str, error: bool) -> dict[str, Any]:
+        self._emit(
+            {
+                "sessionUpdate": "tool_call_update",
+                "toolCallId": tool_call_id,
+                "status": "failed" if error else "completed",
+                "content": [{"type": "content", "content": {"type": "text", "text": text}}],
+                "rawOutput": {"text": text, "isError": error},
+            }
+        )
+        return {"content": [{"type": "text", "text": text}], "isError": error}
+
     def _run_direct_extension_tool(self, name: str, args: Any) -> dict[str, Any]:
         assert self.extensions is not None and self.ext_ctx is not None
         tool_call_id = f"rio-ext-{self._instance_id}-{uuid.uuid4().hex[:6]}"
@@ -287,16 +304,7 @@ class Server:
         except Exception as exc:
             text = str(exc)
             error = True
-        self._emit(
-            {
-                "sessionUpdate": "tool_call_update",
-                "toolCallId": tool_call_id,
-                "status": "failed" if error else "completed",
-                "content": [{"type": "content", "content": {"type": "text", "text": text}}],
-                "rawOutput": {"text": text, "isError": error},
-            }
-        )
-        return {"content": [{"type": "text", "text": text}], "isError": error}
+        return self._finish_tool_call(tool_call_id, text, error)
 
     def _run_tool(self, name: Any, args: Any) -> dict[str, Any]:
         if name != "python":
@@ -309,7 +317,6 @@ class Server:
             ):
                 return self._run_direct_extension_tool(name, args)
             tool_call_id = f"rio-err-{self._instance_id}-{uuid.uuid4().hex[:6]}"
-            text = f"unknown tool {name}"
             self._emit(
                 {
                     "sessionUpdate": "tool_call",
@@ -319,20 +326,11 @@ class Server:
                     "status": "in_progress",
                 }
             )
-            self._emit(
-                {
-                    "sessionUpdate": "tool_call_update",
-                    "toolCallId": tool_call_id,
-                    "status": "failed",
-                    "content": [{"type": "content", "content": {"type": "text", "text": text}}],
-                    "rawOutput": {"text": text, "isError": True},
-                }
-            )
-            return {"content": [{"type": "text", "text": text}], "isError": True}
+            return self._finish_tool_call(tool_call_id, f"unknown tool {name}", True)
         with self._call_lock:
             self.calls += 1
             call_num = self.calls
-            self.out.mkdir(parents=True, exist_ok=True)
+            ensure_private_dir(self.out)
         call_args: dict[str, Any] = dict(args) if isinstance(args, dict) else {}
         tool_call_id = f"rio-py-{self._instance_id}-{call_num:04d}"
         self._emit(
@@ -374,11 +372,7 @@ class Server:
                 call_args,
                 self.cwd,
                 self.out / f"{call_num:04d}.txt",
-                mcp_client=self.mcp_client,
-                cmd_manager=self.cmd_manager,
-                inbox=self.inbox,
-                extensions=self.extensions,
-                ext_ctx=self.ext_ctx,
+                vfs=self.vfs,
             )
             if self.extensions is not None and self.ext_ctx is not None:
                 after = self.extensions.dispatch_after_python(
@@ -400,16 +394,7 @@ class Server:
                 text = "\n".join([*lines[:-1], notice, lines[-1]])
             else:
                 text = f"{text}\n{notice}" if text else notice
-        self._emit(
-            {
-                "sessionUpdate": "tool_call_update",
-                "toolCallId": tool_call_id,
-                "status": "failed" if error else "completed",
-                "content": [{"type": "content", "content": {"type": "text", "text": text}}],
-                "rawOutput": {"text": text, "isError": error},
-            }
-        )
-        return {"content": [{"type": "text", "text": text}], "isError": error}
+        return self._finish_tool_call(tool_call_id, text, error)
 
     def _call(self, params: dict[str, Any]) -> dict[str, Any]:
         name, args = params.get("name"), params.get("arguments") or {}
@@ -435,6 +420,11 @@ class Server:
         self.cmd_manager.close()
         self.mcp_client.close()
         self.inbox.close()
+
+
+def _require_str(params: dict[str, Any], key: str) -> str | None:
+    value = params.get(key)
+    return value if isinstance(value, str) and value else None
 
 
 def _error(request_id: Any, code: int, message: str) -> dict[str, Any]:

@@ -11,11 +11,12 @@ import uuid
 from collections.abc import Sequence
 from contextlib import suppress
 from pathlib import Path
-from typing import Any
+from typing import Any, NoReturn, get_args
 
 from rio import acp, mcp
 from rio._util import ensure_private_dir, stage_launch_files
-from rio.agents import AGENTS, Launch, Run, resolve_launch
+from rio.acp_broker import emit_session_event, fetch_session_servers
+from rio.agents import AGENTS, THINKING_LABELS, Launch, Run, resolve_launch, validate_agent_thinking
 from rio.cli import status
 from rio.extensions.runtime import ExtensionRuntime, discover_extension_paths
 from rio.extensions.types import (
@@ -33,7 +34,7 @@ from rio.inbox import (
     resolve_run_by_cwd,
     send_steering,
 )
-from rio.mcp_client import emit_session_event, fetch_session_servers, load_servers
+from rio.mcp_client import load_servers
 from rio.snapshots import (
     SnapshotConflictError,
     SnapshotError,
@@ -78,27 +79,42 @@ def _extract_extension_flags(
     return values
 
 
+def _die(message: object, code: int = 1) -> NoReturn:
+    print(f"rio: error: {message}", file=sys.stderr)
+    raise SystemExit(code) from None
+
+
+def _resolve_cwd(raw: Path | None) -> Path:
+    cwd = (raw or Path.cwd()).resolve()
+    if not cwd.is_dir():
+        _die(f"Working directory does not exist: {cwd}")
+    return cwd
+
+
+def _add_extension_arg(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "-e",
+        "--extension",
+        dest="extensions",
+        action="append",
+        type=Path,
+        default=[],
+        help="Load a Rio extension file or package directory (repeatable).",
+    )
+
+
 def _prescan_extensions(argv: Sequence[str]) -> list[Path]:
-    found: list[Path] = []
-    i = 0
-    while i < len(argv):
-        token = argv[i]
-        if token == "--":
-            break
-        if token in ("-e", "--extension") and i + 1 < len(argv):
-            found.append(Path(argv[i + 1]))
-            i += 2
-            continue
-        if token.startswith("--extension="):
-            found.append(Path(token.split("=", 1)[1]))
-        i += 1
-    return found
+    pre = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
+    _add_extension_arg(pre)
+    ns, _ = pre.parse_known_args(list(argv))
+    return list(ns.extensions)
 
 
 def build_parser(
     *, extra_flags: Sequence[FlagDefinition] = ()
 ) -> argparse.ArgumentParser:
     """Build Rio's command-line parser."""
+    thinking_choices = tuple(THINKING_LABELS)
     parser = argparse.ArgumentParser(
         prog="rio",
         description="Run coding tasks with an agent CLI and Rio's Small Python codemode tool.",
@@ -118,7 +134,7 @@ def build_parser(
     run_parser.add_argument(
         "-t",
         "--thinking",
-        choices=("low", "medium", "high", "xhigh", "max"),
+        choices=thinking_choices,
         help="Reasoning effort level, passed to the agent CLI.",
     )
     run_parser.add_argument("--cwd", type=Path, help="Working directory.")
@@ -127,15 +143,7 @@ def build_parser(
         action="store_true",
         help="Capture a git-safe workspace snapshot before running for conflict-checked rollback.",
     )
-    run_parser.add_argument(
-        "-e",
-        "--extension",
-        dest="extensions",
-        action="append",
-        type=Path,
-        default=[],
-        help="Load a Rio extension file or package directory (repeatable).",
-    )
+    _add_extension_arg(run_parser)
     _add_extension_flags(run_parser, extra_flags)
     run_parser.set_defaults(handler=_run, parser=run_parser)
 
@@ -151,15 +159,7 @@ def build_parser(
         type=Path,
         help="Optional private Unix socket serving session MCP servers.",
     )
-    mcp_parser.add_argument(
-        "-e",
-        "--extension",
-        dest="extensions",
-        action="append",
-        type=Path,
-        default=[],
-        help="Load a Rio extension file or package directory (repeatable).",
-    )
+    _add_extension_arg(mcp_parser)
     mcp_parser.set_defaults(handler=_mcp)
 
     acp_parser = commands.add_parser(
@@ -174,18 +174,10 @@ def build_parser(
     acp_parser.add_argument(
         "-t",
         "--thinking",
-        choices=("low", "medium", "high", "xhigh", "max"),
+        choices=thinking_choices,
         help="Default reasoning effort level for new ACP sessions.",
     )
-    acp_parser.add_argument(
-        "-e",
-        "--extension",
-        dest="extensions",
-        action="append",
-        type=Path,
-        default=[],
-        help="Load a Rio extension file or package directory (repeatable).",
-    )
+    _add_extension_arg(acp_parser)
     acp_parser.set_defaults(handler=_acp)
 
     ext_parser = commands.add_parser(
@@ -196,15 +188,7 @@ def build_parser(
     ext_sub = ext_parser.add_subparsers(title="actions", metavar="ACTION", required=True)
 
     ext_list = ext_sub.add_parser("list", help="list loaded extensions and capabilities")
-    ext_list.add_argument(
-        "-e",
-        "--extension",
-        dest="extensions",
-        action="append",
-        type=Path,
-        default=[],
-        help="Load an additional extension file or package directory (repeatable).",
-    )
+    _add_extension_arg(ext_list)
     ext_list.set_defaults(handler=_ext_list)
 
     ext_run = ext_sub.add_parser("run", help="run an extension-registered workflow command")
@@ -215,15 +199,7 @@ def build_parser(
         "-a", "--agent", choices=list(AGENTS), default="claude", help="Default agent CLI."
     )
     ext_run.add_argument("-m", "--model", help="Default model name.")
-    ext_run.add_argument(
-        "-e",
-        "--extension",
-        dest="extensions",
-        action="append",
-        type=Path,
-        default=[],
-        help="Load an additional extension file or package directory (repeatable).",
-    )
+    _add_extension_arg(ext_run)
     _add_extension_flags(ext_run, extra_flags)
     ext_run.set_defaults(handler=_ext_run)
 
@@ -269,19 +245,19 @@ def build_parser(
     )
     steer_parser.add_argument(
         "--source",
-        choices=("human", "agent", "system"),
+        choices=tuple(s for s in get_args(EventSource) if s != "mcp"),
         default="human",
         help="Event source (default: human).",
     )
     steer_parser.add_argument(
         "--kind",
-        choices=("steer", "notify"),
+        choices=tuple(k for k in get_args(EventKind) if k != "mcp_notification"),
         default="steer",
         help="Event kind (default: steer).",
     )
     steer_parser.add_argument(
         "--priority",
-        choices=("normal", "high", "interrupt"),
+        choices=tuple(get_args(EventPriority)),
         default="high",
         help="Event priority (default: high).",
     )
@@ -309,8 +285,7 @@ def app(argv: Sequence[str] | None = None) -> None:
         try:
             preloaded_runtime, preloaded_paths = _load_runtime(_prescan_extensions(raw_argv[1:]))
         except ExtensionError as exc:
-            print(f"rio: error: {exc}", file=sys.stderr)
-            raise SystemExit(1) from None
+            _die(exc)
     extra_flags = preloaded_runtime.flags() if preloaded_runtime is not None else []
     parser = build_parser(extra_flags=extra_flags)
     args = parser.parse_args(raw_argv)
@@ -417,10 +392,11 @@ def _run(args: argparse.Namespace) -> None:
     task = _resolve_task(args.task)
     if not task:
         args.parser.error("a task or Markdown task file is required")
-    cwd = (args.cwd or Path.cwd()).resolve()
-    if not cwd.is_dir():
-        print(f"rio: error: Working directory does not exist: {cwd}", file=sys.stderr)
-        raise SystemExit(1)
+    try:
+        validate_agent_thinking(args.agent, args.thinking)
+    except ValueError as exc:
+        _die(exc)
+    cwd = _resolve_cwd(args.cwd)
     runtime: ExtensionRuntime | None = getattr(args, "_ext_runtime", None)
     ext_paths: list[Path] = getattr(args, "_ext_paths", [])
     flag_values = _extract_extension_flags(args, runtime) if runtime is not None else {}
@@ -442,8 +418,7 @@ def _run(args: argparse.Namespace) -> None:
         raise SystemExit(130) from None
     except (ExtensionBlockedError, ExtensionError, SnapshotError, ValueError, OSError) as exc:
         status.report("error")
-        print(f"rio: error: {exc}", file=sys.stderr)
-        raise SystemExit(1) from None
+        _die(exc)
     status.report("done" if result.returncode == 0 else "error")
     print(f"Run: {result.run_dir}", file=sys.stderr)
     if result.snapshot_id is not None:
@@ -490,8 +465,7 @@ def _mcp(args: argparse.Namespace) -> None:
                     }
                 )
     except (ExtensionError, ValueError) as exc:
-        print(f"rio: error: {exc}", file=sys.stderr)
-        raise SystemExit(1) from None
+        _die(exc)
 
     def _emit(event: dict[str, Any]) -> None:
         if sock_path is not None:
@@ -510,27 +484,21 @@ def _mcp(args: argparse.Namespace) -> None:
 
 def _acp(args: argparse.Namespace) -> None:
     try:
+        validate_agent_thinking(args.agent, args.thinking)
         code = acp.serve(
             agent=args.agent,
             model=args.model,
             thinking=args.thinking,
             extensions=args.extensions,
         )
-    except ExtensionError as exc:
-        print(f"rio: error: {exc}", file=sys.stderr)
-        raise SystemExit(1) from None
+    except (ExtensionError, ValueError) as exc:
+        _die(exc)
     if code:
         raise SystemExit(code)
 
 
 def _ext_list(args: argparse.Namespace) -> None:
-    runtime: ExtensionRuntime | None = getattr(args, "_ext_runtime", None)
-    if runtime is None:
-        try:
-            runtime, _paths = _load_runtime(args.extensions)
-        except ExtensionError as exc:
-            print(f"rio: error: {exc}", file=sys.stderr)
-            raise SystemExit(1) from None
+    runtime: ExtensionRuntime = args._ext_runtime
     loaded = runtime.loaded_extensions()
     if not loaded:
         print("(no extensions loaded)")
@@ -562,15 +530,9 @@ def _ext_list(args: argparse.Namespace) -> None:
 
 
 def _ext_run(args: argparse.Namespace) -> None:
-    cwd = _snapshot_cwd(args.cwd)
-    runtime: ExtensionRuntime | None = getattr(args, "_ext_runtime", None)
+    cwd = _resolve_cwd(args.cwd)
+    runtime: ExtensionRuntime = args._ext_runtime
     ext_paths: list[Path] = getattr(args, "_ext_paths", [])
-    if runtime is None:
-        try:
-            runtime, ext_paths = _load_runtime(args.extensions)
-        except ExtensionError as exc:
-            print(f"rio: error: {exc}", file=sys.stderr)
-            raise SystemExit(1) from None
     flag_values = _extract_extension_flags(args, runtime)
     ensure_private_dir(runs_dir())
     home = ensure_private_dir(runs_dir() / uuid.uuid4().hex)
@@ -607,32 +569,22 @@ def _ext_run(args: argparse.Namespace) -> None:
     try:
         code = runtime.run_command(args.command, list(args.cmd_args), ctx)
     except (ExtensionBlockedError, ExtensionError, ValueError, OSError) as exc:
-        print(f"rio: error: {exc}", file=sys.stderr)
-        raise SystemExit(1) from None
+        _die(exc)
     if code:
         raise SystemExit(code)
 
 
-def _snapshot_cwd(raw: Path | None) -> Path:
-    cwd = (raw or Path.cwd()).resolve()
-    if not cwd.is_dir():
-        print(f"rio: error: Working directory does not exist: {cwd}", file=sys.stderr)
-        raise SystemExit(1)
-    return cwd
-
-
 def _snapshot_create(args: argparse.Namespace) -> None:
-    cwd = _snapshot_cwd(args.cwd)
+    cwd = _resolve_cwd(args.cwd)
     try:
         record = SnapshotStore(cwd).create(label=args.label)
     except SnapshotError as exc:
-        print(f"rio: error: {exc}", file=sys.stderr)
-        raise SystemExit(1) from None
+        _die(exc)
     print(record.snapshot_id)
 
 
 def _snapshot_list(args: argparse.Namespace) -> None:
-    cwd = _snapshot_cwd(args.cwd)
+    cwd = _resolve_cwd(args.cwd)
     records = SnapshotStore(cwd).list()
     if not records:
         print("(no snapshots)")
@@ -643,12 +595,11 @@ def _snapshot_list(args: argparse.Namespace) -> None:
 
 
 def _snapshot_restore(args: argparse.Namespace) -> None:
-    cwd = _snapshot_cwd(args.cwd)
+    cwd = _resolve_cwd(args.cwd)
     try:
         result = SnapshotStore(cwd).restore(args.snapshot_id, force=args.force)
     except (SnapshotConflictError, SnapshotError) as exc:
-        print(f"rio: error: {exc}", file=sys.stderr)
-        raise SystemExit(1) from None
+        _die(exc)
     print(
         f"Restored {result.snapshot_id} "
         f"({len(result.restored)} updated, {len(result.removed)} removed)"
@@ -670,11 +621,10 @@ def _steer(args: argparse.Namespace) -> None:
         args.parser.error("a steering message is required (or pass --list)")
     target_id: str | None = args.run_id
     if not target_id:
-        cwd = _snapshot_cwd(args.cwd)
+        cwd = _resolve_cwd(args.cwd)
         found = resolve_run_by_cwd(root, cwd)
         if found is None:
-            print(f"rio: error: No active Rio run found for {cwd}", file=sys.stderr)
-            raise SystemExit(1)
+            _die(f"No active Rio run found for {cwd}")
         target_id = found.run_id
     source: EventSource = args.source
     kind: EventKind = args.kind
@@ -690,8 +640,7 @@ def _steer(args: argparse.Namespace) -> None:
             priority=priority,
         )
     except (ValueError, FileNotFoundError, OSError) as exc:
-        print(f"rio: error: {exc}", file=sys.stderr)
-        raise SystemExit(1) from None
+        _die(exc)
     print(f"Steered {target_id}")
 
 

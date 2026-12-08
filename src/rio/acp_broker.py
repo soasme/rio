@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import hmac
 import json
+import logging
 import os
 import secrets
 import shutil
@@ -15,9 +16,12 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from rio.mcp_client import McpServerConfig
+from rio.mcp_client import McpServerConfig, _parse_servers_dict
+
+log = logging.getLogger(__name__)
 
 MAX_BROKER_REQUEST_BYTES = 256 * 1024
+SOCKET_TIMEOUT_S = 5.0
 _TOOL_KINDS = frozenset(
     {
         "read",
@@ -94,7 +98,7 @@ def _sanitize_tool_event(raw: Any) -> dict[str, Any] | None:
     return clean
 
 
-class _McpSocketBroker:
+class McpSocketBroker:
     """In-memory ``0600`` Unix socket serving session MCP specs and receiving tool events."""
 
     def __init__(
@@ -130,6 +134,27 @@ class _McpSocketBroker:
     def set_on_event(self, callback: Callable[[dict[str, Any]], None] | None) -> None:
         self._on_event = callback
 
+    def _handle_request(self, msg: Any) -> bytes:
+        provided = msg.get("token") if isinstance(msg, dict) else None
+        if not isinstance(provided, str) or not hmac.compare_digest(provided, self.token):
+            return b'{"error":"unauthorized"}\n'
+        action = msg.get("action", "get_servers") if isinstance(msg, dict) else None
+        if action == "get_servers":
+            return self._payload_bytes
+        if action == "event":
+            raw_event = msg.get("event") if isinstance(msg, dict) else None
+            clean = _sanitize_tool_event(raw_event)
+            if clean is None:
+                return b'{"error":"invalid event"}\n'
+            cb = self._on_event
+            if cb is not None:
+                try:
+                    cb(clean)
+                except Exception:
+                    log.debug("ACP broker event callback failed", exc_info=True)
+            return b'{"ok":true}\n'
+        return b'{"error":"unknown action"}\n'
+
     def _serve(self) -> None:
         while not self._stop.is_set():
             try:
@@ -148,34 +173,11 @@ class _McpSocketBroker:
                             break
                         raw += chunk
                     msg = json.loads(raw.decode("utf-8"))
-                    provided = msg.get("token") if isinstance(msg, dict) else None
                 except (OSError, UnicodeDecodeError, ValueError):
                     msg = None
-                    provided = None
-                if not isinstance(provided, str) or not hmac.compare_digest(provided, self.token):
-                    with contextlib.suppress(OSError):
-                        conn.sendall(b'{"error":"unauthorized"}\n')
-                    continue
-                action = msg.get("action", "get_servers") if isinstance(msg, dict) else None
-                if action == "get_servers":
-                    with contextlib.suppress(OSError):
-                        conn.sendall(self._payload_bytes)
-                elif action == "event":
-                    raw_event = msg.get("event") if isinstance(msg, dict) else None
-                    clean = _sanitize_tool_event(raw_event)
-                    if clean is None:
-                        with contextlib.suppress(OSError):
-                            conn.sendall(b'{"error":"invalid event"}\n')
-                        continue
-                    cb = self._on_event
-                    if cb is not None:
-                        with contextlib.suppress(Exception):
-                            cb(clean)
-                    with contextlib.suppress(OSError):
-                        conn.sendall(b'{"ok":true}\n')
-                else:
-                    with contextlib.suppress(OSError):
-                        conn.sendall(b'{"error":"unknown action"}\n')
+                reply = self._handle_request(msg)
+                with contextlib.suppress(OSError):
+                    conn.sendall(reply)
 
     def close(self) -> None:
         self._stop.set()
@@ -183,3 +185,53 @@ class _McpSocketBroker:
             self._sock.close()
         self._thread.join(timeout=2)
         shutil.rmtree(self._dir, ignore_errors=True)
+
+
+_McpSocketBroker = McpSocketBroker
+
+
+def _broker_request(sock_path: Path, payload: dict[str, Any], *, timeout_s: float) -> Any:
+    raw_req = (json.dumps(payload, ensure_ascii=False) + "\n").encode("utf-8")
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
+        conn.settimeout(timeout_s)
+        conn.connect(str(sock_path))
+        conn.sendall(raw_req)
+        conn.shutdown(socket.SHUT_WR)
+        chunks: list[bytes] = []
+        total = 0
+        while chunk := conn.recv(65536):
+            total += len(chunk)
+            if total > MAX_BROKER_REQUEST_BYTES:
+                raise OSError("Broker response exceeds size limit")
+            chunks.append(chunk)
+    return json.loads(b"".join(chunks).decode("utf-8"))
+
+
+def fetch_session_servers(sock_path: Path, token: str) -> dict[str, McpServerConfig]:
+    """Fetch per-session ACP MCP servers from a private token-authenticated Unix socket."""
+    if not token:
+        raise ValueError("Missing RIO_MCP_SOCKET_TOKEN for --mcp-socket")
+    try:
+        raw = _broker_request(
+            sock_path, {"token": token, "action": "get_servers"}, timeout_s=SOCKET_TIMEOUT_S
+        )
+    except OSError:
+        raise ValueError("Cannot fetch session MCP configuration from socket") from None
+    except (UnicodeDecodeError, ValueError):
+        raise ValueError("Invalid session MCP payload from socket") from None
+    if isinstance(raw, dict) and raw.get("error"):
+        raise ValueError(str(raw["error"]))
+    return _parse_servers_dict(raw, literal=True, source="session socket")
+
+
+def emit_session_event(sock_path: Path, token: str, event: dict[str, Any]) -> bool:
+    """Send a best-effort ACP tool update event to the authenticated session broker socket."""
+    if not token:
+        return False
+    try:
+        data = _broker_request(
+            sock_path, {"token": token, "action": "event", "event": event}, timeout_s=1.0
+        )
+        return isinstance(data, dict) and data.get("ok") is True
+    except (OSError, UnicodeDecodeError, ValueError):
+        return False

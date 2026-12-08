@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import logging
 import os
 import queue
 import select
@@ -31,7 +32,7 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 from rio._util import ensure_private_dir, kill_process_group, stage_launch_files
-from rio.acp_broker import _McpSocketBroker as _McpSocketBroker
+from rio.acp_broker import McpSocketBroker as _McpSocketBroker
 from rio.agents import (
     AGENT_SPECS,
     AGENTS,
@@ -42,6 +43,7 @@ from rio.agents import (
     load_agent_models,
     resolve_executable,
     resolve_launch,
+    validate_agent_thinking,
 )
 from rio.extensions.runtime import ExtensionRuntime, discover_extension_paths
 from rio.extensions.types import ExtensionBlockedError, ExtensionContext
@@ -56,10 +58,26 @@ from rio.mcp_client import (
 from rio.snapshots import SnapshotError, SnapshotStore, load_snapshots_enabled
 from rio.version import current_version
 
+log = logging.getLogger(__name__)
+
 PROTOCOL_VERSION = 1
 MAX_BYTES = 16 * 1024 * 1024
 MAX_SESSIONS = 64
 MAX_MCP_SERVERS = 64
+
+
+def _rpc_error(code: int, message: str, rid: Any = None) -> dict[str, Any]:
+    return {"jsonrpc": "2.0", "id": rid, "error": {"code": code, "message": message}}
+
+
+def _agent_entries(id_key: str) -> list[dict[str, Any]]:
+    search_path = fallback_path(os.environ.get("PATH"))
+    entries: list[dict[str, Any]] = []
+    for name, spec in AGENT_SPECS.items():
+        installed = resolve_executable(name, path=search_path) is not None
+        desc = spec.description if installed else f"{spec.description} (not found on PATH)"
+        entries.append({id_key: name, "name": spec.label, "description": desc})
+    return entries
 
 
 class RpcError(Exception):
@@ -321,19 +339,12 @@ class _Session:
 
     def mode_state(self) -> dict[str, Any]:
         """Build ACP ``SessionModeState`` listing available agent CLIs."""
-        search_path = fallback_path(os.environ.get("PATH"))
         with self.lock:
             current_agent = self.config.agent
-        modes: list[dict[str, Any]] = []
-        for name, spec in AGENT_SPECS.items():
-            installed = resolve_executable(name, path=search_path) is not None
-            desc = spec.description if installed else f"{spec.description} (not found on PATH)"
-            modes.append({"id": name, "name": spec.label, "description": desc})
-        return {"currentModeId": current_agent, "availableModes": modes}
+        return {"currentModeId": current_agent, "availableModes": _agent_entries("id")}
 
     def config_options(self) -> list[dict[str, Any]]:
         """Build ACP v1 ``configOptions`` for agent, model, thinking, snapshots, and extensions."""
-        search_path = fallback_path(os.environ.get("PATH"))
         with self.lock:
             agent = self.config.agent
             model = self.config.model
@@ -341,11 +352,7 @@ class _Session:
             snapshots = self.snapshots_enabled
             ext_flags = dict(self.config.extension_flags)
 
-        agent_opts: list[dict[str, Any]] = []
-        for name, spec in AGENT_SPECS.items():
-            installed = resolve_executable(name, path=search_path) is not None
-            desc = spec.description if installed else f"{spec.description} (not found on PATH)"
-            agent_opts.append({"value": name, "name": spec.label, "description": desc})
+        agent_opts = _agent_entries("value")
 
         model_ids = self._models_for(agent)
         if model and model not in model_ids:
@@ -452,18 +459,19 @@ class _Session:
                     raise RpcError(-32602, "model must be a valid non-whitespace model identifier.")
                 self.config.model = None if value == "default" else value
             elif config_id == "thought_level":
-                levels = AGENT_SPECS[self.config.agent].thinking_levels
-                if not levels:
+                if not isinstance(value, str):
+                    raise RpcError(-32602, "thought_level must be a string.")
+                target = None if value == "default" else value
+                if target is None and not AGENT_SPECS[self.config.agent].thinking_levels:
                     raise RpcError(
                         -32602,
                         f"{AGENT_SPECS[self.config.agent].label} does not support thought_level.",
                     )
-                if not isinstance(value, str) or (value != "default" and value not in levels):
-                    raise RpcError(
-                        -32602,
-                        f"thought_level must be 'default' or one of {levels}.",
-                    )
-                self.config.thinking = None if value == "default" else value
+                try:
+                    validate_agent_thinking(self.config.agent, target)
+                except ValueError as exc:
+                    raise RpcError(-32602, str(exc)) from None
+                self.config.thinking = target
             elif config_id == "snapshots":
                 if not isinstance(value, bool):
                     raise RpcError(-32602, "snapshots must be a boolean.")
@@ -477,7 +485,6 @@ class _Session:
                 if not isinstance(value, bool):
                     raise RpcError(-32602, f"{config_id} must be a boolean.")
                 self.config.extension_flags[flag_name] = value
-                self.extensions.set_flag_values({flag_name: value})
             else:
                 raise RpcError(-32602, f"Unknown configId: {config_id!r}.")
             new_agent = self.config.agent
@@ -545,6 +552,7 @@ class _Session:
                     mode="acp",
                     runtime=self.extensions,
                     snapshots_root=self.snapshots_root,
+                    flag_overrides=turn_ext_flags,
                 )
                 if self.extensions is not None
                 else None
@@ -615,6 +623,7 @@ class _Session:
                     reply = {"result": {"stopReason": "end_turn"}}
                     break
             except Exception:
+                log.debug("ACP prompt worker failed", exc_info=True)
                 reply = {"error": {"code": -32603, "message": "Rio could not complete the turn."}}
             finally:
                 if snap_store is not None and snap_id is not None:
@@ -684,18 +693,19 @@ class Server:
             self.write({"jsonrpc": "2.0", "id": rid, **reply})
             self.pending.discard(rid)
 
+    def _require_session(self, params: dict[str, Any]) -> tuple[str, _Session]:
+        sid = _require_string(params, "sessionId")
+        session = self.sessions.get(sid)
+        if session is None:
+            raise RpcError(-32602, f"Unknown session: {sid}.")
+        return sid, session
+
     def receive(self, raw: bytes) -> None:
         """Process one newline-delimited JSON-RPC frame."""
         try:
             msg = json.loads(raw.decode("utf-8"))
         except (ValueError, UnicodeDecodeError):
-            self.write(
-                {
-                    "jsonrpc": "2.0",
-                    "id": None,
-                    "error": {"code": -32700, "message": "Parse error"},
-                }
-            )
+            self.write(_rpc_error(-32700, "Parse error"))
             return
         if (
             not isinstance(msg, dict)
@@ -703,13 +713,7 @@ class Server:
             or not isinstance(msg.get("method"), str)
             or ("id" in msg and type(msg["id"]) not in (int, str, type(None)))
         ):
-            self.write(
-                {
-                    "jsonrpc": "2.0",
-                    "id": None,
-                    "error": {"code": -32600, "message": "Invalid request"},
-                }
-            )
+            self.write(_rpc_error(-32600, "Invalid request"))
             return
         method = msg["method"]
         rid = msg.get("id")
@@ -719,16 +723,7 @@ class Server:
         if not notification:
             with self.lock:
                 if rid in self.pending:
-                    self.write(
-                        {
-                            "jsonrpc": "2.0",
-                            "id": None,
-                            "error": {
-                                "code": -32600,
-                                "message": "Duplicate outstanding request id",
-                            },
-                        }
-                    )
+                    self.write(_rpc_error(-32600, "Duplicate outstanding request id"))
                     return
                 self.pending.add(rid)
         try:
@@ -744,6 +739,7 @@ class Server:
         except ValueError:
             reply = {"error": {"code": -32602, "message": "Invalid session or MCP configuration."}}
         except Exception:
+            log.debug("ACP request %s failed", method, exc_info=True)
             reply = {"error": {"code": -32603, "message": "Rio could not complete the request."}}
         if not notification:
             self.finish(rid, reply)
@@ -774,46 +770,31 @@ class Server:
         if method == "session/new":
             return self._new_session(params)
         if method == "session/set_config_option":
-            sid = _require_string(params, "sessionId")
-            session = self.sessions.get(sid)
-            if session is None:
-                raise RpcError(-32602, f"Unknown session: {sid}.")
+            _, session = self._require_session(params)
             config_id = _require_string(params, "configId")
             if "value" not in params:
                 raise RpcError(-32602, "value is required.")
-            updated = session.set_config_option(config_id, params["value"])
-            return {"configOptions": updated}
+            return {"configOptions": session.set_config_option(config_id, params["value"])}
         if method == "session/set_mode":
-            sid = _require_string(params, "sessionId")
-            session = self.sessions.get(sid)
-            if session is None:
-                raise RpcError(-32602, f"Unknown session: {sid}.")
-            mode_id = _require_string(params, "modeId")
-            session.set_mode(mode_id)
+            _, session = self._require_session(params)
+            session.set_mode(_require_string(params, "modeId"))
             return {}
         if method == "session/prompt":
-            sid = _require_string(params, "sessionId")
-            session = self.sessions.get(sid)
-            if session is None:
-                raise RpcError(-32602, f"Unknown session: {sid}.")
-            text = parse_prompt(params.get("prompt"))
-            session.prompt(rid, text, self.finish)
+            _, session = self._require_session(params)
+            session.prompt(rid, parse_prompt(params.get("prompt")), self.finish)
             return {}
         if method == "session/cancel":
             sid = _require_string(params, "sessionId")
-            session = self.sessions.get(sid)
-            if session is not None:
-                session.cancel()
+            target = self.sessions.get(sid)
+            if target is not None:
+                target.cancel()
             return {}
         if method in ("rio/steer", "session/steer"):
             return self._steer_session(params)
         raise RpcError(-32601, f"Method not found: {method}.")
 
     def _steer_session(self, params: dict[str, Any]) -> dict[str, Any]:
-        sid = _require_string(params, "sessionId")
-        session = self.sessions.get(sid)
-        if session is None:
-            raise RpcError(-32602, f"Unknown session: {sid}.")
+        sid, session = self._require_session(params)
         try:
             payload = parse_steer_params(params)
         except ValueError as exc:
@@ -982,13 +963,7 @@ def serve(
             if len(buffer) > MAX_BYTES:
                 raise RpcError(-32600, "ACP message exceeds 16 MiB.")
     except RpcError as exc:
-        wire.send(
-            {
-                "jsonrpc": "2.0",
-                "id": None,
-                "error": {"code": exc.code, "message": exc.message},
-            }
-        )
+        wire.send(_rpc_error(exc.code, exc.message))
     except (KeyboardInterrupt, BrokenPipeError):
         pass
     finally:

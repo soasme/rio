@@ -15,14 +15,11 @@ import json
 import subprocess
 from contextlib import suppress
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from rio._util import kill_process_group, load_user_config
-
-if TYPE_CHECKING:
-    from rio.extensions.runtime import ExtensionAPI
 
 HookEvent = Literal["pre_cmd", "post_cmd", "pre_mcp", "post_mcp"]
 PreHookEvent = Literal["pre_cmd", "pre_mcp"]
@@ -136,7 +133,7 @@ class HookRunner:
                 stdout, stderr = proc.communicate(stdin_text, timeout=self.config.timeout_s)
             except subprocess.TimeoutExpired:
                 kill_process_group(proc)
-                with suppress(OSError, ValueError):
+                with suppress(subprocess.TimeoutExpired, OSError, ValueError):
                     proc.communicate(timeout=2)
                 if blocking:
                     return HookOutcome(
@@ -165,53 +162,3 @@ class HookRunner:
         outcome = self.run(event, payload, cwd=cwd)
         if not outcome.allowed:
             raise HookBlockedError(f"Hook {event} blocked: {outcome.reason}")
-
-    def has_hooks(self) -> bool:
-        return bool(
-            self.config.pre_cmd
-            or self.config.post_cmd
-            or self.config.pre_mcp
-            or self.config.post_mcp
-        )
-
-
-def register_shell_hooks(rio: ExtensionAPI, runner: HookRunner) -> None:
-    """Register user-configured shell hooks onto an ``ExtensionAPI`` instance."""
-    if runner.config.pre_cmd:
-        rio.on(
-            "before_cmd",
-            lambda ev, ctx: runner.check(
-                "pre_cmd", ev.model_dump(include={"command", "timeout_s"}), cwd=ctx.cwd
-            ),
-        )
-    if runner.config.post_cmd:
-        rio.on(
-            "after_cmd",
-            lambda ev, ctx: _run_void(
-                runner,
-                "post_cmd",
-                ev.model_dump(include={"job_id", "command", "status", "returncode"}),
-                ctx.cwd,
-            ),
-        )
-    if runner.config.pre_mcp:
-        rio.on(
-            "before_mcp",
-            lambda ev, ctx: runner.check(
-                "pre_mcp", ev.model_dump(include={"server", "tool", "arguments"}), cwd=ctx.cwd
-            ),
-        )
-    if runner.config.post_mcp:
-        rio.on(
-            "after_mcp",
-            lambda ev, ctx: _run_void(
-                runner,
-                "post_mcp",
-                ev.model_dump(include={"server", "tool", "arguments", "is_error"}),
-                ctx.cwd,
-            ),
-        )
-
-
-def _run_void(runner: HookRunner, event: HookEvent, payload: dict[str, Any], cwd: Path) -> None:
-    runner.run(event, payload, cwd=cwd)

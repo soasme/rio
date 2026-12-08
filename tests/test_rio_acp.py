@@ -16,8 +16,8 @@ import acp as acp_sdk
 from acp import schema as acp_schema
 
 from rio import acp, mcp
+from rio.acp_broker import emit_session_event
 from rio.agents import Launch, Run
-from rio.mcp_client import emit_session_event
 
 
 def _send(server: acp.Server, msg: dict[str, Any]) -> None:

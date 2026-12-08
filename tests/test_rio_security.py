@@ -13,9 +13,9 @@ from typing import Any
 import pytest
 
 from rio import acp, tools
+from rio.acp_broker import fetch_session_servers
 from rio.mcp_client import (
     McpServerConfig,
-    fetch_session_servers,
     load_servers,
     valid_http_header,
     valid_http_url,

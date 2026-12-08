@@ -20,7 +20,7 @@ import json
 import re
 import subprocess
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from contextlib import suppress
 from datetime import UTC, datetime
 from pathlib import Path
@@ -410,6 +410,7 @@ class ExtensionContext:
         inbox: EventInbox | None = None,
         agent_runner: AgentRunner | None = None,
         snapshots_root: Path | None = None,
+        flag_overrides: Mapping[str, bool | str] | None = None,
     ) -> None:
         self.cwd = cwd.resolve()
         self.run_dir = run_dir.resolve()
@@ -419,8 +420,13 @@ class ExtensionContext:
         self._inbox = inbox
         self._agent_runner = agent_runner
         self._snapshots_root = snapshots_root
+        self._flag_overrides: dict[str, bool | str] = (
+            dict(flag_overrides) if flag_overrides is not None else {}
+        )
 
     def get_flag(self, name: str) -> bool | str | None:
+        if name in self._flag_overrides:
+            return self._flag_overrides[name]
         return self._runtime.get_flag(name)
 
     def steer(
@@ -499,7 +505,9 @@ class ExtensionContext:
             return ExecResult(returncode=proc.returncode, stdout=stdout, stderr=stderr)
         except subprocess.TimeoutExpired:
             kill_process_group(proc)
-            stdout, stderr = proc.communicate(timeout=2)
+            stdout, stderr = "", ""
+            with suppress(subprocess.TimeoutExpired, OSError, ValueError):
+                stdout, stderr = proc.communicate(timeout=2)
             return ExecResult(returncode=-9, stdout=stdout, stderr=stderr, timed_out=True)
 
     def create_snapshot(self, label: str = "") -> SnapshotRecord:

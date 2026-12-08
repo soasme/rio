@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import contextvars
 import hashlib
 import importlib.util
+import logging
 import sys
 import threading
 from collections.abc import Callable, Sequence
-from contextlib import suppress
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeVar
 
@@ -55,11 +56,15 @@ from rio.extensions.types import (
     VfsProvider,
     valid_name,
 )
-from rio.hooks import HookBlockedError
 from rio.mcp_client import McpServerConfig, valid_server_name
 
 if TYPE_CHECKING:
     from rio.agents import Run
+
+log = logging.getLogger(__name__)
+_CURRENT_CONTEXT: contextvars.ContextVar[ExtensionContext | None] = contextvars.ContextVar(
+    "rio_ext_context", default=None
+)
 
 SetupFn = Callable[["ExtensionAPI"], None]
 EventHandler = Callable[[Any, ExtensionContext], Any]
@@ -263,10 +268,7 @@ class ExtensionRuntime:
 
     @property
     def active_context(self) -> ExtensionContext | None:
-        return self._active_context
-
-    def bind_context(self, ctx: ExtensionContext | None) -> None:
-        self._active_context = ctx
+        return _CURRENT_CONTEXT.get() or self._active_context
 
     def loaded_extensions(self) -> list[ExtensionInfo]:
         with self._lock:
@@ -485,7 +487,12 @@ class ExtensionRuntime:
     def set_flag_values(self, values: dict[str, bool | str]) -> None:
         with self._lock:
             for key, value in values.items():
-                if key in self._flags:
+                flag = self._flags.get(key)
+                if flag is None:
+                    continue
+                if (flag.flag_type == "bool" and isinstance(value, bool)) or (
+                    flag.flag_type == "str" and isinstance(value, str)
+                ):
                     self._flag_values[key] = value
 
     def get_flag(self, name: str) -> bool | str | None:
@@ -504,9 +511,15 @@ class ExtensionRuntime:
             return list(self._handlers.get(event, ()))
 
     def _dispatch_notify(self, name: EventName, event: Any, ctx: ExtensionContext) -> None:
-        for _ext_name, handler in self._handlers_for(name):
-            with suppress(Exception):
-                handler(event, ctx)
+        tok = _CURRENT_CONTEXT.set(ctx)
+        try:
+            for ext_name, handler in self._handlers_for(name):
+                try:
+                    handler(event, ctx)
+                except Exception:
+                    log.debug("Extension %r %s handler failed", ext_name, name, exc_info=True)
+        finally:
+            _CURRENT_CONTEXT.reset(tok)
 
     def _dispatch_guard(
         self,
@@ -517,25 +530,29 @@ class ExtensionRuntime:
         apply: Callable[[_EventT, _GuardResultT], dict[str, Any]],
     ) -> _EventT:
         current = event.model_copy(deep=True)
-        for ext_name, handler in self._handlers_for(name):
-            try:
-                res = handler(current, ctx)
-            except (ExtensionBlockedError, HookBlockedError):
-                raise
-            except Exception as exc:
-                raise ExtensionBlockedError(
-                    f"Extension {ext_name!r} {name} failed: {exc}"
-                ) from None
-            if res is None:
-                continue
-            parsed = res if isinstance(res, result_cls) else result_cls.model_validate(res)
-            if parsed.block:
-                reason = parsed.reason or f"blocked by extension {ext_name!r}"
-                raise ExtensionBlockedError(f"Extension {name} blocked: {reason}")
-            updates = apply(current, parsed)
-            if updates:
-                current = current.model_copy(update=updates)
-        return current
+        tok = _CURRENT_CONTEXT.set(ctx)
+        try:
+            for ext_name, handler in self._handlers_for(name):
+                try:
+                    res = handler(current, ctx)
+                    if res is None:
+                        continue
+                    parsed = res if isinstance(res, result_cls) else result_cls.model_validate(res)
+                    if parsed.block:
+                        reason = parsed.reason or f"blocked by extension {ext_name!r}"
+                        raise ExtensionBlockedError(f"Extension {name} blocked: {reason}")
+                    updates = apply(current, parsed)
+                    if updates:
+                        current = current.model_copy(update=updates)
+                except ExtensionBlockedError:
+                    raise
+                except Exception as exc:
+                    raise ExtensionBlockedError(
+                        f"Extension {ext_name!r} {name} failed: {exc}"
+                    ) from None
+            return current
+        finally:
+            _CURRENT_CONTEXT.reset(tok)
 
     def _dispatch_transform(
         self,
@@ -546,18 +563,23 @@ class ExtensionRuntime:
         apply: Callable[[_EventT, _ResultT], dict[str, Any]],
     ) -> _EventT:
         current = event.model_copy(deep=True)
-        for _ext_name, handler in self._handlers_for(name):
-            try:
-                res = handler(current, ctx)
-            except Exception:
-                continue
-            if res is None:
-                continue
-            parsed = res if isinstance(res, result_cls) else result_cls.model_validate(res)
-            updates = apply(current, parsed)
-            if updates:
-                current = current.model_copy(update=updates)
-        return current
+        tok = _CURRENT_CONTEXT.set(ctx)
+        try:
+            for ext_name, handler in self._handlers_for(name):
+                try:
+                    res = handler(current, ctx)
+                    if res is None:
+                        continue
+                    parsed = res if isinstance(res, result_cls) else result_cls.model_validate(res)
+                    updates = apply(current, parsed)
+                    if updates:
+                        current = current.model_copy(update=updates)
+                except Exception:
+                    log.debug("Extension %r %s handler failed", ext_name, name, exc_info=True)
+                    continue
+            return current
+        finally:
+            _CURRENT_CONTEXT.reset(tok)
 
     def prepare_run(
         self,
@@ -653,22 +675,29 @@ class ExtensionRuntime:
         max_continuations: int = MAX_CONTINUATIONS,
     ) -> str | None:
         continuation: str | None = None
-        for _ext_name, handler in self._handlers_for("run_end"):
-            try:
-                res = handler(event, ctx)
-            except Exception:
-                continue
-            if res is None:
-                continue
-            parsed = res if isinstance(res, RunEndResult) else RunEndResult.model_validate(res)
-            if (
-                parsed.continue_task
-                and continuation is None
-                and not event.cancelled
-                and event.iteration < max_continuations
-            ):
-                continuation = parsed.continue_task
-        return continuation
+        tok = _CURRENT_CONTEXT.set(ctx)
+        try:
+            for ext_name, handler in self._handlers_for("run_end"):
+                try:
+                    res = handler(event, ctx)
+                    if res is None:
+                        continue
+                    parsed = (
+                        res if isinstance(res, RunEndResult) else RunEndResult.model_validate(res)
+                    )
+                except Exception:
+                    log.debug("Extension %r run_end handler failed", ext_name, exc_info=True)
+                    continue
+                if (
+                    parsed.continue_task
+                    and continuation is None
+                    and not event.cancelled
+                    and event.iteration < max_continuations
+                ):
+                    continuation = parsed.continue_task
+            return continuation
+        finally:
+            _CURRENT_CONTEXT.reset(tok)
 
     def dispatch_session_start(self, event: SessionStartEvent, ctx: ExtensionContext) -> None:
         self._active_context = ctx
@@ -752,18 +781,25 @@ class ExtensionRuntime:
         self, event: InboxHookEvent, ctx: ExtensionContext
     ) -> InboxHookEvent | None:
         current = event.model_copy(deep=True)
-        for _ext_name, handler in self._handlers_for("inbox_event"):
-            try:
-                res = handler(current, ctx)
-            except Exception:
-                continue
-            if res is None:
-                continue
-            parsed = (
-                res if isinstance(res, InboxHookResult) else InboxHookResult.model_validate(res)
-            )
-            if parsed.suppress:
-                return None
-            if parsed.body is not None:
-                current = current.model_copy(update={"body": parsed.body})
-        return current
+        tok = _CURRENT_CONTEXT.set(ctx)
+        try:
+            for ext_name, handler in self._handlers_for("inbox_event"):
+                try:
+                    res = handler(current, ctx)
+                    if res is None:
+                        continue
+                    parsed = (
+                        res
+                        if isinstance(res, InboxHookResult)
+                        else InboxHookResult.model_validate(res)
+                    )
+                except Exception:
+                    log.debug("Extension %r inbox_event handler failed", ext_name, exc_info=True)
+                    continue
+                if parsed.suppress:
+                    return None
+                if parsed.body is not None:
+                    current = current.model_copy(update={"body": parsed.body})
+            return current
+        finally:
+            _CURRENT_CONTEXT.reset(tok)

@@ -19,7 +19,6 @@ import binascii
 import json
 import os
 import re
-import socket
 import subprocess
 import threading
 import time
@@ -51,7 +50,6 @@ if TYPE_CHECKING:
 PROTOCOL_VERSION = "2025-06-18"
 HTTP_TIMEOUT_S = 60.0
 TASK_POLL_TIMEOUT_S = 300.0
-SOCKET_TIMEOUT_S = 5.0
 MAX_HTTP_RESPONSE_BYTES = 16 * 1024 * 1024
 MAX_STDIO_LINE_BYTES = 16 * 1024 * 1024
 MAX_PAGINATION_PAGES = 100
@@ -202,52 +200,6 @@ def _read_config_file(path: Path, *, literal: bool) -> dict[str, McpServerConfig
     except (OSError, ValueError) as exc:
         raise ValueError(f"Cannot read {path}: {exc}") from exc
     return _parse_servers_dict(raw, literal=literal, source=str(path))
-
-
-def fetch_session_servers(sock_path: Path, token: str) -> dict[str, McpServerConfig]:
-    """Fetch per-session ACP MCP servers from a private token-authenticated Unix socket."""
-    if not token:
-        raise ValueError("Missing RIO_MCP_SOCKET_TOKEN for --mcp-socket")
-    try:
-        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
-            conn.settimeout(SOCKET_TIMEOUT_S)
-            conn.connect(str(sock_path))
-            conn.sendall(
-                (json.dumps({"token": token, "action": "get_servers"}) + "\n").encode("utf-8")
-            )
-            conn.shutdown(socket.SHUT_WR)
-            chunks: list[bytes] = []
-            while chunk := conn.recv(65536):
-                chunks.append(chunk)
-    except OSError:
-        raise ValueError("Cannot fetch session MCP configuration from socket") from None
-    try:
-        raw = json.loads(b"".join(chunks).decode("utf-8"))
-    except (UnicodeDecodeError, ValueError):
-        raise ValueError("Invalid session MCP payload from socket") from None
-    if isinstance(raw, dict) and raw.get("error"):
-        raise ValueError(str(raw["error"]))
-    return _parse_servers_dict(raw, literal=True, source="session socket")
-
-
-def emit_session_event(sock_path: Path, token: str, event: dict[str, Any]) -> bool:
-    """Send a best-effort ACP tool update event to the authenticated session broker socket."""
-    if not token:
-        return False
-    payload = (
-        json.dumps({"token": token, "action": "event", "event": event}, ensure_ascii=False) + "\n"
-    ).encode("utf-8")
-    try:
-        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
-            conn.settimeout(1.0)
-            conn.connect(str(sock_path))
-            conn.sendall(payload)
-            conn.shutdown(socket.SHUT_WR)
-            reply = conn.recv(4096)
-        data = json.loads(reply.decode("utf-8"))
-        return isinstance(data, dict) and data.get("ok") is True
-    except (OSError, UnicodeDecodeError, ValueError):
-        return False
 
 
 def load_servers(
@@ -682,23 +634,6 @@ class McpClient:
     def server_tools(self, server_name: str) -> list[dict[str, Any]]:
         """Return raw tool definitions from one external MCP server."""
         return self._connect(server_name).tools()
-
-    def tools(self, query: str = "") -> list[dict[str, Any]]:
-        """Return ``server.tool`` metadata matching every query word."""
-        words = query.lower().split()
-        found: list[dict[str, Any]] = []
-        for server_name in sorted(self.servers):
-            for tool in self._connect(server_name).tools():
-                tool_name = str(tool.get("name", ""))
-                entry = {
-                    "name": f"{server_name}.{tool_name}",
-                    "description": str(tool.get("description", "")),
-                    "input_schema": tool.get("inputSchema", {}),
-                }
-                haystack = f"{entry['name']} {entry['description']}".lower()
-                if all(word in haystack for word in words):
-                    found.append(entry)
-        return found
 
     def call(self, name: str, args: dict[str, Any] | None = None) -> Any:
         """Call ``server.tool`` (polling tasks automatically when returned)."""

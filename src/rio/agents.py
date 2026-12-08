@@ -13,11 +13,15 @@ import shutil
 import sys
 from collections.abc import Callable, Mapping
 from pathlib import Path
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
 from rio._util import load_user_config
 from rio.tools import MAX_TIMEOUT_S
+
+AgentName = Literal["claude", "codex", "gemini", "agy"]
+ThinkingLevel = Literal["low", "medium", "high", "xhigh", "max"]
 
 PROMPT = """You are a coding agent. You run inside a minimal framework: one loop that \
 sends this conversation to you, executes the tools you call, and appends their results. \
@@ -98,6 +102,19 @@ AGENT_SPECS: dict[str, AgentSpec] = {
 }
 
 
+def validate_agent_thinking(agent: str, thinking: str | None) -> None:
+    """Validate that ``thinking`` is supported by ``agent``; raise ``ValueError`` if not."""
+    if agent not in AGENT_SPECS:
+        raise ValueError(f"Unknown agent: {agent!r}. Expected one of {sorted(AGENT_SPECS)}.")
+    if thinking is None:
+        return
+    levels = AGENT_SPECS[agent].thinking_levels
+    if not levels:
+        raise ValueError(f"{AGENT_SPECS[agent].label} does not support thought_level.")
+    if thinking not in levels:
+        raise ValueError(f"thought_level for {agent} must be one of {levels}.")
+
+
 def load_agent_models(home: Path | None = None) -> dict[str, list[str]]:
     """Read optional per-agent model lists from user-owned ``~/.rio/config.json``."""
     section = load_user_config(home).get("models")
@@ -141,12 +158,12 @@ class Run(BaseModel):
     def system(self) -> str:
         if self.system_override is not None:
             return self.system_override
-        mcp_note = (
-            f"Configured MCP servers under /rio/mcp/: {', '.join(self.mcp_servers)}. "
-            if self.mcp_servers
-            else ""
-        )
-        return PROMPT.format(cwd=self.cwd, mcp_note=mcp_note)
+        notes: list[str] = []
+        if self.mcp_servers:
+            notes.append(f"Configured MCP servers under /rio/mcp/: {', '.join(self.mcp_servers)}. ")
+        if self.extensions:
+            notes.append("Extension tools and mounts are discoverable under /rio/ext/ and /rio/. ")
+        return PROMPT.format(cwd=self.cwd, mcp_note="".join(notes))
 
     @property
     def server_env(self) -> dict[str, str]:

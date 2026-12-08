@@ -22,17 +22,18 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel
 
-from rio._util import kill_process_group
+from rio._util import ensure_private_dir, kill_process_group
 from rio.hooks import HookRunner
 from rio.shellenv import EnvPolicy, filter_env, load_env_policy
+from rio.tools import DEFAULT_TIMEOUT_S, MAX_OUTPUT_BYTES, MAX_TIMEOUT_S, truncate_middle
 
 if TYPE_CHECKING:
     from rio.extensions.runtime import ExtensionRuntime
     from rio.extensions.types import ExtensionContext
 
-DEFAULT_CMD_TIMEOUT_S = 120
-MAX_CMD_TIMEOUT_S = 86_400
-MAX_CMD_OUTPUT_BYTES = 40_000
+DEFAULT_CMD_TIMEOUT_S = DEFAULT_TIMEOUT_S
+MAX_CMD_TIMEOUT_S = MAX_TIMEOUT_S
+MAX_CMD_OUTPUT_BYTES = MAX_OUTPUT_BYTES
 TERMINAL_CMD_STATUSES = frozenset({"exited", "killed", "cancelled"})
 CmdPhase = Literal["running", "exited", "killed", "cancelled"]
 
@@ -97,17 +98,7 @@ def parse_cmd_request(payload: str) -> tuple[str, int]:
 
 
 def _truncate_output(path: Path, limit: int = MAX_CMD_OUTPUT_BYTES) -> str:
-    if not path.is_file():
-        return ""
-    size = path.stat().st_size
-    with path.open("rb") as file:
-        if size <= limit:
-            return file.read().decode("utf-8", errors="replace")
-        head = file.read(limit // 2)
-        file.seek(size - limit // 2)
-        tail = file.read()
-    note = f"\n[{size - limit} bytes omitted; full output: {path}]\n"
-    return head.decode("utf-8", errors="replace") + note + tail.decode("utf-8", errors="replace")
+    return truncate_middle(path, limit) if path.is_file() else ""
 
 
 class _RunningJob:
@@ -186,7 +177,7 @@ class CmdManager:
                 raise OSError("Command manager is closed")
             self._next_id += 1
             job_id = f"{self._next_id:04d}"
-            self.out_dir.mkdir(parents=True, exist_ok=True)
+            ensure_private_dir(self.out_dir)
             out_path = self.out_dir / f"cmd-{job_id}.txt"
             out_file = out_path.open("wb")
             started = time.monotonic()
@@ -270,17 +261,6 @@ class CmdManager:
                         },
                     }
                 )
-                if self.hooks is not None:
-                    self.hooks.run(
-                        "post_cmd",
-                        {
-                            "job_id": final_info.job_id,
-                            "command": final_info.command,
-                            "status": final_info.status,
-                            "returncode": final_info.returncode,
-                        },
-                        cwd=self.cwd,
-                    )
                 if self.extensions is not None and self.ext_ctx is not None:
                     from rio.extensions.types import AfterCmdEvent
 
@@ -293,6 +273,17 @@ class CmdManager:
                             out_path=final_info.out_path,
                         ),
                         self.ext_ctx,
+                    )
+                if self.hooks is not None:
+                    self.hooks.run(
+                        "post_cmd",
+                        {
+                            "job_id": final_info.job_id,
+                            "command": final_info.command,
+                            "status": final_info.status,
+                            "returncode": final_info.returncode,
+                        },
+                        cwd=self.cwd,
                     )
                 running.done.set()
 

@@ -10,14 +10,15 @@ from typing import TYPE_CHECKING, Annotated, Any
 import small_python
 from temporal_typing import Ensures, Model, Requires
 
-from rio.cmd import CmdManager
-from rio.inbox import EventInbox
-from rio.mcp_client import McpClient
-from rio.vfs import RioVfs
+from rio._util import ensure_private_dir
 
 if TYPE_CHECKING:
+    from rio.cmd import CmdManager
     from rio.extensions.runtime import ExtensionRuntime
     from rio.extensions.types import ExtensionContext
+    from rio.inbox import EventInbox
+    from rio.mcp_client import McpClient
+    from rio.vfs import RioVfs
 
 DEFAULT_TIMEOUT_S = 120
 MAX_TIMEOUT_S = 86_400
@@ -136,6 +137,7 @@ def call(
     cwd: Path,
     out: Path,
     *,
+    vfs: RioVfs | None = None,
     mcp_client: McpClient | None = None,
     cmd_manager: CmdManager | None = None,
     inbox: EventInbox | None = None,
@@ -155,6 +157,7 @@ def call(
             timeout,
             cwd,
             out,
+            vfs=vfs,
             mcp_client=mcp_client,
             cmd_manager=cmd_manager,
             inbox=inbox,
@@ -171,6 +174,7 @@ def run_code(
     cwd: Path,
     out: Path,
     *,
+    vfs: RioVfs | None = None,
     mcp_client: McpClient | None = None,
     cmd_manager: CmdManager | None = None,
     inbox: EventInbox | None = None,
@@ -182,11 +186,19 @@ def run_code(
     exit_code = 0
     killed = False
     worker_error = False
-    client = mcp_client if mcp_client is not None else McpClient({})
-    owned_cmd = cmd_manager is None
-    cmds = cmd_manager if cmd_manager is not None else CmdManager(cwd, out.parent)
-    vfs = RioVfs(cwd, client, cmds, inbox=inbox, extensions=extensions, ext_ctx=ext_ctx)
+    owned_cmd = False
+    cmds: CmdManager | None = cmd_manager
+    if vfs is None:
+        from rio.cmd import CmdManager as _CmdManager
+        from rio.mcp_client import McpClient as _McpClient
+        from rio.vfs import RioVfs as _RioVfs
 
+        client = mcp_client if mcp_client is not None else _McpClient({})
+        owned_cmd = cmd_manager is None
+        cmds = cmd_manager if cmd_manager is not None else _CmdManager(cwd, out.parent)
+        vfs = _RioVfs(cwd, client, cmds, inbox=inbox, extensions=extensions, ext_ctx=ext_ctx)
+
+    ensure_private_dir(out.parent)
     try:
         with (
             out.open("wb") as file,
@@ -214,7 +226,7 @@ def run_code(
                 worker_error = True
                 _write(f"WorkerError: {exc}\n")
     finally:
-        if owned_cmd:
+        if owned_cmd and cmds is not None:
             cmds.close()
 
     seconds = time.monotonic() - started
