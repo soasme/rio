@@ -1,3 +1,15 @@
+# 0.13.0
+
+* chore(verify): tighten models, formal specs, static analysis, invariants, and unified make check gate
+* refactor: fix shell-hook coupling, ACP flag isolation, VFS reuse, and broker/CLI cleanup
+* fix(security): harden symlink boundaries, OAuth/HTTP redirects, env scrubbing, and inbox/skill checks
+* refactor: simplify config loading, hook dispatch, launch staging, and ACP broker
+* feat(acp): expose agent, model, thinking, snapshot, and extension configOptions
+* feat(vfs): expose bundled Rio documentation under read-only /rio/docs/
+* docs: tighten protocol, Extension API v1, CLI, and configuration specifications
+* feat(extensions): add stable Extension API v1 for workflows, tools, VFS, and lifecycle hooks
+* feat(inbox): add live MCP event client and human/agent steering protocol
+
 # 0.12.0
 
 * feat(ergonomics): add user-only lifecycle hooks and git-safe workspace snapshots
