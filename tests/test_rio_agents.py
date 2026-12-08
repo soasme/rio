@@ -16,7 +16,8 @@ from rio.tools import MAX_TIMEOUT_S
 def run(
     tmp_path: Path,
     model: str | None = None,
-    mcp_config: Path | None = None,
+    mcp_socket: Path | None = None,
+    mcp_socket_token: str | None = None,
     mcp_servers: list[str] | None = None,
 ) -> Run:
     return Run(
@@ -24,7 +25,8 @@ def run(
         cwd=tmp_path / "project",
         home=tmp_path / "run",
         model=model,
-        mcp_config=mcp_config,
+        mcp_socket=mcp_socket,
+        mcp_socket_token=mcp_socket_token,
         mcp_servers=mcp_servers or [],
     )
 
@@ -43,12 +45,13 @@ def test_server_runs_rio_mcp_for_the_run(tmp_path: Path) -> None:
     assert str(server["command"]).startswith(str(Path(sys.executable).parent))
 
 
-def test_server_forwards_session_mcp_config(tmp_path: Path) -> None:
-    cfg = tmp_path / "run" / "acp-mcp.json"
-    server = run(tmp_path, mcp_config=cfg).server
-    args = server["args"]
+def test_server_forwards_session_mcp_socket(tmp_path: Path) -> None:
+    sock = tmp_path / "s.sock"
+    r = run(tmp_path, mcp_socket=sock, mcp_socket_token="tok")
+    args = r.server["args"]
     assert isinstance(args, list)
-    assert args[-2:] == ["--mcp-config", str(cfg)]
+    assert args[-2:] == ["--mcp-socket", str(sock)]
+    assert r.server_env == {"RIO_MCP_SOCKET_TOKEN": "tok"}
 
 
 def test_prompt_is_lean_and_specifies_core_python_builtins(tmp_path: Path) -> None:

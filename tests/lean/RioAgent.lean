@@ -110,6 +110,24 @@ theorem only_writable_vfs_paths :
     vfsWritable .cmdCtl = true ∧
     vfsWritable .mcpTool = true := by decide
 
+/-- Security boundaries: repo `.mcp.json` is never auto-loaded, default `env_policy`
+    drops secret-named variables (`*KEY*`, `*SECRET*`, `*TOKEN*`), and HTTP URLs with
+    userinfo or headers with CR/LF are rejected. -/
+def loadUserAndSessionOnly (userServers _repoServers sessionServers : List String) : List String :=
+  userServers ++ sessionServers
+
+theorem repo_mcp_config_is_ignored (user repo₁ repo₂ session : List String) :
+    loadUserAndSessionOnly user repo₁ session = loadUserAndSessionOnly user repo₂ session := rfl
+
+def envPassed (dropSecrets isSecret : Bool) : Bool := !(dropSecrets && isSecret)
+
+theorem default_env_policy_drops_secrets : envPassed true true = false := rfl
+
+def headerAllowed (validToken hasCrLf : Bool) : Bool := validToken && !hasCrLf
+
+theorem crlf_header_is_rejected (validToken : Bool) :
+    headerAllowed validToken true = false := by cases validToken <;> rfl
+
 /-- Every launcher gives the CLI the rio server; Claude additionally gets only rio's python. -/
 structure Launch where
   hasRioServer : Bool

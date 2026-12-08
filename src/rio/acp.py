@@ -4,18 +4,28 @@ Editors such as Zed and JetBrains start ``rio acp`` as a local subprocess and
 exchange newline-delimited JSON-RPC on stdin/stdout. Each prompt runs the
 selected agent CLI headless with Rio's Small Python codemode MCP server and
 streams output back through ``session/update`` notifications.
+
+Client-supplied per-session ``mcpServers`` never touch disk: they are held in
+memory and served to ``rio mcp`` over a private ``0600`` Unix domain socket
+authenticated with a per-session ``RIO_MCP_SOCKET_TOKEN`` (which ``rio.shellenv``
+strips from ``/rio/cmd/`` subprocesses).
 """
 
 from __future__ import annotations
 
 import contextlib
+import hmac
 import json
 import os
 import queue
+import secrets
 import select
+import shutil
 import signal
+import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import uuid
@@ -26,7 +36,13 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 from rio.agents import AGENTS, Launch, Run
-from rio.mcp_client import McpServerConfig, load_servers, valid_server_name
+from rio.mcp_client import (
+    McpServerConfig,
+    load_servers,
+    valid_http_header,
+    valid_http_url,
+    valid_server_name,
+)
 from rio.version import current_version
 
 PROTOCOL_VERSION = 1
@@ -59,7 +75,8 @@ class SessionConfig(BaseModel):
     home: Path
     agent: str
     model: str | None = None
-    mcp_config: Path | None = None
+    mcp_socket: Path | None = None
+    mcp_socket_token: str | None = None
     mcp_names: list[str] = Field(default_factory=list)
 
 
@@ -103,7 +120,7 @@ def parse_prompt(blocks: Any) -> str:
     return joined
 
 
-def _parse_pairs(raw: Any, field: str) -> dict[str, str]:
+def _parse_pairs(raw: Any, field: str, *, http_headers: bool = False) -> dict[str, str]:
     if raw is None:
         return {}
     if not isinstance(raw, list):
@@ -113,9 +130,13 @@ def _parse_pairs(raw: Any, field: str) -> dict[str, str]:
         if not isinstance(item, dict):
             raise RpcError(-32602, f"{field} entries must be objects.")
         name = _require_string(item, "name")
+        if name in pairs:
+            raise RpcError(-32602, f"Duplicate {field} entry: {name!r}.")
         value = item.get("value")
         if not isinstance(value, str) or "\x00" in value:
             raise RpcError(-32602, f"{field} values must be strings.")
+        if http_headers and not valid_http_header(name, value):
+            raise RpcError(-32602, f"Invalid HTTP header: {name!r}.")
         pairs[name] = value
     return pairs
 
@@ -140,34 +161,88 @@ def parse_mcp_servers(raw: Any) -> dict[str, McpServerConfig]:
         transport = entry.get("type", "stdio")
         if transport == "http":
             url = _require_string(entry, "url")
-            if not url.startswith(("http://", "https://")):
-                raise RpcError(-32602, "HTTP MCP server url must be http:// or https://.")
-            headers = _parse_pairs(entry.get("headers"), "headers")
+            if not valid_http_url(url):
+                raise RpcError(
+                    -32602,
+                    "HTTP MCP server url must be http:// or https:// without userinfo/fragments.",
+                )
+            headers = _parse_pairs(entry.get("headers"), "headers", http_headers=True)
             parsed[name] = McpServerConfig(url=url, headers=headers, literal=True)
         elif transport == "stdio" or "command" in entry:
             command = _require_string(entry, "command")
             raw_args = entry.get("args", [])
-            if not isinstance(raw_args, list) or not all(isinstance(a, str) for a in raw_args):
+            if not isinstance(raw_args, list) or not all(
+                isinstance(a, str) and "\x00" not in a for a in raw_args
+            ):
                 raise RpcError(-32602, "stdio MCP server args must be a list of strings.")
-            env = _parse_pairs(entry.get("env"), "env")
+            env = _parse_pairs(entry.get("env"), "env", http_headers=False)
             parsed[name] = McpServerConfig(command=command, args=raw_args, env=env, literal=True)
         else:
             raise RpcError(-32602, f"Unsupported MCP transport: {transport!r}.")
     return parsed
 
 
-def _write_private_mcp_config(path: Path, servers: dict[str, McpServerConfig]) -> None:
-    payload: dict[str, Any] = {
-        "mcpServers": {
-            name: config.model_dump(exclude_none=True, exclude={"literal"})
-            for name, config in servers.items()
+class _McpSocketBroker:
+    """In-memory Unix socket serving per-session MCP specs only to bearers of its token."""
+
+    def __init__(self, servers: dict[str, McpServerConfig]) -> None:
+        self.token = secrets.token_hex(32)
+        payload = {
+            "mcpServers": {
+                name: config.model_dump(exclude_none=True, exclude={"literal"})
+                for name, config in servers.items()
+            }
         }
-    }
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    try:
-        os.write(fd, (json.dumps(payload) + "\n").encode("utf-8"))
-    finally:
-        os.close(fd)
+        self._payload_bytes = (json.dumps(payload) + "\n").encode("utf-8")
+        # Short path under /tmp to stay well within macOS's 104-byte AF_UNIX limit.
+        self._dir = Path(tempfile.mkdtemp(prefix="rio-mcp-"))
+        os.chmod(self._dir, 0o700)
+        self.path = self._dir / "s.sock"
+        self._sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self._sock.bind(str(self.path))
+        os.chmod(self.path, 0o600)
+        self._sock.listen(8)
+        self._sock.settimeout(0.2)
+        self._stop = threading.Event()
+        self._thread = threading.Thread(
+            target=self._serve, name="rio-acp-mcp-broker", daemon=True
+        )
+        self._thread.start()
+
+    def _serve(self) -> None:
+        while not self._stop.is_set():
+            try:
+                conn, _ = self._sock.accept()
+            except TimeoutError:
+                continue
+            except OSError:
+                break
+            with conn:
+                conn.settimeout(2.0)
+                try:
+                    raw = b""
+                    while b"\n" not in raw and len(raw) < 4096:
+                        chunk = conn.recv(4096)
+                        if not chunk:
+                            break
+                        raw += chunk
+                    msg = json.loads(raw.decode("utf-8"))
+                    provided = msg.get("token") if isinstance(msg, dict) else None
+                except (OSError, UnicodeDecodeError, ValueError):
+                    provided = None
+                if isinstance(provided, str) and hmac.compare_digest(provided, self.token):
+                    with contextlib.suppress(OSError):
+                        conn.sendall(self._payload_bytes)
+                else:
+                    with contextlib.suppress(OSError):
+                        conn.sendall(b'{"error":"unauthorized"}\n')
+
+    def close(self) -> None:
+        self._stop.set()
+        with contextlib.suppress(OSError):
+            self._sock.close()
+        self._thread.join(timeout=2)
+        shutil.rmtree(self._dir, ignore_errors=True)
 
 
 class _ProcessHandle:
@@ -267,10 +342,12 @@ class _Session:
         config: SessionConfig,
         write: Callable[[dict[str, Any]], None],
         runner: Runner,
+        broker: _McpSocketBroker | None = None,
     ) -> None:
         self.config = config
         self.write = write
         self.runner = runner
+        self.broker = broker
         self.lock = threading.RLock()
         self.active = False
         self.handle: _ProcessHandle | None = None
@@ -298,7 +375,8 @@ class _Session:
             cwd=self.config.cwd,
             home=self.config.home,
             model=self.config.model,
-            mcp_config=self.config.mcp_config,
+            mcp_socket=self.config.mcp_socket,
+            mcp_socket_token=self.config.mcp_socket_token,
             mcp_servers=self.config.mcp_names,
         )
         spec = AGENTS[self.config.agent](run)
@@ -343,12 +421,13 @@ class _Session:
         self.cancel()
         if self.thread is not None:
             self.thread.join(timeout=10)
-        if self.config.mcp_config is not None:
-            self.config.mcp_config.unlink(missing_ok=True)
+        if self.broker is not None:
+            self.broker.close()
+            self.broker = None
 
 
 class Server:
-    """ACP v1 JSON-RPC server managing sessions and per-session MCP configs."""
+    """ACP v1 JSON-RPC server managing sessions and per-session in-memory MCP brokers."""
 
     def __init__(
         self,
@@ -490,17 +569,14 @@ class Server:
             raise RpcError(-32602, "cwd must be an existing absolute directory.")
         cwd = cwd.resolve()
         client_servers = parse_mcp_servers(params.get("mcpServers"))
-        configured = load_servers(cwd, self.rio_home)
+        configured = load_servers(self.rio_home)
         overlap = sorted(configured.keys() & client_servers.keys())
         if overlap:
             raise RpcError(-32602, f"MCP server name collision with configured servers: {overlap}.")
         session_id = uuid.uuid4().hex
         home = self.runs_root / session_id
         home.mkdir(parents=True, exist_ok=True)
-        mcp_config: Path | None = None
-        if client_servers:
-            mcp_config = home / "acp-mcp.json"
-            _write_private_mcp_config(mcp_config, client_servers)
+        broker = _McpSocketBroker(client_servers) if client_servers else None
         all_names = sorted(configured.keys() | client_servers.keys())
         config = SessionConfig(
             session_id=session_id,
@@ -508,10 +584,11 @@ class Server:
             home=home,
             agent=self.agent,
             model=self.model,
-            mcp_config=mcp_config,
+            mcp_socket=broker.path if broker is not None else None,
+            mcp_socket_token=broker.token if broker is not None else None,
             mcp_names=all_names,
         )
-        self.sessions[session_id] = _Session(config, self.write, self.runner)
+        self.sessions[session_id] = _Session(config, self.write, self.runner, broker=broker)
         return {"sessionId": session_id}
 
     def close(self) -> None:

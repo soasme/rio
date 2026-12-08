@@ -1,10 +1,11 @@
 """ACP v1 server (`rio.acp.Server`): initialize-first, single active prompt, cancel, and cleanup.
 
-Models one ACP server managing one session with optional private MCP config:
+Models one ACP server managing one session with an optional in-memory Unix socket
+MCP broker (zero credentials written to disk):
 - `initialize` succeeds once before `session/new` or `session/prompt`.
 - At most one prompt is active in the session at a time.
 - A cancelled active prompt eventually finishes with `cancelled`.
-- Closing the server cancels any active prompt and removes private MCP config files.
+- Closing the server cancels any active prompt and closes/unlinks the MCP socket.
 
 Expected:
     acp_server_model: PASS
@@ -40,18 +41,18 @@ TurnState = Literal["idle", "running", "cancelling"]
             not s.initialized
             and not s.session_open
             and s.turn == "idle"
-            and not s.mcp_config_on_disk
+            and not s.mcp_socket_open
             and not s.closed
         )
     ),
     session_requires_init=Invariant(lambda s: implies(s.session_open, s.initialized)),
     turn_requires_session=Invariant(lambda s: implies(s.turn != "idle", s.session_open)),
-    config_requires_session=Invariant(
-        lambda s: implies(s.mcp_config_on_disk, s.session_open and not s.closed)
+    socket_requires_session=Invariant(
+        lambda s: implies(s.mcp_socket_open, s.session_open and not s.closed)
     ),
     closed_cleans_everything=Invariant(
         lambda s: implies(
-            s.closed, not s.session_open and s.turn == "idle" and not s.mcp_config_on_disk
+            s.closed, not s.session_open and s.turn == "idle" and not s.mcp_socket_open
         )
     ),
     fair=Fairness(lambda s: weak_fairness(s.finish_cancel())),
@@ -61,7 +62,7 @@ class AcpServerSpec(Protocol):
     initialized: State[bool]
     session_open: State[bool]
     turn: State[TurnState]
-    mcp_config_on_disk: State[bool]
+    mcp_socket_open: State[bool]
     closed: State[bool]
 
     def initialize(
@@ -80,10 +81,10 @@ class AcpServerSpec(Protocol):
         Requires(lambda s, has_mcp: s.initialized and not s.session_open and not s.closed),
         Action(
             lambda s, has_mcp: (
-                prime(s.session_open) is True and prime(s.mcp_config_on_disk) == has_mcp
+                prime(s.session_open) is True and prime(s.mcp_socket_open) == has_mcp
             )
         ),
-        Modifies("session_open", "mcp_config_on_disk"),
+        Modifies("session_open", "mcp_socket_open"),
     ]: ...
 
     def start_prompt(
@@ -132,10 +133,10 @@ class AcpServerSpec(Protocol):
                 prime(s.closed) is True
                 and prime(s.session_open) is False
                 and prime(s.turn) == "idle"
-                and prime(s.mcp_config_on_disk) is False
+                and prime(s.mcp_socket_open) is False
             )
         ),
-        Modifies("closed", "session_open", "turn", "mcp_config_on_disk"),
+        Modifies("closed", "session_open", "turn", "mcp_socket_open"),
     ]: ...
 
 

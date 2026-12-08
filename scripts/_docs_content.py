@@ -71,10 +71,10 @@ MD_PAGES: list[tuple[str, str, str, str, str, str, str | None]] = [
     ),
     (
         "manual/configuration",
-        "MCP Configuration",
+        "Configuration",
         "Manual",
         "manual",
-        "Global, project, OAuth client credentials, and ACP per-session MCP server config.",
+        "User-owned ~/.rio/mcp.json, /rio/cmd env_policy, OAuth client credentials, and ACP session broker.",
         "reference/configuration.md",
         None,
     ),
@@ -119,7 +119,7 @@ MD_PAGES: list[tuple[str, str, str, str, str, str, str | None]] = [
         "Formal Verification",
         "Verification",
         "verification",
-        "15 Temporal Typing models checked by Tanny and 3 Lean 4 behavior models.",
+        "16 Temporal Typing models checked by Tanny and 3 Lean 4 behavior models.",
         "verification/formal.md",
         None,
     ),
@@ -311,7 +311,7 @@ language features and builtins only.</p>
   <li><strong>MCP extensions &amp; ACP v1.</strong> Supports OAuth Client Credentials
   (<code>ext-auth</code>), async Tasks (<code>ext-tasks</code>), Agent Skills
   (<code>ext-skills</code>), and editor integration via <code>rio acp</code>.</li>
-  <li><strong>Formally checked behavior.</strong> 15 <a href="{TT}/" target="_blank" rel="noopener">Temporal Typing</a>
+  <li><strong>Formally checked behavior.</strong> 16 <a href="{TT}/" target="_blank" rel="noopener">Temporal Typing</a>
   models verified by <a href="{TANNY}/" target="_blank" rel="noopener">Tanny</a> plus Lean 4
   behavior models.</li>
 </ul>
@@ -393,7 +393,7 @@ with open("/rio/mcp/docs/search", "r+") as f:
 <h2 id="next-steps">Where to Start</h2>
 <ul>
   <li><strong>First time using Rio?</strong> Follow the <a href="{{ROOT}}get-started/quickstart/">Quick Start</a>.</li>
-  <li><strong>Wiring an editor?</strong> Read <a href="{{ROOT}}protocols/acp/">ACP v1 (Editors)</a> and <a href="{{ROOT}}manual/configuration/">MCP Configuration</a>.</li>
+  <li><strong>Wiring an editor?</strong> Read <a href="{{ROOT}}protocols/acp/">ACP v1 (Editors)</a> and <a href="{{ROOT}}manual/configuration/">Configuration</a>.</li>
   <li><strong>Inspecting guarantees?</strong> Read <a href="{{ROOT}}verification/formal/">Formal Verification</a> and <a href="{{ROOT}}verification/evals/">Evaluations</a>.</li>
 </ul>
 """,
@@ -436,7 +436,7 @@ running in <a href="{SMALL_PYTHON}" target="_blank" rel="noopener">Small Python<
   <tbody>
     <tr><td>First-party CLIs</td><td>Many built-in tools + shell</td><td>Injected into prompt schemas</td><td>Unit tests</td></tr>
     <tr><td>Shell-only harnesses</td><td>Raw <code>bash</code></td><td>CLI wrapper via bash</td><td>Benchmarks &amp; tests</td></tr>
-    <tr><td><strong>Rio</strong></td><td>One Small Python <code>python</code> tool (builtins only)</td><td>Virtual <code>open("/rio/...")</code> (async <code>/rio/cmd/</code> + MCP + skills)</td><td>15 Temporal Typing models + Lean 4 + Docker evals</td></tr>
+    <tr><td><strong>Rio</strong></td><td>One Small Python <code>python</code> tool (builtins only)</td><td>Virtual <code>open("/rio/...")</code> (async <code>/rio/cmd/</code> + MCP + skills)</td><td>16 Temporal Typing models + Lean 4 + Docker evals</td></tr>
   </tbody>
 </table>
 

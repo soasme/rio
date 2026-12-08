@@ -2,6 +2,7 @@
 
 - ``rio.tools`` runs the Small Python codemode tool.
 - ``rio.cmd`` runs asynchronous ``/rio/cmd/<id>`` command jobs.
+- ``rio.shellenv`` filters environment variables passed to ``/rio/cmd/`` subprocesses.
 - ``rio.vfs`` backs ``open('/rio/...')`` progressive disclosure, async commands, and MCP RPC.
 - ``rio.mcp`` serves codemode, MCP Tasks, and MCP Skills over stdio MCP.
 - ``rio.mcp_client`` connects external stdio and Streamable HTTP MCP servers.

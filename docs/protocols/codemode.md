@@ -55,7 +55,7 @@ Instead of injecting schemas or helper globals into the prompt, the model discov
 
 All `/rio/` paths except `/rio/cmd`, `/rio/cmd/<id>/ctl`, and `/rio/mcp/<server>/<tool>` are strictly read-only (`PermissionError` on write). Path traversal (`..` or NUL bytes) is always rejected with `PermissionError`.
 
-Command jobs submitted to `/rio/cmd` run asynchronously in their own process group on the `rio mcp` server, so a job started in one `python` call can continue running across turns and be polled, awaited, or cancelled in later calls. When `rio mcp` closes, all remaining jobs are killed cleanly.
+Command jobs submitted to `/rio/cmd` run asynchronously in their own process group on the `rio mcp` server with host secrets (`*KEY*`, `*SECRET*`, `*TOKEN*`) stripped by default (configurable in `~/.rio/config.json`). A job started in one `python` call can continue running across turns and be polled, awaited, or cancelled in later calls. When `rio mcp` closes, all remaining jobs are killed cleanly.
 
 ## Examples
 

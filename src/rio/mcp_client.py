@@ -6,10 +6,10 @@ Supports:
 - ``io.modelcontextprotocol/skills`` (``skills/list``, ``skills/get``, digest-verified reads,
   and gated ``resources/directory/read``)
 
-Configured servers live in ``~/.rio/mcp.json`` and ``<cwd>/.mcp.json`` in the
-``mcpServers`` format (project entries override global entries by name).
-Per-session servers from ACP are merged with literal values (no env expansion)
-and cannot collide with configured server names.
+Configured servers come strictly from the user's own ``~/.rio/mcp.json`` (never
+automatically from a repository). Per-session servers from ACP travel over a
+private token-authenticated Unix domain socket with literal values (no env
+expansion) and cannot collide with configured server names.
 """
 
 from __future__ import annotations
@@ -18,12 +18,16 @@ import base64
 import json
 import os
 import re
+import signal
+import socket
 import subprocess
 import time
 import urllib.error
 import urllib.request
+from contextlib import suppress
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -34,7 +38,9 @@ from rio.mcp_tasks import TASKS_EXTENSION
 PROTOCOL_VERSION = "2025-06-18"
 HTTP_TIMEOUT_S = 60.0
 TASK_POLL_TIMEOUT_S = 300.0
+SOCKET_TIMEOUT_S = 5.0
 SERVER_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+HEADER_NAME_RE = re.compile(r"^[!#$%&'*+.^_`|~0-9A-Za-z-]+$")
 _ENV_VAR_RE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
 
 
@@ -45,6 +51,35 @@ class McpClientError(RuntimeError):
 def valid_server_name(name: str) -> bool:
     """Whether ``name`` is a valid external MCP server identifier."""
     return bool(SERVER_NAME_RE.fullmatch(name))
+
+
+def valid_http_url(url: str) -> bool:
+    """Whether ``url`` is a safe HTTP(S) URL without userinfo, fragments, or port 0."""
+    if "\x00" in url or "\r" in url or "\n" in url:
+        return False
+    try:
+        parsed = urlsplit(url)
+        port = parsed.port
+    except ValueError:
+        return False
+    return (
+        parsed.scheme in ("http", "https")
+        and bool(parsed.hostname)
+        and not parsed.fragment
+        and parsed.username is None
+        and parsed.password is None
+        and port != 0
+    )
+
+
+def valid_http_header(name: str, value: str) -> bool:
+    """Whether an HTTP header name/value pair is RFC 7230 token-safe and CRLF-free."""
+    return (
+        bool(HEADER_NAME_RE.fullmatch(name))
+        and "\r" not in value
+        and "\n" not in value
+        and "\x00" not in value
+    )
 
 
 def expand_env(value: str) -> str:
@@ -69,8 +104,26 @@ class McpServerConfig(BaseModel):
     @field_validator("url")
     @classmethod
     def _validate_url(cls, value: str | None) -> str | None:
-        if value is not None and not value.startswith(("http://", "https://")):
-            raise ValueError("MCP HTTP server url must start with http:// or https://")
+        if value is not None and not valid_http_url(value):
+            raise ValueError(
+                "MCP HTTP server url must be http:// or https:// without userinfo or fragments"
+            )
+        return value
+
+    @field_validator("headers")
+    @classmethod
+    def _validate_headers(cls, value: dict[str, str]) -> dict[str, str]:
+        for name, val in value.items():
+            if not valid_http_header(name, val):
+                raise ValueError(f"Invalid MCP HTTP header: {name!r}")
+        return value
+
+    @field_validator("env")
+    @classmethod
+    def _validate_env(cls, value: dict[str, str]) -> dict[str, str]:
+        for name, val in value.items():
+            if not name or "\x00" in name or "\x00" in val:
+                raise ValueError(f"Invalid MCP env entry: {name!r}")
         return value
 
     def resolved_env(self) -> dict[str, str]:
@@ -81,7 +134,11 @@ class McpServerConfig(BaseModel):
     def resolved_headers(self) -> dict[str, str]:
         """HTTP headers for a Streamable HTTP server."""
         transform = (lambda v: v) if self.literal else expand_env
-        return {key: transform(val) for key, val in self.headers.items()}
+        resolved = {key: transform(val) for key, val in self.headers.items()}
+        for key, val in resolved.items():
+            if not valid_http_header(key, val):
+                raise McpClientError(f"Invalid expanded MCP HTTP header: {key!r}")
+        return resolved
 
     def resolved_oauth(self) -> McpOAuth | None:
         """OAuth config with ``${VAR}`` expanded unless ``literal=True``."""
@@ -104,16 +161,12 @@ class McpServerConfig(BaseModel):
         )
 
 
-def _read_config_file(path: Path, *, literal: bool) -> dict[str, McpServerConfig]:
-    try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
-        raise ValueError(f"Cannot read {path}: {exc}") from exc
+def _parse_servers_dict(raw: Any, *, literal: bool, source: str) -> dict[str, McpServerConfig]:
     if not isinstance(raw, dict):
-        raise ValueError(f"Expected JSON object in {path}")
+        raise ValueError(f"Expected JSON object in {source}")
     entries = raw.get("mcpServers", {})
     if not isinstance(entries, dict):
-        raise ValueError(f"Expected mcpServers object in {path}")
+        raise ValueError(f"Expected mcpServers object in {source}")
     loaded: dict[str, McpServerConfig] = {}
     for name, entry in entries.items():
         if not isinstance(name, str) or not valid_server_name(name):
@@ -127,23 +180,54 @@ def _read_config_file(path: Path, *, literal: bool) -> dict[str, McpServerConfig
     return loaded
 
 
-def load_servers(
-    cwd: Path,
-    home: Path | None = None,
-    session_config: Path | None = None,
-) -> dict[str, McpServerConfig]:
-    """Load global, project, and optional ACP session MCP server configurations.
+def _read_config_file(path: Path, *, literal: bool) -> dict[str, McpServerConfig]:
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"Cannot read {path}: {exc}") from exc
+    return _parse_servers_dict(raw, literal=literal, source=str(path))
 
-    Project entries override global entries by name. Session entries use literal
-    values and cannot collide with configured global/project names.
+
+def fetch_session_servers(sock_path: Path, token: str) -> dict[str, McpServerConfig]:
+    """Fetch per-session ACP MCP servers from a private token-authenticated Unix socket."""
+    if not token:
+        raise ValueError("Missing RIO_MCP_SOCKET_TOKEN for --mcp-socket")
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
+            conn.settimeout(SOCKET_TIMEOUT_S)
+            conn.connect(str(sock_path))
+            conn.sendall((json.dumps({"token": token}) + "\n").encode("utf-8"))
+            conn.shutdown(socket.SHUT_WR)
+            chunks: list[bytes] = []
+            while chunk := conn.recv(65536):
+                chunks.append(chunk)
+    except OSError:
+        raise ValueError("Cannot fetch session MCP configuration from socket") from None
+    try:
+        raw = json.loads(b"".join(chunks).decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        raise ValueError("Invalid session MCP payload from socket") from None
+    if isinstance(raw, dict) and raw.get("error"):
+        raise ValueError(str(raw["error"]))
+    return _parse_servers_dict(raw, literal=True, source="session socket")
+
+
+def load_servers(
+    home: Path | None = None,
+    *,
+    session_servers: dict[str, McpServerConfig] | None = None,
+) -> dict[str, McpServerConfig]:
+    """Load user-configured MCP servers from ``~/.rio/mcp.json`` and optional ACP session servers.
+
+    Never auto-loads ``<cwd>/.mcp.json`` from an untrusted repository.
+    Session servers use literal values and cannot collide with user server names.
     """
     rio_home = home or (Path.home() / ".rio")
     servers: dict[str, McpServerConfig] = {}
-    for path in (rio_home / "mcp.json", cwd / ".mcp.json"):
-        if path.is_file():
-            servers.update(_read_config_file(path, literal=False))
-    if session_config is not None and session_config.is_file():
-        session_servers = _read_config_file(session_config, literal=True)
+    user_config = rio_home / "mcp.json"
+    if user_config.is_file():
+        servers.update(_read_config_file(user_config, literal=False))
+    if session_servers:
         overlap = sorted(servers.keys() & session_servers.keys())
         if overlap:
             raise ValueError(f"Session MCP servers collide with configured servers: {overlap}")
@@ -174,6 +258,7 @@ class _Connection:
                     stderr=subprocess.DEVNULL,
                     env=env,
                     cwd=config.cwd or None,
+                    start_new_session=True,
                 )
             except OSError as exc:
                 reason = exc.strerror or exc
@@ -330,7 +415,9 @@ class _Connection:
         deadline = time.monotonic() + TASK_POLL_TIMEOUT_S
         poll_ms = created.get("pollIntervalMs", 100)
         while True:
-            sleep_s = min(max(int(poll_ms) if isinstance(poll_ms, int) else 100, 10), 2000) / 1000.0
+            sleep_s = (
+                min(max(int(poll_ms) if isinstance(poll_ms, int) else 100, 10), 2000) / 1000.0
+            )
             time.sleep(sleep_s)
             current = self.request("tasks/get", {"taskId": task_id})
             status = current.get("status")
@@ -375,7 +462,8 @@ class _Connection:
     def close(self) -> None:
         if self.process is not None:
             if self.process.poll() is None:
-                self.process.kill()
+                with suppress(ProcessLookupError, OSError):
+                    os.killpg(self.process.pid, signal.SIGKILL)
             self.process.wait()
             self.process = None
 
@@ -520,7 +608,9 @@ class McpClient:
         """Read direct children of a skill directory via ``resources/directory/read``."""
         conn = self._connect(server_name)
         if not conn.supports_skill_directory_read():
-            raise McpClientError(f"{server_name}: server does not support resources/directory/read")
+            raise McpClientError(
+                f"{server_name}: server does not support resources/directory/read"
+            )
         result = conn.request("resources/directory/read", {"uri": uri})
         resources = result.get("resources", [])
         return [r for r in resources if isinstance(r, dict)] if isinstance(resources, list) else []

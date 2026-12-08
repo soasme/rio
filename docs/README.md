@@ -12,7 +12,7 @@ Published site: [soasme.github.io/rio](https://soasme.github.io/rio/)
 
 - [Command-line interface](reference/cli.md)
 - [Agent CLIs](reference/agents.md)
-- [MCP configuration](reference/configuration.md)
+- [Configuration](reference/configuration.md)
 
 ## Protocols
 

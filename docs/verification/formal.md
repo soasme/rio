@@ -10,7 +10,7 @@ Rio validates its runtime contracts, protocol state machines, and grading invari
 uv run tanny check src/rio/tools.py specs
 ```
 
-Tanny explores every reachable state of all 15 models without executing user code:
+Tanny explores every reachable state of all 16 models without executing user code:
 
 | Model | Target | Checked invariants & liveness properties |
 | --- | --- | --- |
@@ -19,13 +19,14 @@ Tanny explores every reachable state of all 15 models without executing user cod
 | `specs/codemode_call.py::codemode_call_model` | `rio.tools.run_code` | `std=False` always; mounts happen before exec; elapsed bounded by timeout; worker closed and `/tmp` removed on exit, kill, or crash; every call terminates |
 | `specs/rio_vfs.py::rio_vfs_model` | `rio.vfs.RioVfs` | Reading `/rio/` or `/rio/mcp/` never connects eagerly; only `/rio/cmd`, `/rio/cmd/<id>/ctl`, and `/rio/mcp/<server>/<tool>` are writable; write-then-read executes once |
 | `specs/cmd_jobs.py::cmd_jobs_model` | `rio.cmd.CmdManager` | Async `/rio/cmd/<id>` jobs bound elapsed by timeout, kill process groups on timeout/cancel/close, leave zero orphans, and always terminate |
+| `specs/security_hardening.py::security_hardening_model` | `rio.mcp_client`, `rio.shellenv`, `rio.acp` | Repo `.mcp.json` is never auto-loaded; ACP session secrets never touch disk; `/rio/cmd/` subprocesses never observe filtered secrets; token-gated Unix socket closes cleanly |
 | `specs/agent_run.py::no_prior_file_model`, `prior_file_model` | `rio.cli._run`, `launch` | Launch files written only while working and always restored on exit or interrupt; OSC 7501 reports exact 2-state lifecycle; every pending tool call is answered or run ends |
 | `specs/mcp_server.py::mcp_server_model` | `rio.mcp.serve` | One reply per request in arrival order; notifications get no reply; every request is answered |
 | `specs/mcp_client.py::mcp_client_model` | `rio.mcp_client.McpClient` | Only configured servers connect; lazy connect until called; `close()` disconnects all servers and stays closed |
 | `specs/mcp_oauth.py::mcp_oauth_model` | `rio.mcp_oauth`, `rio.mcp_client` | At most one token fetch per HTTP 401 challenge (no retry loops); retry requires token; challenge resolves |
 | `specs/mcp_tasks.py::mcp_tasks_model`, `mcp_tasks_without_cap_model` | `rio.mcp_tasks` | Task handles never created without client capability; `completed` has result, `failed` has error, disjoint; cancel leads to terminal state |
 | `specs/mcp_skills.py::mcp_skills_full_model`, `mcp_skills_no_dir_model` | `rio.mcp_skills`, `rio.mcp_client` | `skills/list` requires extension capability; `resources/directory/read` requires `directoryRead: true`; skill read accepted only when SHA-256 digest matches |
-| `specs/acp_server.py::acp_server_model` | `rio.acp.Server` | `initialize` before sessions; single active prompt per session; cancellation returns to `idle`; `close()` cleans sessions and removes private MCP config files |
+| `specs/acp_server.py::acp_server_model` | `rio.acp.Server` | `initialize` before sessions; single active prompt per session; cancellation returns to `idle`; `close()` cleans sessions and closes the in-memory MCP Unix socket |
 
 ## Lean 4 Behavior Models (`tests/lean/`)
 
@@ -37,7 +38,7 @@ cd tests/lean && lake build
 
 | Module | Theorems |
 | --- | --- |
-| `RioAgent.lean` | MCP notifications get no reply, known methods (`initialize`, `server/discover`, `tools/*`, `tasks/*`, `skills/*`, `resources/*`) are answered; only `python` is listed (`bash` and unknown tools are errors); distinct output files per call; only `/rio/mcp/<server>/<tool>` is writable in `/rio/`; task handles require client capability; tampered skill digests and ungated directory reads are rejected; session MCP name collisions rejected; ACP rejects sessions before `initialize`; every agent CLI receives the `rio` MCP server |
+| `RioAgent.lean` | MCP notifications get no reply, known methods (`initialize`, `server/discover`, `tools/*`, `tasks/*`, `skills/*`, `resources/*`) are answered; only `python` is listed (`bash` and unknown tools are errors); distinct output files per call; only `/rio/cmd`, `/rio/cmd/<id>/ctl`, and `/rio/mcp/<server>/<tool>` are writable in `/rio/`; repo `.mcp.json` is never auto-loaded, default `env_policy` drops secrets, CRLF HTTP headers are rejected; task handles require client capability; tampered skill digests and ungated directory reads are rejected; session MCP name collisions rejected; ACP rejects sessions before `initialize`; every agent CLI receives the `rio` MCP server |
 | `RioCli.lean` | Bare `rio` exits 2; known `--agent` validation; OSC 7501 environment override beats TTY detection; 2-state lifecycle (`working` -> `done`/`error`/`idle`); exit codes (`0`, agent code, `1` missing CLI, `130` interrupt); release checks run before publishing |
 | `RioEvals.lean` | Timeouts, skipped tests, missing required tests, and zero exits without tests never pass grading; changed inputs or dropped trials block comparison; Git index staging/committing cannot hide file diffs; failed attempts contribute to cost and unknown usage is never treated as free |
 

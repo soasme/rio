@@ -91,9 +91,13 @@ def test_initialize_session_prompt_and_streaming(tmp_path: Path) -> None:
         },
     )
     sid = out[-1]["result"]["sessionId"]
-    mcp_file = tmp_path / "runs" / sid / "acp-mcp.json"
-    assert mcp_file.is_file()
-    assert (os.stat(mcp_file).st_mode & 0o777) == 0o600
+    # Zero session MCP credential files written to disk; served over private Unix socket.
+    assert not (tmp_path / "runs" / sid / "acp-mcp.json").exists()
+    session_obj = server.sessions[sid]
+    assert session_obj.broker is not None
+    sock_path = session_obj.broker.path
+    assert sock_path.exists()
+    assert (os.stat(sock_path).st_mode & 0o777) == 0o600
 
     _send(
         server,
@@ -109,11 +113,12 @@ def test_initialize_session_prompt_and_streaming(tmp_path: Path) -> None:
     assert [u["content"]["text"] for u in updates] == ["hello ", "world"]
     reply = next(m for m in out if m.get("id") == 3)
     assert reply["result"] == {"stopReason": "end_turn"}
-    assert seen_runs[0].mcp_config == mcp_file
+    assert seen_runs[0].mcp_socket == sock_path
+    assert seen_runs[0].mcp_socket_token == session_obj.broker.token
     assert seen_runs[0].mcp_servers == ["docs"]
 
     server.close()
-    assert not mcp_file.exists()
+    assert not sock_path.exists()
 
 
 def test_cancel_concurrent_prompt_and_duplicate_id(tmp_path: Path) -> None:

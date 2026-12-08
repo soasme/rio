@@ -59,9 +59,10 @@ Pass `-m MODEL` in `args` to select a specific model for the underlying agent CL
 
 Clients may pass `mcpServers` in `session/new` using either **stdio** (`name`, `command`, `args`, `env`) or **Streamable HTTP** (`type: "http"`, `name`, `url`, `headers`), where `env` and `headers` are arrays of `{"name": "...", "value": "..."}` pairs.
 
-- Duplicate names or collisions with `~/.rio/mcp.json` / `<cwd>/.mcp.json` are rejected with `-32602`.
+- Duplicate names or collisions with `~/.rio/mcp.json` are rejected with `-32602` (`<cwd>/.mcp.json` is never loaded).
+- Duplicate `env` or `headers` keys, invalid RFC 7230 HTTP header names, `\r`/`\n`/NUL control bytes, and URLs with userinfo, fragments, or port `0` are rejected with `-32602`.
 - Values stay literal (never expanded from host environment variables).
-- Credentials are written only to a private `0600` file inside the session run directory and deleted when `rio acp` closes.
+- Session server definitions stay in memory and are delivered to `rio mcp` over a private `0600` Unix domain socket authenticated by `RIO_MCP_SOCKET_TOKEN` (which `/rio/cmd/` strips by default); the socket is removed when `rio acp` closes.
 
 ## Limits & Wire Hygiene
 

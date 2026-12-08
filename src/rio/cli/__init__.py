@@ -14,7 +14,7 @@ from pathlib import Path
 from rio import acp, mcp
 from rio.agents import AGENTS, Launch, Run
 from rio.cli import status
-from rio.mcp_client import load_servers
+from rio.mcp_client import fetch_session_servers, load_servers
 from rio.version import current_version
 
 
@@ -47,7 +47,9 @@ def build_parser() -> argparse.ArgumentParser:
     mcp_parser.add_argument("--cwd", type=Path, help="Working directory for code execution.")
     mcp_parser.add_argument("--out", type=Path, help="Directory for full command output.")
     mcp_parser.add_argument(
-        "--mcp-config", type=Path, help="Optional private JSON file with extra MCP servers."
+        "--mcp-socket",
+        type=Path,
+        help="Optional private Unix socket serving session MCP servers.",
     )
     mcp_parser.set_defaults(handler=_mcp)
 
@@ -83,7 +85,7 @@ def _run(args: argparse.Namespace) -> None:
         print(f"rio: error: Working directory does not exist: {cwd}", file=sys.stderr)
         raise SystemExit(1)
     try:
-        configured = sorted(load_servers(cwd).keys())
+        configured = sorted(load_servers().keys())
     except ValueError as exc:
         print(f"rio: error: {exc}", file=sys.stderr)
         raise SystemExit(1) from None
@@ -136,7 +138,12 @@ def _mcp(args: argparse.Namespace) -> None:
     cwd = (args.cwd or Path.cwd()).resolve()
     out = args.out or runs_dir() / uuid.uuid4().hex / "out"
     try:
-        servers = load_servers(cwd, session_config=args.mcp_config)
+        session_servers = (
+            fetch_session_servers(args.mcp_socket, os.environ.get("RIO_MCP_SOCKET_TOKEN", ""))
+            if args.mcp_socket is not None
+            else None
+        )
+        servers = load_servers(session_servers=session_servers)
     except ValueError as exc:
         print(f"rio: error: {exc}", file=sys.stderr)
         raise SystemExit(1) from None

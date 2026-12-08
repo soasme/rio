@@ -144,14 +144,12 @@ def test_streamable_http_json_and_sse(tmp_path: Path) -> None:
         httpd.server_close()
 
 
-def test_load_servers_precedence_env_expansion_and_collision(
+def test_load_servers_user_env_expansion_and_session_collision(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("API_TOK", "expanded-token")
     home = tmp_path / "home"
-    cwd = tmp_path / "proj"
     home.mkdir()
-    cwd.mkdir()
     (home / "mcp.json").write_text(
         json.dumps(
             {
@@ -165,33 +163,25 @@ def test_load_servers_precedence_env_expansion_and_collision(
             }
         )
     )
-    (cwd / ".mcp.json").write_text(
-        json.dumps({"mcpServers": {"shared": {"command": "echo", "args": ["local"]}}})
-    )
-    session = tmp_path / "acp-mcp.json"
-    session.write_text(
-        json.dumps(
-            {
-                "mcpServers": {
-                    "sess": {
-                        "url": "http://127.0.0.1:9999/mcp",
-                        "headers": {"X-Tok": "${API_TOK}"},
-                    }
-                }
-            }
+    session_servers = {
+        "sess": McpServerConfig(
+            url="http://127.0.0.1:9999/mcp",
+            headers={"X-Tok": "${API_TOK}"},
+            literal=True,
         )
-    )
-    loaded = load_servers(cwd, home=home, session_config=session)
-    assert loaded["shared"].command == "echo"
+    }
+    loaded = load_servers(home=home, session_servers=session_servers)
+    assert loaded["shared"].url == "https://global.example/mcp"
     assert loaded["global_only"].resolved_headers() == {"Authorization": "Bearer expanded-token"}
     # Session servers stay literal (never expand host env vars).
     assert loaded["sess"].resolved_headers() == {"X-Tok": "${API_TOK}"}
 
     # Colliding session server name is rejected.
-    bad_session = tmp_path / "bad.json"
-    bad_session.write_text(json.dumps({"mcpServers": {"shared": {"command": "true"}}}))
     with pytest.raises(ValueError, match="collide"):
-        load_servers(cwd, home=home, session_config=bad_session)
+        load_servers(
+            home=home,
+            session_servers={"shared": McpServerConfig(command="true", literal=True)},
+        )
 
 
 def test_unknown_server_and_closed_client_fail_closed() -> None:

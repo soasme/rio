@@ -1,13 +1,10 @@
-# MCP Configuration
+# Configuration
 
-Rio connects external MCP servers into Small Python codemode lazily on first use. Servers can be configured globally, per project, or supplied per session by an ACP editor client.
+Rio configures external MCP servers and subprocess environment policies strictly from user-owned files under `~/.rio/` (or explicit ACP client requests). Repository files such as `<cwd>/.mcp.json` are never auto-loaded, so opening an untrusted checkout cannot execute commands or inject MCP servers.
 
-## Configuration Files
+## MCP Servers (`~/.rio/mcp.json`)
 
-Rio reads two optional JSON files using the standard `mcpServers` object:
-
-1. `~/.rio/mcp.json` — user-wide defaults.
-2. `<cwd>/.mcp.json` — project-scoped servers; entries override global servers with the same name.
+Rio connects external MCP servers into Small Python codemode lazily on first use. Define user-wide servers in `~/.rio/mcp.json` using the standard `mcpServers` object:
 
 ```json
 {
@@ -29,7 +26,7 @@ Rio reads two optional JSON files using the standard `mcpServers` object:
 }
 ```
 
-Each server entry must specify **either** `command` (stdio transport) **or** `url` (Streamable HTTP transport, `http://` or `https://`), never both.
+Each server entry must specify **either** `command` (stdio transport) **or** `url` (Streamable HTTP transport, `http://` or `https://`), never both. HTTP URLs must include a host and reject userinfo (`user:pass@`), fragments (`#...`), port `0`, and control characters. HTTP header names must be valid RFC 7230 tokens and values cannot contain `\r`, `\n`, or NUL bytes.
 
 ### Server Naming Rules
 
@@ -37,7 +34,33 @@ Server names must match `^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`: start with an ASCI
 
 ### Environment Expansion
 
-In `~/.rio/mcp.json` and `<cwd>/.mcp.json`, `${VAR}` references inside `env`, `headers`, and `oauth` string fields expand from the host environment when loaded. Unset variables expand to the empty string.
+In `~/.rio/mcp.json`, `${VAR}` references inside `env`, `headers`, and `oauth` string fields expand from the host environment when loaded. Unset variables expand to the empty string.
+
+## Command Environment Policy (`~/.rio/config.json`)
+
+Commands submitted to `/rio/cmd` run with a filtered copy of the host environment so host API keys, secrets, and tokens do not leak to untrusted repository scripts or build tools.
+
+By default (`inherit: "all"`), Rio drops any variable matching `*KEY*`, `*SECRET*`, or `*TOKEN*` (case-insensitive), including `RIO_MCP_SOCKET_TOKEN`. You can customize this policy only in user-owned `~/.rio/config.json`:
+
+```json
+{
+  "env_policy": {
+    "inherit": "all",
+    "exclude": ["*KEY*", "*SECRET*", "*TOKEN*", "AWS_*"],
+    "include_only": [],
+    "set": {
+      "CI": "1"
+    }
+  }
+}
+```
+
+| Field | Default | Behavior |
+| --- | --- | --- |
+| `inherit` | `"all"` | `"all"` inherits host env minus `exclude`; `"core"` keeps only minimal POSIX/macOS vars (`PATH`, `HOME`, `USER`, `LANG`, `TERM`, `TMPDIR`, etc.); `"none"` starts empty. |
+| `exclude` | `["*KEY*", "*SECRET*", "*TOKEN*"]` | Case-insensitive glob patterns removed after inheritance. |
+| `include_only` | `[]` | When non-empty, keeps only matching variable names (still filtered by `exclude`). |
+| `set` | `{}` | Explicit literal key/value overrides applied last. |
 
 ## OAuth Client Credentials
 
@@ -70,9 +93,10 @@ When the server responds with HTTP `401`, Rio discovers RFC 9728 Protected Resou
 
 ## ACP Per-Session Servers
 
-When an editor opens a session via `rio acp` (`session/new` with `mcpServers`), Rio validates the client-supplied list and writes a private `0600` JSON file (`acp-mcp.json`) inside `~/.rio/runs/<sessionId>/`, passed to `rio mcp --mcp-config`.
+When an editor opens a session via `rio acp` (`session/new` with `mcpServers`), Rio validates the client-supplied list and holds it in memory behind a private `0600` Unix domain socket (`--mcp-socket`), authenticated by a per-session random bearer token in `RIO_MCP_SOCKET_TOKEN`.
 
-- **Literal values**: client-supplied `env` and `headers` are never expanded from `${VAR}` on the host.
-- **No collisions**: session server names cannot duplicate each other or collide with names in `~/.rio/mcp.json` or `<cwd>/.mcp.json`.
-- **Clean teardown**: the private config file is unlinked when the ACP server closes.
+- **Zero credentials on disk**: session MCP headers and env secrets are never written to a JSON file.
+- **Literal values**: client-supplied `env` and `headers` are never expanded from `${VAR}` on the host, and duplicate keys are rejected.
+- **No collisions**: session server names cannot duplicate each other or collide with names in `~/.rio/mcp.json`.
+- **Clean teardown**: the Unix socket and its `0700` parent directory are removed when `rio acp` closes.
 - **Sanitized errors**: transport failures never echo URLs, headers, or credentials.

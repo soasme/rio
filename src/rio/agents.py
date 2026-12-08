@@ -60,7 +60,8 @@ class Run(BaseModel):
     cwd: Path
     home: Path
     model: str | None = None
-    mcp_config: Path | None = None
+    mcp_socket: Path | None = None
+    mcp_socket_token: str | None = None
     mcp_servers: list[str] = Field(default_factory=list)
 
     @property
@@ -73,11 +74,18 @@ class Run(BaseModel):
         return PROMPT.format(cwd=self.cwd, mcp_note=mcp_note)
 
     @property
+    def server_env(self) -> dict[str, str]:
+        """Private env vars forwarded to the agent CLI / ``rio mcp`` child."""
+        if self.mcp_socket is not None and self.mcp_socket_token:
+            return {"RIO_MCP_SOCKET_TOKEN": self.mcp_socket_token}
+        return {}
+
+    @property
     def server(self) -> dict[str, object]:
         """The stdio command that starts ``rio mcp`` for this run."""
         args = ["mcp", "--cwd", str(self.cwd), "--out", str(self.home / "out")]
-        if self.mcp_config is not None:
-            args += ["--mcp-config", str(self.mcp_config)]
+        if self.mcp_socket is not None:
+            args += ["--mcp-socket", str(self.mcp_socket)]
         # The installed script, not `python -m rio`: Gemini security-checks interpreter
         # arguments as script paths.
         script = Path(sys.executable).with_name("rio")
@@ -103,7 +111,7 @@ def claude(run: Run) -> Launch:
         argv += ["--model", run.model]
     return Launch(
         argv=[*argv, "--allowedTools", "mcp__rio__python"],
-        env={"MCP_TOOL_TIMEOUT": str(MAX_TIMEOUT_S * 1000)},
+        env={"MCP_TOOL_TIMEOUT": str(MAX_TIMEOUT_S * 1000), **run.server_env},
     )
 
 
@@ -131,7 +139,7 @@ def codex(run: Run) -> Launch:
     ]
     if run.model:
         argv += ["-m", run.model]
-    return Launch(argv=[*argv, "--", run.task])
+    return Launch(argv=[*argv, "--", run.task], env=run.server_env)
 
 
 def gemini(run: Run) -> Launch:
@@ -146,7 +154,11 @@ def gemini(run: Run) -> Launch:
     }
     return Launch(
         argv=argv,
-        env={"GEMINI_CLI_SYSTEM_SETTINGS_PATH": str(settings), "GEMINI_SYSTEM_MD": str(system)},
+        env={
+            "GEMINI_CLI_SYSTEM_SETTINGS_PATH": str(settings),
+            "GEMINI_SYSTEM_MD": str(system),
+            **run.server_env,
+        },
         files={settings: json.dumps(config, indent=1), system: run.system},
     )
 
@@ -159,6 +171,7 @@ def agy(run: Run) -> Launch:
         argv += ["--model", run.model]
     return Launch(
         argv=[*argv, "--print-timeout", "0s"],
+        env=run.server_env,
         files={config: json.dumps({"mcpServers": {"rio": run.server}}, indent=1)},
     )
 

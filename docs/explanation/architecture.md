@@ -21,7 +21,8 @@ flowchart LR
 | Module | Job |
 | --- | --- |
 | `rio.tools` | Run one Small Python codemode call: `std=False` (builtins only), closure-wrapped `open()`, model-chosen timeout, bounded output. |
-| `rio.cmd` | Run asynchronous `/rio/cmd/<id>` background command jobs in isolated process groups with timeout and cancel cleanup. |
+| `rio.cmd` | Run asynchronous `/rio/cmd/<id>` background command jobs in isolated process groups with filtered environments and timeout/cancel cleanup. |
+| `rio.shellenv` | Filter host secrets (`*KEY*`, `*SECRET*`, `*TOKEN*`) out of `/rio/cmd/` subprocess environments using `~/.rio/config.json`. |
 | `rio.vfs` | Virtual `/rio/` filesystem for progressive disclosure (`/rio/fs/`, `/rio/cmd/`, `/rio/mcp/`, `/rio/skills/`) and `r+` RPC. |
 | `rio.mcp` | Serve `python`, `io.modelcontextprotocol/tasks`, and `io.modelcontextprotocol/skills` over stdio MCP. |
 | `rio.mcp_client` | Connect external stdio and Streamable HTTP MCP servers behind `/rio/mcp/` and `/rio/skills/`. |
@@ -50,14 +51,17 @@ file replaces any admin system settings for that run.
 
 ## External MCP servers and extensions
 
-External MCP servers are configured in `~/.rio/mcp.json` and `<cwd>/.mcp.json` using
-the standard `mcpServers` object (project entries override global entries by name;
-`${VAR}` expands from the environment). HTTP servers may include an `oauth` object
+External MCP servers are configured strictly in user-owned `~/.rio/mcp.json` using
+the standard `mcpServers` object (`${VAR}` expands from the host environment; repository
+`<cwd>/.mcp.json` files are never auto-loaded). HTTP servers may include an `oauth` object
 (`clientId` plus `clientSecret` or `privateKeyFile`) for the MCP OAuth Client
 Credentials extension. Over `rio acp`, clients may also supply per-session stdio
 or Streamable HTTP servers in `session/new` (`mcpServers`); their environment values
-and HTTP headers stay literal and cannot collide with configured server names.
-Connections open lazily on first use and close when `rio mcp` exits.
+and HTTP headers stay literal, pass RFC 7230 / URL validation, cannot collide with
+`~/.rio/mcp.json`, and are delivered over an in-memory `0600` Unix domain socket
+authenticated by `RIO_MCP_SOCKET_TOKEN` rather than written to disk.
+Connections open lazily on first use; stdio servers run in their own process group
+and are terminated cleanly when `rio mcp` exits.
 
 Rio implements three official MCP extensions on both server and client where
 applicable:
@@ -77,13 +81,17 @@ applicable:
 
 Each run or ACP session gets `~/.rio/runs/RUN_ID/`. `out/` holds the full output of
 each codemode call, numbered in call order; generated settings and prompt files sit
-beside it. Private ACP session MCP configs (`0600`) are removed when the ACP server
-closes. Conversation history, resume and usage belong to the agent CLI.
+beside it. ACP session MCP credentials stay in memory behind a `0600` Unix socket
+that is removed when the ACP server closes. Conversation history, resume and usage
+belong to the agent CLI.
 
 ## Safety
 
 Small Python runs each call in its own worker process with `std=False` and mounts
-only `cwd` and a fresh per-call `/tmp` (no shell/bash tool). However, approvals are
-turned off on the agent CLI, codemode can write files inside `cwd`, and configured
-external stdio MCP servers run with your user permissions. Use a container or VM for
-untrusted repositories or untrusted MCP servers.
+only `cwd`, a fresh per-call `/tmp`, and `/rio/` (no shell/bash tool). Repository
+`<cwd>/.mcp.json` files are never auto-loaded, and `/rio/cmd/` subprocesses drop
+`*KEY*`, `*SECRET*`, and `*TOKEN*` environment variables by default (configurable
+only via `~/.rio/config.json`). However, approvals are turned off on the agent CLI,
+codemode can write files inside `cwd` and submit commands via `/rio/cmd`, and
+user-configured external stdio MCP servers run with your user permissions. Use a
+container or VM for untrusted repositories or untrusted MCP servers.

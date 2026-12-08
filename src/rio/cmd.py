@@ -21,6 +21,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel
 
+from rio.shellenv import EnvPolicy, filter_env, load_env_policy
+
 DEFAULT_CMD_TIMEOUT_S = 120
 MAX_CMD_TIMEOUT_S = 86_400
 MAX_CMD_OUTPUT_BYTES = 40_000
@@ -117,9 +119,15 @@ class _RunningJob:
 class CmdManager:
     """Lifecycle manager for asynchronous ``/rio/cmd/<id>`` background jobs."""
 
-    def __init__(self, cwd: Path, out_dir: Path) -> None:
+    def __init__(
+        self,
+        cwd: Path,
+        out_dir: Path,
+        env_policy: EnvPolicy | None = None,
+    ) -> None:
         self.cwd = cwd.resolve()
         self.out_dir = out_dir.resolve()
+        self.env_policy = env_policy if env_policy is not None else load_env_policy()
         self._lock = threading.Lock()
         self._next_id = 0
         self._jobs: dict[str, _RunningJob] = {}
@@ -148,6 +156,7 @@ class CmdManager:
                 proc = subprocess.Popen(
                     ["bash", "-c", command],
                     cwd=self.cwd,
+                    env=filter_env(os.environ, self.env_policy),
                     stdin=subprocess.DEVNULL,
                     stdout=out_file,
                     stderr=subprocess.STDOUT,
