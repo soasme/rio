@@ -25,9 +25,11 @@ import time
 from contextlib import suppress
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, get_args
 
 from pydantic import BaseModel, Field
+
+from rio._util import append_private_jsonl
 
 PROTOCOL_VERSION = 1
 RUN_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
@@ -39,9 +41,66 @@ EventSource = Literal["human", "agent", "mcp", "system"]
 EventKind = Literal["steer", "notify", "mcp_notification"]
 EventPriority = Literal["normal", "high", "interrupt"]
 
-_VALID_SOURCES = frozenset({"human", "agent", "mcp", "system"})
-_VALID_KINDS = frozenset({"steer", "notify", "mcp_notification"})
-_VALID_PRIORITIES = frozenset({"normal", "high", "interrupt"})
+_VALID_SOURCES = frozenset(get_args(EventSource))
+_VALID_KINDS = frozenset(get_args(EventKind))
+_VALID_PRIORITIES = frozenset(get_args(EventPriority))
+
+
+class SteerPayload(BaseModel):
+    """Validated steering payload shared across CLI, VFS, MCP, and ACP entrypoints."""
+
+    source: EventSource
+    kind: EventKind
+    sender: str
+    priority: EventPriority
+    body: str
+    data: dict[str, Any] = Field(default_factory=dict)
+
+
+def parse_steer_params(
+    params: dict[str, Any],
+    *,
+    default_source: EventSource = "human",
+    strict_enums: bool = True,
+) -> SteerPayload:
+    """Validate and normalize a steering/notification params dictionary."""
+    raw_body = params.get("body") if isinstance(params.get("body"), str) else params.get("message")
+    if not isinstance(raw_body, str) or not raw_body.strip() or "\x00" in raw_body:
+        raise ValueError("body or message must be a nonempty string.")
+    raw_source = params.get("source", default_source)
+    if raw_source not in _VALID_SOURCES or (strict_enums and raw_source == "mcp"):
+        if strict_enums:
+            raise ValueError(f"Invalid steer source: {raw_source!r}.")
+        raw_source = default_source
+    source: EventSource = raw_source
+    raw_kind = params.get("kind", "steer")
+    if raw_kind not in _VALID_KINDS or (strict_enums and raw_kind == "mcp_notification"):
+        if strict_enums:
+            raise ValueError(f"Invalid steer kind: {raw_kind!r}.")
+        raw_kind = "steer"
+    kind: EventKind = raw_kind
+    raw_prio = params.get("priority", "high")
+    if raw_prio not in _VALID_PRIORITIES:
+        if strict_enums:
+            raise ValueError(f"Invalid steer priority: {raw_prio!r}.")
+        raw_prio = "high"
+    priority: EventPriority = raw_prio
+    raw_sender = params.get("sender")
+    sender = (
+        raw_sender.strip()
+        if isinstance(raw_sender, str) and raw_sender.strip() and "\x00" not in raw_sender
+        else source
+    )
+    raw_data = params.get("data")
+    data: dict[str, Any] = raw_data if isinstance(raw_data, dict) else {}
+    return SteerPayload(
+        source=source,
+        kind=kind,
+        sender=sender[:128],
+        priority=priority,
+        body=raw_body.strip()[:MAX_EVENT_BODY_CHARS],
+        data=data,
+    )
 
 
 class EventRecord(BaseModel):
@@ -150,13 +209,7 @@ def append_event(
         "body": clean_body,
         "data": data if isinstance(data, dict) else {},
     }
-    line = (json.dumps(wire, ensure_ascii=False) + "\n").encode("utf-8")
-    inbox_path.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(inbox_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
-    try:
-        os.write(fd, line)
-    finally:
-        os.close(fd)
+    append_private_jsonl(inbox_path, wire)
     return wire
 
 

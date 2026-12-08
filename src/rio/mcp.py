@@ -23,14 +23,12 @@ from rio.extensions.types import (
     SessionShutdownEvent,
     SessionStartEvent,
 )
-from rio.hooks import HookRunner, load_hooks
+from rio.hooks import HookRunner, load_hooks, register_shell_hooks
 from rio.inbox import (
     EventInbox,
-    EventKind,
-    EventPriority,
     EventRecord,
-    EventSource,
     format_piggyback,
+    parse_steer_params,
 )
 from rio.mcp_client import McpClient, McpServerConfig
 from rio.mcp_skills import SKILLS_EXTENSION, SkillCatalog
@@ -90,6 +88,11 @@ class Server:
         self.hooks = hooks if hooks is not None else HookRunner(load_hooks(), cwd=cwd)
         run_dir = out.parent if out.name == "out" else out
         self.inbox = inbox if inbox is not None else EventInbox(run_dir, cwd)
+        # Unify shell hooks onto ExtensionRuntime so one hook pipeline runs for cmd + mcp.
+        if self.hooks.has_hooks():
+            rt = extensions if extensions is not None else ExtensionRuntime()
+            rt.load_setup("rio.shell_hooks", lambda rio: register_shell_hooks(rio, self.hooks))
+            extensions = rt
         self.extensions = extensions
         self.ext_ctx: ExtensionContext | None = (
             ExtensionContext(
@@ -111,7 +114,6 @@ class Server:
             merged_servers.update(servers)
         self.mcp_client = McpClient(
             merged_servers,
-            hooks=self.hooks,
             on_notification=self.inbox.push_mcp_notification,
             extensions=extensions,
             ext_ctx=self.ext_ctx,
@@ -120,7 +122,6 @@ class Server:
             cwd,
             out,
             on_event=on_event,
-            hooks=self.hooks,
             extensions=extensions,
             ext_ctx=self.ext_ctx,
         )
@@ -149,34 +150,14 @@ class Server:
         }
 
     def _ingest_steer(self, params: dict[str, Any]) -> dict[str, Any]:
-        raw_body = params.get("body") if isinstance(params.get("body"), str) else params.get(
-            "message"
-        )
-        if not isinstance(raw_body, str) or not raw_body.strip():
-            raise ValueError("body or message must be a nonempty string")
-        raw_source = params.get("source", "agent")
-        source: EventSource = (
-            raw_source if raw_source in ("human", "agent", "mcp", "system") else "agent"
-        )
-        raw_kind = params.get("kind", "steer")
-        kind: EventKind = (
-            raw_kind if raw_kind in ("steer", "notify", "mcp_notification") else "steer"
-        )
-        raw_prio = params.get("priority", "high")
-        priority: EventPriority = (
-            raw_prio if raw_prio in ("normal", "high", "interrupt") else "high"
-        )
-        sender = params.get("sender")
-        sender_str = sender if isinstance(sender, str) and sender.strip() else source
-        raw_data = params.get("data")
-        data: dict[str, Any] = raw_data if isinstance(raw_data, dict) else {}
+        parsed = parse_steer_params(params, default_source="agent", strict_enums=False)
         rec = self.inbox.push(
-            source=source,
-            kind=kind,
-            sender=sender_str,
-            body=raw_body,
-            priority=priority,
-            data=data,
+            source=parsed.source,
+            kind=parsed.kind,
+            sender=parsed.sender,
+            body=parsed.body,
+            priority=parsed.priority,
+            data=parsed.data,
         )
         return {"ok": True, "id": rec.id}
 

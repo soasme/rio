@@ -18,7 +18,6 @@ import base64
 import json
 import os
 import re
-import signal
 import socket
 import subprocess
 import threading
@@ -33,6 +32,7 @@ from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from rio._util import kill_process_group
 from rio.hooks import HookRunner
 from rio.mcp_oauth import McpAuthError, McpOAuth, client_credentials_token
 from rio.mcp_skills import SKILLS_EXTENSION, verify_digest
@@ -587,8 +587,7 @@ class _Connection:
     def close(self) -> None:
         if self.process is not None:
             if self.process.poll() is None:
-                with suppress(ProcessLookupError, OSError):
-                    os.killpg(self.process.pid, signal.SIGKILL)
+                kill_process_group(self.process)
             self.process.wait()
             self.process = None
         if self._reader_thread is not None and self._reader_thread.is_alive():

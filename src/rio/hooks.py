@@ -12,14 +12,17 @@ JSON object on stdin and runs with a bounded timeout in its own process group:
 from __future__ import annotations
 
 import json
-import os
-import signal
 import subprocess
 from contextlib import suppress
 from pathlib import Path
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from rio._util import kill_process_group, load_user_config
+
+if TYPE_CHECKING:
+    from rio.extensions.runtime import ExtensionAPI
 
 HookEvent = Literal["pre_cmd", "post_cmd", "pre_mcp", "post_mcp"]
 PreHookEvent = Literal["pre_cmd", "pre_mcp"]
@@ -75,25 +78,8 @@ class HookConfig(BaseModel):
 
 def load_hooks(home: Path | None = None) -> HookConfig:
     """Read optional ``hooks`` from ``~/.rio/config.json``; never from a repo."""
-    rio_home = home or (Path.home() / ".rio")
-    path = rio_home / "config.json"
-    if not path.is_file():
-        return HookConfig()
-    try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return HookConfig()
-    if not isinstance(raw, dict):
-        return HookConfig()
-    section = raw.get("hooks")
-    if not isinstance(section, dict):
-        return HookConfig()
-    return HookConfig.model_validate(section)
-
-
-def _kill_group(proc: subprocess.Popen[str]) -> None:
-    with suppress(ProcessLookupError, OSError):
-        os.killpg(proc.pid, signal.SIGKILL)
+    section = load_user_config(home).get("hooks")
+    return HookConfig.model_validate(section) if isinstance(section, dict) else HookConfig()
 
 
 def _trim_reason(stderr: str, stdout: str, returncode: int) -> str:
@@ -149,7 +135,7 @@ class HookRunner:
             try:
                 stdout, stderr = proc.communicate(stdin_text, timeout=self.config.timeout_s)
             except subprocess.TimeoutExpired:
-                _kill_group(proc)
+                kill_process_group(proc)
                 with suppress(OSError, ValueError):
                     proc.communicate(timeout=2)
                 if blocking:
@@ -179,3 +165,53 @@ class HookRunner:
         outcome = self.run(event, payload, cwd=cwd)
         if not outcome.allowed:
             raise HookBlockedError(f"Hook {event} blocked: {outcome.reason}")
+
+    def has_hooks(self) -> bool:
+        return bool(
+            self.config.pre_cmd
+            or self.config.post_cmd
+            or self.config.pre_mcp
+            or self.config.post_mcp
+        )
+
+
+def register_shell_hooks(rio: ExtensionAPI, runner: HookRunner) -> None:
+    """Register user-configured shell hooks onto an ``ExtensionAPI`` instance."""
+    if runner.config.pre_cmd:
+        rio.on(
+            "before_cmd",
+            lambda ev, ctx: runner.check(
+                "pre_cmd", ev.model_dump(include={"command", "timeout_s"}), cwd=ctx.cwd
+            ),
+        )
+    if runner.config.post_cmd:
+        rio.on(
+            "after_cmd",
+            lambda ev, ctx: _run_void(
+                runner,
+                "post_cmd",
+                ev.model_dump(include={"job_id", "command", "status", "returncode"}),
+                ctx.cwd,
+            ),
+        )
+    if runner.config.pre_mcp:
+        rio.on(
+            "before_mcp",
+            lambda ev, ctx: runner.check(
+                "pre_mcp", ev.model_dump(include={"server", "tool", "arguments"}), cwd=ctx.cwd
+            ),
+        )
+    if runner.config.post_mcp:
+        rio.on(
+            "after_mcp",
+            lambda ev, ctx: _run_void(
+                runner,
+                "post_mcp",
+                ev.model_dump(include={"server", "tool", "arguments", "is_error"}),
+                ctx.cwd,
+            ),
+        )
+
+
+def _run_void(runner: HookRunner, event: HookEvent, payload: dict[str, Any], cwd: Path) -> None:
+    runner.run(event, payload, cwd=cwd)

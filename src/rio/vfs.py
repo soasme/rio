@@ -31,8 +31,7 @@ from rio.cmd import CmdManager, parse_cmd_request
 from rio.inbox import (
     DEFAULT_WAIT_TIMEOUT_S,
     EventInbox,
-    EventKind,
-    EventPriority,
+    parse_steer_params,
 )
 from rio.mcp_client import McpClient, McpClientError
 from rio.mcp_skills import SkillCatalog
@@ -375,23 +374,15 @@ class RioVfs:
         if not rest or rest == ["send"]:
             args = parse_call_args(payload)
             target = args.get("to")
-            body = args.get("body") or args.get("message")
             if not isinstance(target, str) or not target.strip():
                 raise ValueError("Inbox send requires a nonempty 'to' run_id")
-            if not isinstance(body, str) or not body.strip():
-                raise ValueError("Inbox send requires a nonempty 'body' string")
-            raw_kind = args.get("kind", "steer")
-            if raw_kind not in ("steer", "notify"):
-                raise ValueError(f"Invalid kind: {raw_kind!r}")
-            kind: EventKind = raw_kind
-            raw_prio = args.get("priority", "high")
-            if raw_prio not in ("normal", "high", "interrupt"):
-                raise ValueError(f"Invalid priority: {raw_prio!r}")
-            priority: EventPriority = raw_prio
-            raw_data = args.get("data")
-            data: dict[str, Any] = raw_data if isinstance(raw_data, dict) else {}
+            parsed = parse_steer_params(args, default_source="agent")
             sent_to = inbox.send_to_peer(
-                target.strip(), body, kind=kind, priority=priority, data=data
+                target.strip(),
+                parsed.body,
+                kind=parsed.kind,
+                priority=parsed.priority,
+                data=parsed.data,
             )
             return f"sent to {sent_to}\n"
         if rest == ["wait"]:

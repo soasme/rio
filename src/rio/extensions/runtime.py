@@ -4,14 +4,16 @@ from __future__ import annotations
 
 import hashlib
 import importlib.util
-import json
 import sys
 import threading
 from collections.abc import Callable, Sequence
 from contextlib import suppress
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any, TypeVar
 
+from pydantic import BaseModel
+
+from rio._util import load_user_config
 from rio.extensions.types import (
     API_VERSION,
     MAX_CONTINUATIONS,
@@ -53,10 +55,23 @@ from rio.extensions.types import (
     VfsProvider,
     valid_name,
 )
+from rio.hooks import HookBlockedError
 from rio.mcp_client import McpServerConfig, valid_server_name
+
+if TYPE_CHECKING:
+    from rio.agents import Run
 
 SetupFn = Callable[["ExtensionAPI"], None]
 EventHandler = Callable[[Any, ExtensionContext], Any]
+_EventT = TypeVar("_EventT", bound=BaseModel)
+_ResultT = TypeVar("_ResultT", bound=BaseModel)
+_GuardResultT = TypeVar(
+    "_GuardResultT",
+    BeforeRunResult,
+    BeforePythonResult,
+    BeforeCmdResult,
+    BeforeMcpResult,
+)
 
 
 def _resolve_ext_entry(path: Path) -> Path:
@@ -100,16 +115,11 @@ def discover_extension_paths(
                 _add((child / "__init__.py").resolve())
 
     if include_config:
-        cfg_path = rio_home / "config.json"
-        if cfg_path.is_file():
-            try:
-                raw = json.loads(cfg_path.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                raw = None
-            if isinstance(raw, dict) and isinstance(raw.get("extensions"), list):
-                for item in raw["extensions"]:
-                    if isinstance(item, str) and item.strip():
-                        _add(_resolve_ext_entry(Path(item.strip())))
+        raw = load_user_config(rio_home)
+        if isinstance(raw.get("extensions"), list):
+            for item in raw["extensions"]:
+                if isinstance(item, str) and item.strip():
+                    _add(_resolve_ext_entry(Path(item.strip())))
 
     for explicit in extra:
         _add(_resolve_ext_entry(explicit))
@@ -490,43 +500,147 @@ class ExtensionRuntime:
         with self._lock:
             return list(self._handlers.get(event, ()))
 
-    def dispatch_before_run(self, event: BeforeRunEvent, ctx: ExtensionContext) -> BeforeRunEvent:
+    def _dispatch_notify(self, name: EventName, event: Any, ctx: ExtensionContext) -> None:
+        for _ext_name, handler in self._handlers_for(name):
+            with suppress(Exception):
+                handler(event, ctx)
+
+    def _dispatch_guard(
+        self,
+        name: EventName,
+        event: _EventT,
+        ctx: ExtensionContext,
+        result_cls: type[_GuardResultT],
+        apply: Callable[[_EventT, _GuardResultT], dict[str, Any]],
+    ) -> _EventT:
         current = event.model_copy(deep=True)
-        for ext_name, handler in self._handlers_for("before_run"):
+        for ext_name, handler in self._handlers_for(name):
             try:
                 res = handler(current, ctx)
-            except ExtensionBlockedError:
+            except (ExtensionBlockedError, HookBlockedError):
                 raise
             except Exception as exc:
                 raise ExtensionBlockedError(
-                    f"Extension {ext_name!r} before_run failed: {exc}"
+                    f"Extension {ext_name!r} {name} failed: {exc}"
                 ) from None
             if res is None:
                 continue
-            parsed = (
-                res if isinstance(res, BeforeRunResult) else BeforeRunResult.model_validate(res)
-            )
+            parsed = res if isinstance(res, result_cls) else result_cls.model_validate(res)
             if parsed.block:
                 reason = parsed.reason or f"blocked by extension {ext_name!r}"
-                raise ExtensionBlockedError(f"Extension before_run blocked: {reason}")
+                raise ExtensionBlockedError(f"Extension {name} blocked: {reason}")
+            updates = apply(current, parsed)
+            if updates:
+                current = current.model_copy(update=updates)
+        return current
+
+    def _dispatch_transform(
+        self,
+        name: EventName,
+        event: _EventT,
+        ctx: ExtensionContext,
+        result_cls: type[_ResultT],
+        apply: Callable[[_EventT, _ResultT], dict[str, Any]],
+    ) -> _EventT:
+        current = event.model_copy(deep=True)
+        for _ext_name, handler in self._handlers_for(name):
+            try:
+                res = handler(current, ctx)
+            except Exception:
+                continue
+            if res is None:
+                continue
+            parsed = res if isinstance(res, result_cls) else result_cls.model_validate(res)
+            updates = apply(current, parsed)
+            if updates:
+                current = current.model_copy(update=updates)
+        return current
+
+    def prepare_run(
+        self,
+        run: Run,
+        *,
+        agent: str,
+        run_id: str,
+        iteration: int,
+        ctx: ExtensionContext,
+    ) -> Run:
+        """Apply ``before_run`` guards/mutations and emit ``run_start``."""
+        checked = self.dispatch_before_run(
+            BeforeRunEvent(
+                task=run.task,
+                agent=agent,
+                model=run.model,
+                cwd=run.cwd,
+                system_prompt=run.system,
+                env={},
+                iteration=iteration,
+            ),
+            ctx,
+        )
+        run = run.model_copy(
+            update={
+                "task": checked.task,
+                "system_override": checked.system_prompt,
+                "extra_env": checked.env,
+            }
+        )
+        self.dispatch_run_start(
+            RunStartEvent(
+                task=run.task,
+                agent=agent,
+                model=run.model,
+                cwd=run.cwd,
+                run_id=run_id,
+                iteration=iteration,
+            ),
+            ctx,
+        )
+        return run
+
+    def finish_run(
+        self,
+        run: Run,
+        *,
+        agent: str,
+        run_id: str,
+        returncode: int,
+        cancelled: bool,
+        iteration: int,
+        ctx: ExtensionContext,
+    ) -> str | None:
+        """Emit ``run_end`` and return any continuation task."""
+        return self.dispatch_run_end(
+            RunEndEvent(
+                task=run.task,
+                agent=agent,
+                model=run.model,
+                cwd=run.cwd,
+                run_id=run_id,
+                returncode=returncode,
+                cancelled=cancelled,
+                iteration=iteration,
+            ),
+            ctx,
+        )
+
+    def dispatch_before_run(self, event: BeforeRunEvent, ctx: ExtensionContext) -> BeforeRunEvent:
+        def _apply(cur: BeforeRunEvent, parsed: BeforeRunResult) -> dict[str, Any]:
             updates: dict[str, Any] = {}
             if parsed.task is not None:
                 updates["task"] = parsed.task
             if parsed.system_prompt is not None:
                 updates["system_prompt"] = parsed.system_prompt
             elif parsed.append_system:
-                base = current.system_prompt.rstrip()
-                updates["system_prompt"] = f"{base}\n\n{parsed.append_system}"
+                updates["system_prompt"] = f"{cur.system_prompt.rstrip()}\n\n{parsed.append_system}"
             if parsed.env:
-                updates["env"] = {**current.env, **parsed.env}
-            if updates:
-                current = current.model_copy(update=updates)
-        return current
+                updates["env"] = {**cur.env, **parsed.env}
+            return updates
+
+        return self._dispatch_guard("before_run", event, ctx, BeforeRunResult, _apply)
 
     def dispatch_run_start(self, event: RunStartEvent, ctx: ExtensionContext) -> None:
-        for _ext_name, handler in self._handlers_for("run_start"):
-            with suppress(Exception):
-                handler(event, ctx)
+        self._dispatch_notify("run_start", event, ctx)
 
     def dispatch_run_end(
         self,
@@ -555,149 +669,81 @@ class ExtensionRuntime:
 
     def dispatch_session_start(self, event: SessionStartEvent, ctx: ExtensionContext) -> None:
         self._active_context = ctx
-        for _ext_name, handler in self._handlers_for("session_start"):
-            with suppress(Exception):
-                handler(event, ctx)
+        self._dispatch_notify("session_start", event, ctx)
 
     def dispatch_session_shutdown(self, event: SessionShutdownEvent, ctx: ExtensionContext) -> None:
         with self._lock:
             if self._shutdown_done:
                 return
             self._shutdown_done = True
-        for _ext_name, handler in self._handlers_for("session_shutdown"):
-            with suppress(Exception):
-                handler(event, ctx)
+        self._dispatch_notify("session_shutdown", event, ctx)
         self._active_context = None
 
     def dispatch_before_python(
         self, event: BeforePythonEvent, ctx: ExtensionContext
     ) -> BeforePythonEvent:
-        current = event.model_copy(deep=True)
-        for ext_name, handler in self._handlers_for("before_python"):
-            try:
-                res = handler(current, ctx)
-            except ExtensionBlockedError:
-                raise
-            except Exception as exc:
-                raise ExtensionBlockedError(
-                    f"Extension {ext_name!r} before_python failed: {exc}"
-                ) from None
-            if res is None:
-                continue
-            parsed = (
-                res
-                if isinstance(res, BeforePythonResult)
-                else BeforePythonResult.model_validate(res)
-            )
-            if parsed.block:
-                reason = parsed.reason or f"blocked by extension {ext_name!r}"
-                raise ExtensionBlockedError(f"Extension before_python blocked: {reason}")
-            updates: dict[str, Any] = {}
-            if parsed.code is not None:
-                updates["code"] = parsed.code
-            if parsed.timeout_s is not None:
-                updates["timeout_s"] = parsed.timeout_s
-            if updates:
-                current = current.model_copy(update=updates)
-        return current
+        return self._dispatch_guard(
+            "before_python",
+            event,
+            ctx,
+            BeforePythonResult,
+            lambda _cur, p: {
+                k: v
+                for k, v in (("code", p.code), ("timeout_s", p.timeout_s))
+                if v is not None
+            },
+        )
 
     def dispatch_after_python(
         self, event: AfterPythonEvent, ctx: ExtensionContext
     ) -> AfterPythonEvent:
-        current = event.model_copy(deep=True)
-        for _ext_name, handler in self._handlers_for("after_python"):
-            try:
-                res = handler(current, ctx)
-            except Exception:
-                continue
-            if res is None:
-                continue
-            parsed = (
-                res if isinstance(res, AfterPythonResult) else AfterPythonResult.model_validate(res)
-            )
-            updates: dict[str, Any] = {}
-            if parsed.output is not None:
-                updates["output"] = parsed.output
-            if parsed.is_error is not None:
-                updates["is_error"] = parsed.is_error
-            if updates:
-                current = current.model_copy(update=updates)
-        return current
+        return self._dispatch_transform(
+            "after_python",
+            event,
+            ctx,
+            AfterPythonResult,
+            lambda _cur, p: {
+                k: v
+                for k, v in (("output", p.output), ("is_error", p.is_error))
+                if v is not None
+            },
+        )
 
     def dispatch_before_cmd(self, event: BeforeCmdEvent, ctx: ExtensionContext) -> BeforeCmdEvent:
-        current = event.model_copy(deep=True)
-        for ext_name, handler in self._handlers_for("before_cmd"):
-            try:
-                res = handler(current, ctx)
-            except ExtensionBlockedError:
-                raise
-            except Exception as exc:
-                raise ExtensionBlockedError(
-                    f"Extension {ext_name!r} before_cmd failed: {exc}"
-                ) from None
-            if res is None:
-                continue
-            parsed = (
-                res if isinstance(res, BeforeCmdResult) else BeforeCmdResult.model_validate(res)
-            )
-            if parsed.block:
-                reason = parsed.reason or f"blocked by extension {ext_name!r}"
-                raise ExtensionBlockedError(f"Extension before_cmd blocked: {reason}")
-            updates: dict[str, Any] = {}
-            if parsed.command is not None:
-                updates["command"] = parsed.command
-            if parsed.timeout_s is not None:
-                updates["timeout_s"] = parsed.timeout_s
-            if updates:
-                current = current.model_copy(update=updates)
-        return current
+        return self._dispatch_guard(
+            "before_cmd",
+            event,
+            ctx,
+            BeforeCmdResult,
+            lambda _cur, p: {
+                k: v
+                for k, v in (("command", p.command), ("timeout_s", p.timeout_s))
+                if v is not None
+            },
+        )
 
     def dispatch_after_cmd(self, event: AfterCmdEvent, ctx: ExtensionContext) -> None:
-        for _ext_name, handler in self._handlers_for("after_cmd"):
-            with suppress(Exception):
-                handler(event, ctx)
+        self._dispatch_notify("after_cmd", event, ctx)
 
     def dispatch_before_mcp(self, event: BeforeMcpEvent, ctx: ExtensionContext) -> BeforeMcpEvent:
-        current = event.model_copy(deep=True)
-        for ext_name, handler in self._handlers_for("before_mcp"):
-            try:
-                res = handler(current, ctx)
-            except ExtensionBlockedError:
-                raise
-            except Exception as exc:
-                raise ExtensionBlockedError(
-                    f"Extension {ext_name!r} before_mcp failed: {exc}"
-                ) from None
-            if res is None:
-                continue
-            parsed = (
-                res if isinstance(res, BeforeMcpResult) else BeforeMcpResult.model_validate(res)
-            )
-            if parsed.block:
-                reason = parsed.reason or f"blocked by extension {ext_name!r}"
-                raise ExtensionBlockedError(f"Extension before_mcp blocked: {reason}")
-            if parsed.arguments is not None:
-                current = current.model_copy(update={"arguments": parsed.arguments})
-        return current
+        return self._dispatch_guard(
+            "before_mcp",
+            event,
+            ctx,
+            BeforeMcpResult,
+            lambda _cur, p: {"arguments": p.arguments} if p.arguments is not None else {},
+        )
 
     def dispatch_after_mcp(self, event: AfterMcpEvent, ctx: ExtensionContext) -> AfterMcpEvent:
-        current = event.model_copy(deep=True)
-        for _ext_name, handler in self._handlers_for("after_mcp"):
-            try:
-                res = handler(current, ctx)
-            except Exception:
-                continue
-            if res is None:
-                continue
-            parsed = res if isinstance(res, AfterMcpResult) else AfterMcpResult.model_validate(res)
+        def _apply(_cur: AfterMcpEvent, p: AfterMcpResult) -> dict[str, Any]:
             updates: dict[str, Any] = {}
-            if parsed.replace_result:
-                updates["result"] = parsed.result
-            if parsed.is_error is not None:
-                updates["is_error"] = parsed.is_error
-            if updates:
-                current = current.model_copy(update=updates)
-        return current
+            if p.replace_result:
+                updates["result"] = p.result
+            if p.is_error is not None:
+                updates["is_error"] = p.is_error
+            return updates
+
+        return self._dispatch_transform("after_mcp", event, ctx, AfterMcpResult, _apply)
 
     def dispatch_inbox_event(
         self, event: InboxHookEvent, ctx: ExtensionContext

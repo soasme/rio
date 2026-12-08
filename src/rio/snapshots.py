@@ -19,6 +19,8 @@ from pathlib import Path
 
 from pydantic import BaseModel, Field
 
+from rio._util import load_user_config
+
 IGNORED_DIRS = frozenset(
     {
         ".git",
@@ -84,15 +86,7 @@ class RestoreResult(BaseModel):
 
 def load_snapshots_enabled(home: Path | None = None) -> bool:
     """Read optional ``snapshots`` boolean from ``~/.rio/config.json``; never from a repo."""
-    rio_home = home or (Path.home() / ".rio")
-    path = rio_home / "config.json"
-    if not path.is_file():
-        return False
-    try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return False
-    return isinstance(raw, dict) and raw.get("snapshots") is True
+    return load_user_config(home).get("snapshots") is True
 
 
 def workspace_key(cwd: Path) -> str:

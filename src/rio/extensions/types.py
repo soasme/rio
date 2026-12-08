@@ -17,19 +17,18 @@ LLM loops and exposes one versioned Python Extension API around the runtime:
 from __future__ import annotations
 
 import json
-import os
 import re
-import signal
 import subprocess
 import threading
 from collections.abc import Callable
 from contextlib import suppress
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, get_args
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from rio._util import append_private_jsonl, kill_process_group
 from rio.inbox import EventInbox, EventPriority
 from rio.snapshots import RestoreResult, SnapshotRecord, SnapshotStore
 
@@ -58,22 +57,7 @@ EventName = Literal[
     "after_mcp",
     "inbox_event",
 ]
-VALID_EVENTS = frozenset(
-    {
-        "before_run",
-        "run_start",
-        "run_end",
-        "session_start",
-        "session_shutdown",
-        "before_python",
-        "after_python",
-        "before_cmd",
-        "after_cmd",
-        "before_mcp",
-        "after_mcp",
-        "inbox_event",
-    }
-)
+VALID_EVENTS = frozenset(get_args(EventName))
 
 
 class ExtensionError(RuntimeError):
@@ -474,14 +458,7 @@ class ExtensionContext:
             data=data if isinstance(data, dict) else {},
             extension=extension,
         )
-        path = self.run_dir / "entries.jsonl"
-        path.parent.mkdir(parents=True, exist_ok=True)
-        line = (json.dumps(record.model_dump(), ensure_ascii=False) + "\n").encode("utf-8")
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
-        try:
-            os.write(fd, line)
-        finally:
-            os.close(fd)
+        append_private_jsonl(self.run_dir / "entries.jsonl", record.model_dump())
         return record
 
     def read_entries(self, custom_type: str | None = None) -> list[EntryRecord]:
@@ -521,8 +498,7 @@ class ExtensionContext:
             stdout, stderr = proc.communicate(timeout=timeout_s)
             return ExecResult(returncode=proc.returncode, stdout=stdout, stderr=stderr)
         except subprocess.TimeoutExpired:
-            with suppress(ProcessLookupError, OSError):
-                os.killpg(proc.pid, signal.SIGKILL)
+            kill_process_group(proc)
             stdout, stderr = proc.communicate(timeout=2)
             return ExecResult(returncode=-9, stdout=stdout, stderr=stderr, timed_out=True)
 

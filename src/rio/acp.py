@@ -14,18 +14,13 @@ strips from ``/rio/cmd/`` subprocesses).
 from __future__ import annotations
 
 import contextlib
-import hmac
 import json
 import os
 import queue
-import secrets
 import select
-import shutil
 import signal
-import socket
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 import uuid
@@ -35,6 +30,8 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from rio._util import kill_process_group, stage_launch_files
+from rio.acp_broker import _McpSocketBroker as _McpSocketBroker
 from rio.agents import (
     AGENT_SPECS,
     AGENTS,
@@ -47,14 +44,8 @@ from rio.agents import (
     resolve_launch,
 )
 from rio.extensions.runtime import ExtensionRuntime, discover_extension_paths
-from rio.extensions.types import (
-    BeforeRunEvent,
-    ExtensionBlockedError,
-    ExtensionContext,
-    RunEndEvent,
-    RunStartEvent,
-)
-from rio.inbox import EventKind, EventPriority, EventSource, append_event
+from rio.extensions.types import ExtensionBlockedError, ExtensionContext
+from rio.inbox import append_event, parse_steer_params
 from rio.mcp_client import (
     McpServerConfig,
     load_servers,
@@ -67,24 +58,8 @@ from rio.version import current_version
 
 PROTOCOL_VERSION = 1
 MAX_BYTES = 16 * 1024 * 1024
-MAX_BROKER_REQUEST_BYTES = 256 * 1024
 MAX_SESSIONS = 64
 MAX_MCP_SERVERS = 64
-_TOOL_KINDS = frozenset(
-    {
-        "read",
-        "edit",
-        "delete",
-        "move",
-        "search",
-        "execute",
-        "think",
-        "fetch",
-        "switch_mode",
-        "other",
-    }
-)
-_TOOL_STATUSES = frozenset({"pending", "in_progress", "completed", "failed"})
 
 
 class RpcError(Exception):
@@ -231,156 +206,6 @@ def parse_mcp_servers(raw: Any) -> dict[str, McpServerConfig]:
     return parsed
 
 
-def _sanitize_tool_event(raw: Any) -> dict[str, Any] | None:
-    """Validate and whitelist one ``tool_call`` or ``tool_call_update`` payload."""
-    if not isinstance(raw, dict):
-        return None
-    update_type = raw.get("sessionUpdate")
-    if update_type not in ("tool_call", "tool_call_update"):
-        return None
-    tool_call_id = raw.get("toolCallId")
-    if (
-        not isinstance(tool_call_id, str)
-        or not tool_call_id
-        or len(tool_call_id) > 128
-        or "\x00" in tool_call_id
-    ):
-        return None
-    clean: dict[str, Any] = {"sessionUpdate": update_type, "toolCallId": tool_call_id}
-    title = raw.get("title")
-    if update_type == "tool_call":
-        if not isinstance(title, str) or not title or "\x00" in title:
-            return None
-        clean["title"] = title[:256]
-    elif isinstance(title, str) and title and "\x00" not in title:
-        clean["title"] = title[:256]
-    kind = raw.get("kind")
-    if kind is not None:
-        if not isinstance(kind, str) or kind not in _TOOL_KINDS:
-            return None
-        clean["kind"] = kind
-    status = raw.get("status")
-    if status is not None:
-        if not isinstance(status, str) or status not in _TOOL_STATUSES:
-            return None
-        clean["status"] = status
-    content = raw.get("content")
-    if content is not None:
-        if not isinstance(content, list):
-            return None
-        clean_content: list[dict[str, Any]] = []
-        for item in content:
-            if not isinstance(item, dict) or item.get("type") != "content":
-                return None
-            inner = item.get("content")
-            if (
-                not isinstance(inner, dict)
-                or inner.get("type") != "text"
-                or not isinstance(inner.get("text"), str)
-            ):
-                return None
-            clean_content.append(
-                {"type": "content", "content": {"type": "text", "text": inner["text"]}}
-            )
-        clean["content"] = clean_content
-    if "rawInput" in raw:
-        clean["rawInput"] = raw["rawInput"]
-    if "rawOutput" in raw:
-        clean["rawOutput"] = raw["rawOutput"]
-    return clean
-
-
-class _McpSocketBroker:
-    """In-memory ``0600`` Unix socket serving session MCP specs and receiving tool events."""
-
-    def __init__(
-        self,
-        servers: dict[str, McpServerConfig],
-        *,
-        on_event: Callable[[dict[str, Any]], None] | None = None,
-    ) -> None:
-        self.token = secrets.token_hex(32)
-        self._on_event = on_event
-        payload = {
-            "mcpServers": {
-                name: config.model_dump(exclude_none=True, exclude={"literal"})
-                for name, config in servers.items()
-            }
-        }
-        self._payload_bytes = (json.dumps(payload) + "\n").encode("utf-8")
-        # Short path under /tmp to stay well within macOS's 104-byte AF_UNIX limit.
-        self._dir = Path(tempfile.mkdtemp(prefix="rio-mcp-"))
-        os.chmod(self._dir, 0o700)
-        self.path = self._dir / "s.sock"
-        self._sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        self._sock.bind(str(self.path))
-        os.chmod(self.path, 0o600)
-        self._sock.listen(16)
-        self._sock.settimeout(0.2)
-        self._stop = threading.Event()
-        self._thread = threading.Thread(
-            target=self._serve, name="rio-acp-mcp-broker", daemon=True
-        )
-        self._thread.start()
-
-    def set_on_event(self, callback: Callable[[dict[str, Any]], None] | None) -> None:
-        self._on_event = callback
-
-    def _serve(self) -> None:
-        while not self._stop.is_set():
-            try:
-                conn, _ = self._sock.accept()
-            except TimeoutError:
-                continue
-            except OSError:
-                break
-            with conn:
-                conn.settimeout(2.0)
-                try:
-                    raw = b""
-                    while b"\n" not in raw and len(raw) < MAX_BROKER_REQUEST_BYTES:
-                        chunk = conn.recv(65536)
-                        if not chunk:
-                            break
-                        raw += chunk
-                    msg = json.loads(raw.decode("utf-8"))
-                    provided = msg.get("token") if isinstance(msg, dict) else None
-                except (OSError, UnicodeDecodeError, ValueError):
-                    msg = None
-                    provided = None
-                if not isinstance(provided, str) or not hmac.compare_digest(provided, self.token):
-                    with contextlib.suppress(OSError):
-                        conn.sendall(b'{"error":"unauthorized"}\n')
-                    continue
-                action = msg.get("action", "get_servers") if isinstance(msg, dict) else None
-                if action == "get_servers":
-                    with contextlib.suppress(OSError):
-                        conn.sendall(self._payload_bytes)
-                elif action == "event":
-                    raw_event = msg.get("event") if isinstance(msg, dict) else None
-                    clean = _sanitize_tool_event(raw_event)
-                    if clean is None:
-                        with contextlib.suppress(OSError):
-                            conn.sendall(b'{"error":"invalid event"}\n')
-                        continue
-                    cb = self._on_event
-                    if cb is not None:
-                        with contextlib.suppress(Exception):
-                            cb(clean)
-                    with contextlib.suppress(OSError):
-                        conn.sendall(b'{"ok":true}\n')
-                else:
-                    with contextlib.suppress(OSError):
-                        conn.sendall(b'{"error":"unknown action"}\n')
-
-    def close(self) -> None:
-        self._stop.set()
-        with contextlib.suppress(OSError):
-            self._sock.close()
-        self._thread.join(timeout=2)
-        shutil.rmtree(self._dir, ignore_errors=True)
-
-
 class _ProcessHandle:
     """Thread-safe wrapper around one running agent subprocess for cancellation."""
 
@@ -393,7 +218,7 @@ class _ProcessHandle:
         with self._lock:
             self._proc = proc
             if self._cancelled:
-                _kill_group(proc)
+                kill_process_group(proc)
                 return False
             return True
 
@@ -401,17 +226,12 @@ class _ProcessHandle:
         with self._lock:
             self._cancelled = True
             if self._proc is not None and self._proc.poll() is None:
-                _kill_group(self._proc)
+                kill_process_group(self._proc)
 
     @property
     def cancelled(self) -> bool:
         with self._lock:
             return self._cancelled
-
-
-def _kill_group(proc: subprocess.Popen[str]) -> None:
-    with contextlib.suppress(ProcessLookupError, OSError):
-        os.killpg(proc.pid, signal.SIGKILL)
 
 
 def _run_launch(
@@ -421,11 +241,7 @@ def _run_launch(
     handle: _ProcessHandle,
 ) -> PromptResult:
     """Write launch files, stream stdout from the agent CLI, and always restore files."""
-    saved = {path: path.read_bytes() if path.exists() else None for path in spec.files}
-    try:
-        for path, text in spec.files.items():
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(text, encoding="utf-8")
+    with stage_launch_files(spec.files):
         argv, env = resolve_launch(spec)
         try:
             proc = subprocess.Popen(
@@ -455,14 +271,6 @@ def _run_launch(
                 on_chunk(line)
         code = proc.wait()
         return PromptResult(returncode=code, cancelled=handle.cancelled)
-    finally:
-        for path, old in saved.items():
-            if old is None:
-                path.unlink(missing_ok=True)
-                with contextlib.suppress(OSError):
-                    path.parent.rmdir()
-            else:
-                path.write_bytes(old)
 
 
 Runner = Callable[[Run, Launch, Callable[[str], None], _ProcessHandle], PromptResult]
@@ -761,57 +569,32 @@ class _Session:
                     )
                     if self.extensions is not None and ext_ctx is not None:
                         try:
-                            checked = self.extensions.dispatch_before_run(
-                                BeforeRunEvent(
-                                    task=run.task,
-                                    agent=turn_agent,
-                                    model=run.model,
-                                    cwd=run.cwd,
-                                    system_prompt=run.system,
-                                    env={},
-                                    iteration=iteration,
-                                ),
-                                ext_ctx,
+                            run = self.extensions.prepare_run(
+                                run,
+                                agent=turn_agent,
+                                run_id=self.config.session_id,
+                                iteration=iteration,
+                                ctx=ext_ctx,
                             )
                         except ExtensionBlockedError as exc:
                             reply = {"error": {"code": -32603, "message": str(exc)}}
                             break
-                        run = run.model_copy(
-                            update={
-                                "task": checked.task,
-                                "system_override": checked.system_prompt,
-                                "extra_env": checked.env,
-                            }
-                        )
-                        self.extensions.dispatch_run_start(
-                            RunStartEvent(
-                                task=run.task,
-                                agent=turn_agent,
-                                model=run.model,
-                                cwd=run.cwd,
-                                run_id=self.config.session_id,
-                                iteration=iteration,
-                            ),
-                            ext_ctx,
-                        )
                     spec = AGENTS[turn_agent](run)
                     outcome = self.runner(run, spec, _chunk, handle)
                     cancelled = outcome.cancelled or handle.cancelled
-                    next_task: str | None = None
-                    if self.extensions is not None and ext_ctx is not None:
-                        next_task = self.extensions.dispatch_run_end(
-                            RunEndEvent(
-                                task=run.task,
-                                agent=turn_agent,
-                                model=run.model,
-                                cwd=run.cwd,
-                                run_id=self.config.session_id,
-                                returncode=outcome.returncode,
-                                cancelled=cancelled,
-                                iteration=iteration,
-                            ),
-                            ext_ctx,
+                    next_task = (
+                        self.extensions.finish_run(
+                            run,
+                            agent=turn_agent,
+                            run_id=self.config.session_id,
+                            returncode=outcome.returncode,
+                            cancelled=cancelled,
+                            iteration=iteration,
+                            ctx=ext_ctx,
                         )
+                        if self.extensions is not None and ext_ctx is not None
+                        else None
+                    )
                     if cancelled:
                         reply = {"result": {"stopReason": "cancelled"}}
                         break
@@ -1030,39 +813,18 @@ class Server:
         session = self.sessions.get(sid)
         if session is None:
             raise RpcError(-32602, f"Unknown session: {sid}.")
-        raw_body = params.get("body") if isinstance(params.get("body"), str) else params.get(
-            "message"
-        )
-        if not isinstance(raw_body, str) or not raw_body.strip() or "\x00" in raw_body:
-            raise RpcError(-32602, "body or message must be a nonempty string.")
-        raw_source = params.get("source", "human")
-        if raw_source not in ("human", "agent", "system"):
-            raise RpcError(-32602, f"Invalid steer source: {raw_source!r}.")
-        source: EventSource = raw_source
-        raw_kind = params.get("kind", "steer")
-        if raw_kind not in ("steer", "notify"):
-            raise RpcError(-32602, f"Invalid steer kind: {raw_kind!r}.")
-        kind: EventKind = raw_kind
-        raw_prio = params.get("priority", "high")
-        if raw_prio not in ("normal", "high", "interrupt"):
-            raise RpcError(-32602, f"Invalid steer priority: {raw_prio!r}.")
-        priority: EventPriority = raw_prio
-        raw_sender = params.get("sender")
-        sender = (
-            raw_sender.strip()
-            if isinstance(raw_sender, str) and raw_sender.strip() and "\x00" not in raw_sender
-            else source
-        )
-        raw_data = params.get("data")
-        data: dict[str, Any] = raw_data if isinstance(raw_data, dict) else {}
+        try:
+            payload = parse_steer_params(params)
+        except ValueError as exc:
+            raise RpcError(-32602, str(exc)) from None
         append_event(
             session.config.home / "inbox.jsonl",
-            source=source,
-            kind=kind,
-            sender=sender,
-            body=raw_body,
-            priority=priority,
-            data=data,
+            source=payload.source,
+            kind=payload.kind,
+            sender=payload.sender,
+            body=payload.body,
+            priority=payload.priority,
+            data=payload.data,
         )
         return {"ok": True, "sessionId": sid}
 

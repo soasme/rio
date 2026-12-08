@@ -9,12 +9,13 @@ command output by default, while letting users customize rules in
 from __future__ import annotations
 
 import fnmatch
-import json
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
+
+from rio._util import load_user_config
 
 CORE_ENV = frozenset(
     {
@@ -48,20 +49,8 @@ class EnvPolicy(BaseModel):
 
 def load_env_policy(home: Path | None = None) -> EnvPolicy:
     """Read optional ``env_policy`` from ``~/.rio/config.json``; never from a repo."""
-    rio_home = home or (Path.home() / ".rio")
-    path = rio_home / "config.json"
-    if not path.is_file():
-        return EnvPolicy()
-    try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return EnvPolicy()
-    if not isinstance(raw, dict):
-        return EnvPolicy()
-    section = raw.get("env_policy")
-    if not isinstance(section, dict):
-        return EnvPolicy()
-    return EnvPolicy.model_validate(section)
+    section = load_user_config(home).get("env_policy")
+    return EnvPolicy.model_validate(section) if isinstance(section, dict) else EnvPolicy()
 
 
 def filter_env(

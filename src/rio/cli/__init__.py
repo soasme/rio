@@ -14,18 +14,16 @@ from pathlib import Path
 from typing import Any
 
 from rio import acp, mcp
+from rio._util import stage_launch_files
 from rio.agents import AGENTS, Launch, Run, resolve_launch
 from rio.cli import status
 from rio.extensions.runtime import ExtensionRuntime, discover_extension_paths
 from rio.extensions.types import (
     AgentRunResult,
-    BeforeRunEvent,
     ExtensionBlockedError,
     ExtensionContext,
     ExtensionError,
     FlagDefinition,
-    RunEndEvent,
-    RunStartEvent,
 )
 from rio.inbox import (
     EventKind,
@@ -386,52 +384,23 @@ def _execute_agent_run(
                     update={"system_override": f"{run.system.rstrip()}\n\n{append_system}"}
                 )
             if runtime is not None and ext_ctx is not None:
-                checked = runtime.dispatch_before_run(
-                    BeforeRunEvent(
-                        task=run.task,
-                        agent=agent,
-                        model=run.model,
-                        cwd=run.cwd,
-                        system_prompt=run.system,
-                        env={},
-                        iteration=iteration,
-                    ),
-                    ext_ctx,
-                )
-                run = run.model_copy(
-                    update={
-                        "task": checked.task,
-                        "system_override": checked.system_prompt,
-                        "extra_env": checked.env,
-                    }
-                )
-                runtime.dispatch_run_start(
-                    RunStartEvent(
-                        task=run.task,
-                        agent=agent,
-                        model=run.model,
-                        cwd=run.cwd,
-                        run_id=home.name,
-                        iteration=iteration,
-                    ),
-                    ext_ctx,
+                run = runtime.prepare_run(
+                    run, agent=agent, run_id=home.name, iteration=iteration, ctx=ext_ctx
                 )
             code = launch(AGENTS[agent](run), cwd)
-            next_task: str | None = None
-            if runtime is not None and ext_ctx is not None:
-                next_task = runtime.dispatch_run_end(
-                    RunEndEvent(
-                        task=run.task,
-                        agent=agent,
-                        model=run.model,
-                        cwd=run.cwd,
-                        run_id=home.name,
-                        returncode=code,
-                        cancelled=False,
-                        iteration=iteration,
-                    ),
-                    ext_ctx,
+            next_task = (
+                runtime.finish_run(
+                    run,
+                    agent=agent,
+                    run_id=home.name,
+                    returncode=code,
+                    cancelled=False,
+                    iteration=iteration,
+                    ctx=ext_ctx,
                 )
+                if runtime is not None and ext_ctx is not None
+                else None
+            )
             if code == 0 and next_task:
                 current_task = next_task
                 iteration += 1
@@ -490,24 +459,12 @@ def runs_dir() -> Path:
 
 def launch(spec: Launch, cwd: Path) -> int:
     """Write the launch files, run the CLI, then restore whatever the files replaced."""
-    saved = {path: path.read_bytes() if path.exists() else None for path in spec.files}
-    try:
-        for path, text in spec.files.items():
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(text, encoding="utf-8")
+    with stage_launch_files(spec.files):
         argv, env = resolve_launch(spec)
         try:
             return subprocess.run(argv, cwd=cwd, env=env).returncode
         except FileNotFoundError:
             raise OSError(f"{spec.argv[0]} is not installed or not on PATH") from None
-    finally:
-        for path, old in saved.items():
-            if old is None:
-                path.unlink(missing_ok=True)
-                with suppress(OSError):
-                    path.parent.rmdir()  # only if Rio's file was all it held
-            else:
-                path.write_bytes(old)
 
 
 def _mcp(args: argparse.Namespace) -> None:

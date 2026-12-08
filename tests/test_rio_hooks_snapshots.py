@@ -186,6 +186,42 @@ def test_pre_mcp_hook_blocks_before_connect_and_post_mcp_observes(tmp_path: Path
     assert entries[0]["arguments"] == {"msg": "hi"}
     assert entries[1]["is_error"] is False
 
+    # Same hooks routed through mcp.Server's unified ExtensionRuntime pipeline.
+    log.unlink()
+    server = mcp.Server(
+        tmp_path,
+        tmp_path / "out",
+        servers={"demo": McpServerConfig(command=sys.executable, args=[str(fake_server)])},
+        hooks=observing,
+    )
+    try:
+        reply = server.handle(
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {
+                    "name": "python",
+                    "arguments": {
+                        "code": (
+                            'with open("/rio/mcp/demo/ping", "r+") as f:\n'
+                            '    f.write(\'{"msg": "via-server"}\')\n'
+                            "    print(f.read())\n"
+                        )
+                    },
+                },
+            }
+        )
+        assert reply is not None
+        assert "pong" in reply["result"]["content"][0]["text"]
+    finally:
+        server.close()
+
+    server_entries = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+    assert [e["event"] for e in server_entries] == ["pre_mcp", "post_mcp"]
+    assert server_entries[0]["arguments"] == {"msg": "via-server"}
+    assert server_entries[1]["is_error"] is False
+
 
 def test_snapshot_create_restore_ignores_large_and_ignored_files(tmp_path: Path) -> None:
     work = tmp_path / "work"

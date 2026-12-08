@@ -16,6 +16,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, Field
 
+from rio._util import load_user_config
 from rio.tools import MAX_TIMEOUT_S
 
 PROMPT = """You are a coding agent. You run inside a minimal framework: one loop that \
@@ -99,17 +100,7 @@ AGENT_SPECS: dict[str, AgentSpec] = {
 
 def load_agent_models(home: Path | None = None) -> dict[str, list[str]]:
     """Read optional per-agent model lists from user-owned ``~/.rio/config.json``."""
-    rio_home = home or (Path.home() / ".rio")
-    path = rio_home / "config.json"
-    if not path.is_file():
-        return {}
-    try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    if not isinstance(raw, dict):
-        return {}
-    section = raw.get("models")
+    section = load_user_config(home).get("models")
     if not isinstance(section, dict):
         return {}
     out: dict[str, list[str]] = {}

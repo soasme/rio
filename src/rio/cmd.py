@@ -11,7 +11,6 @@ from __future__ import annotations
 import ast
 import json
 import os
-import signal
 import subprocess
 import threading
 import time
@@ -23,7 +22,8 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel
 
-from rio.hooks import HookRunner, load_hooks
+from rio._util import kill_process_group
+from rio.hooks import HookRunner
 from rio.shellenv import EnvPolicy, filter_env, load_env_policy
 
 if TYPE_CHECKING:
@@ -110,11 +110,6 @@ def _truncate_output(path: Path, limit: int = MAX_CMD_OUTPUT_BYTES) -> str:
     return head.decode("utf-8", errors="replace") + note + tail.decode("utf-8", errors="replace")
 
 
-def _kill_group(proc: subprocess.Popen[bytes]) -> None:
-    with suppress(ProcessLookupError, OSError):
-        os.killpg(proc.pid, signal.SIGKILL)
-
-
 class _RunningJob:
     def __init__(self, info: CmdJobInfo, proc: subprocess.Popen[bytes]) -> None:
         self.info = info
@@ -147,7 +142,7 @@ class CmdManager:
         self.cwd = cwd.resolve()
         self.out_dir = out_dir.resolve()
         self.env_policy = env_policy if env_policy is not None else load_env_policy()
-        self.hooks = hooks if hooks is not None else HookRunner(load_hooks(), cwd=self.cwd)
+        self.hooks = hooks
         self.extensions = extensions
         self.ext_ctx = ext_ctx
         self._on_event = on_event
@@ -184,7 +179,8 @@ class CmdManager:
                 raise ValueError("command must be a nonempty string")
             if not (1 <= timeout_s <= MAX_CMD_TIMEOUT_S):
                 raise ValueError(f"timeout_s must be an integer from 1 to {MAX_CMD_TIMEOUT_S}")
-        self.hooks.check("pre_cmd", {"command": command, "timeout_s": timeout_s}, cwd=self.cwd)
+        if self.hooks is not None:
+            self.hooks.check("pre_cmd", {"command": command, "timeout_s": timeout_s}, cwd=self.cwd)
         with self._lock:
             if self._closed:
                 raise OSError("Command manager is closed")
@@ -235,7 +231,7 @@ class CmdManager:
                     proc.wait(timeout=timeout_s)
                 except subprocess.TimeoutExpired:
                     timed_out = True
-                    _kill_group(proc)
+                    kill_process_group(proc)
                     proc.wait()
             finally:
                 out_file.close()
@@ -274,16 +270,17 @@ class CmdManager:
                         },
                     }
                 )
-                self.hooks.run(
-                    "post_cmd",
-                    {
-                        "job_id": final_info.job_id,
-                        "command": final_info.command,
-                        "status": final_info.status,
-                        "returncode": final_info.returncode,
-                    },
-                    cwd=self.cwd,
-                )
+                if self.hooks is not None:
+                    self.hooks.run(
+                        "post_cmd",
+                        {
+                            "job_id": final_info.job_id,
+                            "command": final_info.command,
+                            "status": final_info.status,
+                            "returncode": final_info.returncode,
+                        },
+                        cwd=self.cwd,
+                    )
                 if self.extensions is not None and self.ext_ctx is not None:
                     from rio.extensions.types import AfterCmdEvent
 
@@ -349,7 +346,7 @@ class CmdManager:
         with self._lock:
             if job.info.status not in TERMINAL_CMD_STATUSES:
                 job.info.status = "cancelled"
-                _kill_group(job.proc)
+                kill_process_group(job.proc)
             status = job.info.status_line()
         job.done.wait(timeout=5)
         return status + "\n"
@@ -362,7 +359,7 @@ class CmdManager:
             for job in jobs:
                 if job.info.status not in TERMINAL_CMD_STATUSES:
                     job.info.status = "cancelled"
-                    _kill_group(job.proc)
+                    kill_process_group(job.proc)
         for job in jobs:
             if job.thread is not None:
                 job.thread.join(timeout=5)
