@@ -1,6 +1,6 @@
 [project]
 name = "rio"
-version = "0.11.0"
+version = "0.12.0"
 description = "Run agent CLIs (Claude Code, Codex, Gemini, Antigravity) with Small Python codemode over MCP and ACP."
 readme = "README.md"
 authors = [

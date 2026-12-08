@@ -1,3 +1,16 @@
+# 0.12.0
+
+* feat(ergonomics): add user-only lifecycle hooks and git-safe workspace snapshots
+* feat(acp): stream live tool updates, add CLI PATH fallback, and test ACP SDK conformance
+* feat(security)!: drop repo .mcp.json, filter cmd env secrets, and broker ACP MCP over Unix socket
+* feat(vfs): add asynchronous /rio/cmd/ command requests via open()
+* feat!: expose /rio/ progressive disclosure and MCP RPC via builtin open()
+* docs: remove Freehand references
+* docs: add static documentation site and gh-pages deployment
+* feat(mcp): implement ext-auth, ext-tasks, and ext-skills extensions
+* feat!: replace bash with Small Python codemode, add MCP client and ACP v1 server
+* docs: remove stale pre-refactor references
+
 # 0.11.0
 
 * fix(evals): drop stale expected_terminal from case files
