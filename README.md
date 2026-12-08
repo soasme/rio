@@ -91,6 +91,7 @@ See [the Lean behavior models](tests/lean/README.md) for their scope and limits.
 * [rio.hooks](src/rio/hooks.py) runs user-configured `pre_cmd` / `post_cmd` / `pre_mcp` / `post_mcp` hooks (`~/.rio/config.json`).
 * [rio.snapshots](src/rio/snapshots.py) stores git-safe out-of-repo workspace snapshots with conflict-checked rollback (`rio snapshot`).
 * [rio.inbox](src/rio/inbox.py) implements human steering, peer-agent steering, and live MCP server notifications (`/rio/inbox/`, `rio steer`).
+* [rio.extensions](src/rio/extensions/__init__.py) provides Rio's stable Extension API (v1) for custom workflows, tools, `/rio/` VFS namespaces, and lifecycle hooks (`rio ext`).
 * [rio.vfs](src/rio/vfs.py) backs `open("/rio/...")` progressive disclosure, async commands, and MCP RPC.
 * [rio.mcp](src/rio/mcp.py) serves codemode, MCP Tasks, and MCP Skills over stdio MCP.
 * [rio.mcp_client](src/rio/mcp_client.py) connects external stdio and Streamable HTTP MCP servers.

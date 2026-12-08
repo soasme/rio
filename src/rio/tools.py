@@ -5,7 +5,7 @@ from __future__ import annotations
 import tempfile
 import time
 from pathlib import Path
-from typing import Annotated, Any
+from typing import TYPE_CHECKING, Annotated, Any
 
 import small_python
 from temporal_typing import Ensures, Model, Requires
@@ -14,6 +14,10 @@ from rio.cmd import CmdManager
 from rio.inbox import EventInbox
 from rio.mcp_client import McpClient
 from rio.vfs import RioVfs
+
+if TYPE_CHECKING:
+    from rio.extensions.runtime import ExtensionRuntime
+    from rio.extensions.types import ExtensionContext
 
 DEFAULT_TIMEOUT_S = 120
 MAX_TIMEOUT_S = 86_400
@@ -135,6 +139,8 @@ def call(
     mcp_client: McpClient | None = None,
     cmd_manager: CmdManager | None = None,
     inbox: EventInbox | None = None,
+    extensions: ExtensionRuntime | None = None,
+    ext_ctx: ExtensionContext | None = None,
 ) -> tuple[str, bool]:
     """Validate and run one codemode call; returns the result text and whether it is an error."""
     code = args.get("code")
@@ -152,6 +158,8 @@ def call(
             mcp_client=mcp_client,
             cmd_manager=cmd_manager,
             inbox=inbox,
+            extensions=extensions,
+            ext_ctx=ext_ctx,
         ),
         False,
     )
@@ -166,6 +174,8 @@ def run_code(
     mcp_client: McpClient | None = None,
     cmd_manager: CmdManager | None = None,
     inbox: EventInbox | None = None,
+    extensions: ExtensionRuntime | None = None,
+    ext_ctx: ExtensionContext | None = None,
 ) -> str:
     """Execute ``code`` in a fresh Small Python runtime; full output stays in ``out``."""
     started = time.monotonic()
@@ -175,7 +185,7 @@ def run_code(
     client = mcp_client if mcp_client is not None else McpClient({})
     owned_cmd = cmd_manager is None
     cmds = cmd_manager if cmd_manager is not None else CmdManager(cwd, out.parent)
-    vfs = RioVfs(cwd, client, cmds, inbox=inbox)
+    vfs = RioVfs(cwd, client, cmds, inbox=inbox, extensions=extensions, ext_ctx=ext_ctx)
 
     try:
         with (

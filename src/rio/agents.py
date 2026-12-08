@@ -65,9 +65,16 @@ class Run(BaseModel):
     mcp_socket: Path | None = None
     mcp_socket_token: str | None = None
     mcp_servers: list[str] = Field(default_factory=list)
+    extensions: list[Path] = Field(default_factory=list)
+    extension_flags: dict[str, bool | str] = Field(default_factory=dict)
+    direct_tools: list[str] = Field(default_factory=list)
+    system_override: str | None = None
+    extra_env: dict[str, str] = Field(default_factory=dict)
 
     @property
     def system(self) -> str:
+        if self.system_override is not None:
+            return self.system_override
         mcp_note = (
             f"Configured MCP servers under /rio/mcp/: {', '.join(self.mcp_servers)}. "
             if self.mcp_servers
@@ -78,9 +85,12 @@ class Run(BaseModel):
     @property
     def server_env(self) -> dict[str, str]:
         """Private env vars forwarded to the agent CLI / ``rio mcp`` child."""
+        env = dict(self.extra_env)
         if self.mcp_socket is not None and self.mcp_socket_token:
-            return {"RIO_MCP_SOCKET_TOKEN": self.mcp_socket_token}
-        return {}
+            env["RIO_MCP_SOCKET_TOKEN"] = self.mcp_socket_token
+        if self.extension_flags:
+            env["RIO_EXT_FLAGS"] = json.dumps(self.extension_flags)
+        return env
 
     @property
     def server(self) -> dict[str, object]:
@@ -88,6 +98,8 @@ class Run(BaseModel):
         args = ["mcp", "--cwd", str(self.cwd), "--out", str(self.home / "out")]
         if self.mcp_socket is not None:
             args += ["--mcp-socket", str(self.mcp_socket)]
+        for ext_path in self.extensions:
+            args += ["--extension", str(ext_path)]
         # The installed script, not `python -m rio`: Gemini security-checks interpreter
         # arguments as script paths.
         script = Path(sys.executable).with_name("rio")
@@ -111,8 +123,9 @@ def claude(run: Run) -> Launch:
     ]
     if run.model:
         argv += ["--model", run.model]
+    allowed = ["mcp__rio__python", *(f"mcp__rio__{name}" for name in run.direct_tools)]
     return Launch(
-        argv=[*argv, "--allowedTools", "mcp__rio__python"],
+        argv=[*argv, "--allowedTools", ",".join(allowed)],
         env={"MCP_TOOL_TIMEOUT": str(MAX_TIMEOUT_S * 1000), **run.server_env},
     )
 

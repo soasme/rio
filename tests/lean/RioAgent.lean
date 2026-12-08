@@ -182,6 +182,47 @@ theorem snapshot_conflict_blocks_restore_without_force :
 theorem snapshot_force_overrides_conflict (hasConflict : Bool) :
     snapshotRestoreAllowed hasConflict true = true := by cases hasConflict <;> rfl
 
+/-- Extension API (v1): repo extensions are never auto-loaded, reserved `/rio/` VFS
+    namespaces cannot be overridden, `before_*` guards fail closed on block or error,
+    and `run_end` continuations stay bounded. -/
+def loadUserExtensionsOnly (userExts _repoExts explicitExts : List String) : List String :=
+  userExts ++ explicitExts
+
+theorem ext_never_loads_from_repo (user repo₁ repo₂ explicit : List String) :
+    loadUserExtensionsOnly user repo₁ explicit = loadUserExtensionsOnly user repo₂ explicit := rfl
+
+def reservedVfsNamespaces : List String := ["fs", "cmd", "mcp", "skills", "inbox", "ext"]
+
+def canMountVfs (ns : String) : Bool := !(ns ∈ reservedVfsNamespaces)
+
+theorem ext_reserved_vfs_protected :
+    canMountVfs "fs" = false ∧
+    canMountVfs "cmd" = false ∧
+    canMountVfs "mcp" = false ∧
+    canMountVfs "skills" = false ∧
+    canMountVfs "inbox" = false ∧
+    canMountVfs "ext" = false ∧
+    canMountVfs "plan" = true := by decide
+
+def extGuardAllows (returnedBlock raisedError : Bool) : Bool := !returnedBlock && !raisedError
+
+theorem ext_guard_fails_closed_on_error (blocked : Bool) :
+    extGuardAllows blocked true = false := by cases blocked <;> rfl
+
+def nextContinuation (iter maxCont : Nat) (wantsContinue : Bool) : Nat :=
+  if wantsContinue && iter < maxCont then iter + 1 else iter
+
+theorem ext_continuation_bounded (iter maxCont : Nat) (wants : Bool) (h : iter ≤ maxCont) :
+    nextContinuation iter maxCont wants ≤ maxCont := by
+  unfold nextContinuation
+  split
+  · rename_i hc
+    have hlt : iter < maxCont := by
+      simp [Bool.and_eq_true] at hc
+      exact hc.2
+    omega
+  · exact h
+
 /-- Every launcher gives the CLI the rio server; Claude additionally gets only rio's python. -/
 structure Launch where
   hasRioServer : Bool

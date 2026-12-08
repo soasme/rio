@@ -24,7 +24,7 @@ from __future__ import annotations
 import ast
 import json
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from rio.cmd import CmdManager, parse_cmd_request
 from rio.inbox import (
@@ -35,6 +35,10 @@ from rio.inbox import (
 )
 from rio.mcp_client import McpClient, McpClientError
 from rio.mcp_skills import SkillCatalog
+
+if TYPE_CHECKING:
+    from rio.extensions.runtime import ExtensionRuntime
+    from rio.extensions.types import ExtensionContext
 
 _IGNORED_FS = frozenset({".git", "__pycache__"})
 
@@ -109,18 +113,38 @@ class RioVfs:
         cmd_manager: CmdManager,
         skills: SkillCatalog | None = None,
         inbox: EventInbox | None = None,
+        extensions: ExtensionRuntime | None = None,
+        ext_ctx: ExtensionContext | None = None,
     ) -> None:
         self.cwd = cwd.resolve()
         self.mcp_client = mcp_client
         self.cmd_manager = cmd_manager
         self.skills = skills if skills is not None else SkillCatalog(self.cwd)
         self.inbox = inbox
+        self.extensions = extensions
+        self.ext_ctx = ext_ctx
+
+    def _root_index(self) -> str:
+        text = ROOT_INDEX
+        if self.extensions is not None:
+            extras: list[str] = []
+            if self.extensions.codemode_tools():
+                extras.append(
+                    "/rio/ext/     extension tools (read /rio/ext/, /rio/ext/<tool>; "
+                    "open(..., 'r+'), write(repr(args)), eval(read()) to call)\n"
+                )
+            for mount in self.extensions.vfs_mounts():
+                pad = max(1, 13 - len(mount.namespace) - 6)
+                extras.append(f"/rio/{mount.namespace}/{' ' * pad}{mount.description}\n")
+            if extras:
+                text += "".join(extras)
+        return text
 
     def read(self, path: str) -> str:
         """Handle read-only ``open('/rio/...', 'r').read()`` for progressive disclosure."""
         parts, trailing_slash = _split_rio_path(path)
         if not parts:
-            return ROOT_INDEX
+            return self._root_index()
         namespace, rest = parts[0], parts[1:]
         if namespace == "fs":
             return self._read_fs(rest)
@@ -132,10 +156,16 @@ class RioVfs:
             return self._read_skills(rest, trailing_slash=trailing_slash)
         if namespace == "inbox":
             return self._read_inbox(rest)
+        if namespace == "ext":
+            return self._read_ext(rest)
+        if self.extensions is not None and self.ext_ctx is not None:
+            provider = self.extensions.get_vfs(namespace)
+            if provider is not None:
+                return provider.read(rest, trailing_slash, self.ext_ctx)
         raise FileNotFoundError(f"No such virtual path: {path}")
 
     def exec_write(self, path: str, payload: str) -> str:
-        """Handle writes to writable ``/rio/`` command, MCP, and inbox endpoints."""
+        """Handle writes to writable ``/rio/`` command, MCP, inbox, and extension endpoints."""
         parts, trailing_slash = _split_rio_path(path)
         if parts == ["cmd"] or (parts == ["cmd", "new"] and not trailing_slash):
             command, timeout_s = parse_cmd_request(payload)
@@ -155,10 +185,55 @@ class RioVfs:
             return repr(result)
         if parts and parts[0] == "inbox" and not trailing_slash:
             return self._write_inbox(parts[1:], payload)
+        if len(parts) == 2 and parts[0] == "ext" and not trailing_slash:
+            return self._write_ext(parts[1], payload)
+        if parts and self.extensions is not None and self.ext_ctx is not None:
+            provider = self.extensions.get_vfs(parts[0])
+            if provider is not None:
+                if provider.write is None:
+                    raise PermissionError(f"Virtual path is read-only: {path}")
+                return provider.write(parts[1:], payload, self.ext_ctx)
         raise PermissionError(
             "Virtual path is read-only (writable: /rio/cmd, /rio/cmd/<id>/ctl, "
-            f"/rio/mcp/<server>/<tool>, /rio/inbox*): {path}"
+            f"/rio/mcp/<server>/<tool>, /rio/inbox*, /rio/ext/<tool>): {path}"
         )
+
+    def _read_ext(self, rest: list[str]) -> str:
+        if self.extensions is None:
+            return "(no extension tools registered)\n"
+        tools = self.extensions.codemode_tools()
+        if not rest:
+            if not tools:
+                return "(no extension tools registered)\n"
+            lines = []
+            for info in tools:
+                first = info.description.splitlines()[0] if info.description else ""
+                lines.append(f"{info.name}\t{first}" if first else info.name)
+            return "\n".join(lines) + "\n"
+        if len(rest) == 1:
+            name = rest[0]
+            for info in tools:
+                if info.name == name:
+                    return (
+                        f"tool: {info.name}\n"
+                        f"extension: {info.extension}\n"
+                        f"description: {info.description}\n"
+                        f"input_schema: {repr(info.input_schema)}\n"
+                        f'call: with open("/rio/ext/{info.name}", "r+") as f: '
+                        "f.write(repr({...})); result = eval(f.read())\n"
+                    )
+            raise FileNotFoundError(f"Unknown extension tool: {name}")
+        raise FileNotFoundError(f"No such extension path: /rio/ext/{'/'.join(rest)}")
+
+    def _write_ext(self, tool_name: str, payload: str) -> str:
+        if self.extensions is None or self.ext_ctx is None:
+            raise FileNotFoundError(f"Unknown extension tool: {tool_name}")
+        args = parse_call_args(payload)
+        try:
+            result = self.extensions.execute_tool(tool_name, args, self.ext_ctx)
+        except KeyError:
+            raise FileNotFoundError(f"Unknown extension tool: {tool_name}") from None
+        return repr(result)
 
     def _require_inbox(self) -> EventInbox:
         if self.inbox is None:

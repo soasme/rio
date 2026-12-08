@@ -29,13 +29,21 @@ import tempfile
 import threading
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
 from pydantic import BaseModel, Field
 
 from rio.agents import AGENTS, Launch, Run, resolve_launch
+from rio.extensions.runtime import ExtensionRuntime, discover_extension_paths
+from rio.extensions.types import (
+    BeforeRunEvent,
+    ExtensionBlockedError,
+    ExtensionContext,
+    RunEndEvent,
+    RunStartEvent,
+)
 from rio.inbox import EventKind, EventPriority, EventSource, append_event
 from rio.mcp_client import (
     McpServerConfig,
@@ -97,6 +105,8 @@ class SessionConfig(BaseModel):
     mcp_socket: Path | None = None
     mcp_socket_token: str | None = None
     mcp_names: list[str] = Field(default_factory=list)
+    extension_paths: list[Path] = Field(default_factory=list)
+    direct_tools: list[str] = Field(default_factory=list)
 
 
 def _require_string(obj: dict[str, Any], key: str) -> str:
@@ -459,6 +469,7 @@ class _Session:
         *,
         snapshots_root: Path | None = None,
         snapshots_enabled: bool = False,
+        extensions: ExtensionRuntime | None = None,
     ) -> None:
         self.config = config
         self.write = write
@@ -466,6 +477,7 @@ class _Session:
         self.broker = broker
         self.snapshots_root = snapshots_root
         self.snapshots_enabled = snapshots_enabled
+        self.extensions = extensions
         self.lock = threading.RLock()
         self.active = False
         self.handle: _ProcessHandle | None = None
@@ -495,17 +507,6 @@ class _Session:
             handle = _ProcessHandle()
             self.handle = handle
 
-        run = Run(
-            task=text,
-            cwd=self.config.cwd,
-            home=self.config.home,
-            model=self.config.model,
-            mcp_socket=self.config.mcp_socket,
-            mcp_socket_token=self.config.mcp_socket_token,
-            mcp_servers=self.config.mcp_names,
-        )
-        spec = AGENTS[self.config.agent](run)
-
         def _worker() -> None:
             def _chunk(chunk: str) -> None:
                 self.update(
@@ -520,20 +521,106 @@ class _Session:
                     snap_store = SnapshotStore(self.config.cwd, root=self.snapshots_root)
                     snap_id = snap_store.create(label=f"acp:{self.config.session_id}").snapshot_id
 
+            ext_ctx = (
+                ExtensionContext(
+                    cwd=self.config.cwd,
+                    run_dir=self.config.home,
+                    run_id=self.config.session_id,
+                    mode="acp",
+                    runtime=self.extensions,
+                    snapshots_root=self.snapshots_root,
+                )
+                if self.extensions is not None
+                else None
+            )
+
             try:
-                outcome = self.runner(run, spec, _chunk, handle)
-                if outcome.cancelled or handle.cancelled:
-                    reply: dict[str, Any] = {"result": {"stopReason": "cancelled"}}
-                elif outcome.returncode == 0:
-                    reply = {"result": {"stopReason": "end_turn"}}
-                else:
-                    reply = {
-                        "error": {
-                            "code": -32603,
-                            "message": outcome.error
-                            or "The agent CLI exited with a nonzero status.",
+                current_task = text
+                iteration = 0
+                reply: dict[str, Any] = {"result": {"stopReason": "end_turn"}}
+                while True:
+                    run = Run(
+                        task=current_task,
+                        cwd=self.config.cwd,
+                        home=self.config.home,
+                        model=self.config.model,
+                        mcp_socket=self.config.mcp_socket,
+                        mcp_socket_token=self.config.mcp_socket_token,
+                        mcp_servers=self.config.mcp_names,
+                        extensions=self.config.extension_paths,
+                        direct_tools=self.config.direct_tools,
+                    )
+                    if self.extensions is not None and ext_ctx is not None:
+                        try:
+                            checked = self.extensions.dispatch_before_run(
+                                BeforeRunEvent(
+                                    task=run.task,
+                                    agent=self.config.agent,
+                                    model=run.model,
+                                    cwd=run.cwd,
+                                    system_prompt=run.system,
+                                    env={},
+                                    iteration=iteration,
+                                ),
+                                ext_ctx,
+                            )
+                        except ExtensionBlockedError as exc:
+                            reply = {"error": {"code": -32603, "message": str(exc)}}
+                            break
+                        run = run.model_copy(
+                            update={
+                                "task": checked.task,
+                                "system_override": checked.system_prompt,
+                                "extra_env": checked.env,
+                            }
+                        )
+                        self.extensions.dispatch_run_start(
+                            RunStartEvent(
+                                task=run.task,
+                                agent=self.config.agent,
+                                model=run.model,
+                                cwd=run.cwd,
+                                run_id=self.config.session_id,
+                                iteration=iteration,
+                            ),
+                            ext_ctx,
+                        )
+                    spec = AGENTS[self.config.agent](run)
+                    outcome = self.runner(run, spec, _chunk, handle)
+                    cancelled = outcome.cancelled or handle.cancelled
+                    next_task: str | None = None
+                    if self.extensions is not None and ext_ctx is not None:
+                        next_task = self.extensions.dispatch_run_end(
+                            RunEndEvent(
+                                task=run.task,
+                                agent=self.config.agent,
+                                model=run.model,
+                                cwd=run.cwd,
+                                run_id=self.config.session_id,
+                                returncode=outcome.returncode,
+                                cancelled=cancelled,
+                                iteration=iteration,
+                            ),
+                            ext_ctx,
+                        )
+                    if cancelled:
+                        reply = {"result": {"stopReason": "cancelled"}}
+                        break
+                    if outcome.returncode != 0:
+                        reply = {
+                            "error": {
+                                "code": -32603,
+                                "message": outcome.error
+                                or "The agent CLI exited with a nonzero status.",
+                            }
                         }
-                    }
+                        break
+                    if next_task:
+                        current_task = next_task
+                        iteration += 1
+                        continue
+                    reply = {"result": {"stopReason": "end_turn"}}
+                    break
             except Exception:
                 reply = {"error": {"code": -32603, "message": "Rio could not complete the turn."}}
             finally:
@@ -574,6 +661,8 @@ class Server:
         runs_root: Path | None = None,
         rio_home: Path | None = None,
         runner: Runner = _default_runner,
+        extensions: Sequence[Path] = (),
+        extension_runtime: ExtensionRuntime | None = None,
     ) -> None:
         self.write = write
         self.agent = agent
@@ -581,6 +670,15 @@ class Server:
         self.runs_root = runs_root or (Path.home() / ".rio" / "runs")
         self.rio_home = rio_home or (Path.home() / ".rio")
         self.runner = runner
+        self.extension_paths = list(extensions)
+        if extension_runtime is not None:
+            self.extensions = extension_runtime
+        else:
+            self.extensions = ExtensionRuntime()
+            discovered = discover_extension_paths(self.rio_home, extra=self.extension_paths)
+            if discovered:
+                self.extensions.load_paths(discovered)
+                self.extension_paths = discovered
         self.initialized = False
         self.sessions: dict[str, _Session] = {}
         self.pending: set[Any] = set()
@@ -756,7 +854,9 @@ class Server:
         home = self.runs_root / session_id
         home.mkdir(parents=True, exist_ok=True)
         broker = _McpSocketBroker(client_servers)
-        all_names = sorted(configured.keys() | client_servers.keys())
+        ext_mcp_names = self.extensions.mcp_servers().keys()
+        all_names = sorted(configured.keys() | client_servers.keys() | ext_mcp_names)
+        direct_tools = [t["name"] for t in self.extensions.direct_mcp_tools()]
         config = SessionConfig(
             session_id=session_id,
             cwd=cwd,
@@ -766,6 +866,8 @@ class Server:
             mcp_socket=broker.path,
             mcp_socket_token=broker.token,
             mcp_names=all_names,
+            extension_paths=self.extension_paths,
+            direct_tools=direct_tools,
         )
         session = _Session(
             config,
@@ -774,6 +876,7 @@ class Server:
             broker=broker,
             snapshots_root=self.rio_home / "snapshots",
             snapshots_enabled=load_snapshots_enabled(self.rio_home),
+            extensions=self.extensions,
         )
         broker.set_on_event(session.emit_tool_event)
         self.sessions[session_id] = session
@@ -830,10 +933,15 @@ class _StdioWire:
             self.stopped.set()
 
 
-def serve(*, agent: str = "claude", model: str | None = None) -> int:
+def serve(
+    *,
+    agent: str = "claude",
+    model: str | None = None,
+    extensions: Sequence[Path] = (),
+) -> int:
     """Serve ACP v1 on stdin/stdout until EOF, SIGTERM, or client disconnect."""
     wire = _StdioWire()
-    server = Server(wire.send, agent=agent, model=model)
+    server = Server(wire.send, agent=agent, model=model, extensions=extensions)
     buffer = b""
     previous = signal.getsignal(signal.SIGTERM)
 

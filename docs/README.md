@@ -19,6 +19,7 @@ Published site: [soasme.github.io/rio](https://soasme.github.io/rio/)
 - [Small Python codemode](protocols/codemode.md)
 - [MCP extensions](protocols/mcp-extensions.md)
 - [ACP v1 (Editors)](protocols/acp.md)
+- [Extensions API (v1)](protocols/extensions.md)
 
 ## Explanation & Verification
 

@@ -28,7 +28,7 @@ import urllib.request
 from collections.abc import Callable
 from contextlib import suppress
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -37,6 +37,10 @@ from rio.hooks import HookRunner
 from rio.mcp_oauth import McpAuthError, McpOAuth, client_credentials_token
 from rio.mcp_skills import SKILLS_EXTENSION, verify_digest
 from rio.mcp_tasks import TASKS_EXTENSION
+
+if TYPE_CHECKING:
+    from rio.extensions.runtime import ExtensionRuntime
+    from rio.extensions.types import ExtensionContext
 
 PROTOCOL_VERSION = "2025-06-18"
 HTTP_TIMEOUT_S = 60.0
@@ -613,10 +617,14 @@ class McpClient:
         *,
         hooks: HookRunner | None = None,
         on_notification: NotificationCallback | None = None,
+        extensions: ExtensionRuntime | None = None,
+        ext_ctx: ExtensionContext | None = None,
     ) -> None:
         self.servers = dict(servers)
         self.hooks = hooks
         self.on_notification = on_notification
+        self.extensions = extensions
+        self.ext_ctx = ext_ctx
         self.connections: dict[str, _Connection] = {}
         self.skill_digests: dict[tuple[str, str], str] = {}
         self.closed = False
@@ -671,38 +679,67 @@ class McpClient:
         if not tool_name:
             raise McpClientError(f"MCP tool name must be server.tool: {name}")
         call_args = args or {}
+        if self.extensions is not None and self.ext_ctx is not None:
+            from rio.extensions.types import BeforeMcpEvent
+
+            checked = self.extensions.dispatch_before_mcp(
+                BeforeMcpEvent(server=server_name, tool=tool_name, arguments=call_args),
+                self.ext_ctx,
+            )
+            call_args = checked.arguments
         if self.hooks is not None:
             self.hooks.check(
                 "pre_mcp",
                 {"server": server_name, "tool": tool_name, "arguments": call_args},
             )
         is_error = False
+        value: Any = None
         try:
             result = self._connect(server_name).call_tool(tool_name, call_args)
             content = result.get("content", [])
             blocks = content if isinstance(content, list) else []
             if result.get("isError"):
                 is_error = True
-                raise McpClientError(_join_text(blocks) or f"{name} failed")
-            if result.get("structuredContent") is not None:
-                return result["structuredContent"]
-            if blocks and all(isinstance(b, dict) and b.get("type") == "text" for b in blocks):
-                return _join_text(blocks)
-            return blocks
-        except McpClientError:
+                value = _join_text(blocks) or f"{name} failed"
+            elif result.get("structuredContent") is not None:
+                value = result["structuredContent"]
+            elif blocks and all(isinstance(b, dict) and b.get("type") == "text" for b in blocks):
+                value = _join_text(blocks)
+            else:
+                value = blocks
+        except McpClientError as exc:
             is_error = True
-            raise
-        finally:
-            if self.hooks is not None:
-                self.hooks.run(
-                    "post_mcp",
-                    {
-                        "server": server_name,
-                        "tool": tool_name,
-                        "arguments": call_args,
-                        "is_error": is_error,
-                    },
-                )
+            value = str(exc)
+
+        if self.extensions is not None and self.ext_ctx is not None:
+            from rio.extensions.types import AfterMcpEvent
+
+            after = self.extensions.dispatch_after_mcp(
+                AfterMcpEvent(
+                    server=server_name,
+                    tool=tool_name,
+                    arguments=call_args,
+                    result=value,
+                    is_error=is_error,
+                ),
+                self.ext_ctx,
+            )
+            value = after.result
+            is_error = after.is_error
+
+        if self.hooks is not None:
+            self.hooks.run(
+                "post_mcp",
+                {
+                    "server": server_name,
+                    "tool": tool_name,
+                    "arguments": call_args,
+                    "is_error": is_error,
+                },
+            )
+        if is_error:
+            raise McpClientError(str(value) if value else f"{name} failed")
+        return value
 
     def task_get(self, server_name: str, task_id: str) -> dict[str, Any]:
         """Inspect a task on an external MCP server via ``tasks/get``."""

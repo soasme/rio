@@ -56,7 +56,7 @@ MD_PAGES: list[tuple[str, str, str, str, str, str, str | None]] = [
         "CLI Reference",
         "Manual",
         "manual",
-        "rio run, rio mcp, rio acp, rio snapshot, rio steer, rio version: options and status.",
+        "rio run, rio mcp, rio acp, rio ext, rio snapshot, rio steer, rio version.",
         "reference/cli.md",
         None,
     ),
@@ -106,6 +106,15 @@ MD_PAGES: list[tuple[str, str, str, str, str, str, str | None]] = [
         None,
     ),
     (
+        "protocols/extensions",
+        "Extensions API (v1)",
+        "Protocols",
+        "protocols",
+        "Build custom workflows, tools, /rio/ VFS namespaces, and hooks around Rio's bare ADE loop.",
+        "protocols/extensions.md",
+        None,
+    ),
+    (
         "verification/architecture",
         "Architecture",
         "Verification",
@@ -119,7 +128,7 @@ MD_PAGES: list[tuple[str, str, str, str, str, str, str | None]] = [
         "Formal Verification",
         "Verification",
         "verification",
-        "19 Temporal Typing models checked by Tanny and 3 Lean 4 behavior models.",
+        "20 Temporal Typing models checked by Tanny and 3 Lean 4 behavior models.",
         "verification/formal.md",
         None,
     ),
@@ -311,7 +320,7 @@ language features and builtins only.</p>
   <li><strong>MCP extensions &amp; ACP v1.</strong> Supports OAuth Client Credentials
   (<code>ext-auth</code>), async Tasks (<code>ext-tasks</code>), Agent Skills
   (<code>ext-skills</code>), and editor integration via <code>rio acp</code>.</li>
-  <li><strong>Formally checked behavior.</strong> 19 <a href="{TT}/" target="_blank" rel="noopener">Temporal Typing</a>
+  <li><strong>Formally checked behavior.</strong> 20 <a href="{TT}/" target="_blank" rel="noopener">Temporal Typing</a>
   models verified by <a href="{TANNY}/" target="_blank" rel="noopener">Tanny</a> plus Lean 4
   behavior models.</li>
 </ul>
@@ -321,6 +330,7 @@ language features and builtins only.</p>
   <a href="{{ROOT}}protocols/codemode/">Small Python Codemode</a> &middot;
   <a href="{{ROOT}}protocols/mcp-extensions/">MCP Extensions</a> &middot;
   <a href="{{ROOT}}protocols/acp/">ACP v1</a> &middot;
+  <a href="{{ROOT}}protocols/extensions/">Extensions API</a> &middot;
   <a href="{{ROOT}}verification/formal/">Formal Verification</a>
 </p>
 
@@ -387,6 +397,7 @@ with open("/rio/mcp/docs/search", "r+") as f:
     <tr><td><strong>Codemode MCP server</strong></td><td><code>rio mcp</code></td><td>Serves <code>python</code> (Small Python), <code>io.modelcontextprotocol/tasks</code>, and <code>io.modelcontextprotocol/skills</code> over stdio JSON-RPC</td></tr>
     <tr><td><strong>Virtual <code>/rio/</code> VFS</strong></td><td><code>open("/rio/...")</code></td><td>Progressive disclosure for <code>/rio/fs/</code>, async <code>/rio/cmd/</code> jobs, <code>/rio/mcp/</code> (<code>r+</code> RPC with OAuth &amp; Tasks), <code>/rio/skills/</code> (SHA-256 verified), and <code>/rio/inbox/</code> (live steering &amp; MCP events)</td></tr>
     <tr><td><strong>ACP v1 server</strong></td><td><code>rio acp</code></td><td>Exposes Rio to Zed, JetBrains, and other ACP clients with streaming updates, cancellation, and isolated per-session <code>mcpServers</code></td></tr>
+    <tr><td><strong>Extension API (v1)</strong></td><td><code>rio ext</code></td><td>Stable typed Python API for lifecycle hooks, custom <code>/rio/&lt;ns&gt;/</code> VFS mounts, tools, dynamic MCP servers, flags, and workflow loops across all CLIs</td></tr>
   </tbody>
 </table>
 
@@ -436,7 +447,7 @@ running in <a href="{SMALL_PYTHON}" target="_blank" rel="noopener">Small Python<
   <tbody>
     <tr><td>First-party CLIs</td><td>Many built-in tools + shell</td><td>Injected into prompt schemas</td><td>Unit tests</td></tr>
     <tr><td>Shell-only harnesses</td><td>Raw <code>bash</code></td><td>CLI wrapper via bash</td><td>Benchmarks &amp; tests</td></tr>
-    <tr><td><strong>Rio</strong></td><td>One Small Python <code>python</code> tool (builtins only)</td><td>Virtual <code>open("/rio/...")</code> (async <code>/rio/cmd/</code> + MCP + skills + <code>/rio/inbox/</code>)</td><td>19 Temporal Typing models + Lean 4 + Docker evals</td></tr>
+    <tr><td><strong>Rio</strong></td><td>One Small Python <code>python</code> tool (builtins only)</td><td>Virtual <code>open("/rio/...")</code> (async <code>/rio/cmd/</code> + MCP + skills + <code>/rio/inbox/</code> + extensions)</td><td>20 Temporal Typing models + Lean 4 + Docker evals</td></tr>
   </tbody>
 </table>
 
@@ -466,6 +477,7 @@ running in <a href="{SMALL_PYTHON}" target="_blank" rel="noopener">Small Python<
         md["protocols/codemode"],
         md["protocols/mcp-extensions"],
         md["protocols/acp"],
+        md["protocols/extensions"],
         # =====================================================================
         # SECTION 4: VERIFICATION
         # =====================================================================

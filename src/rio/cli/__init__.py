@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import subprocess
 import sys
@@ -15,6 +16,17 @@ from typing import Any
 from rio import acp, mcp
 from rio.agents import AGENTS, Launch, Run, resolve_launch
 from rio.cli import status
+from rio.extensions.runtime import ExtensionRuntime, discover_extension_paths
+from rio.extensions.types import (
+    AgentRunResult,
+    BeforeRunEvent,
+    ExtensionBlockedError,
+    ExtensionContext,
+    ExtensionError,
+    FlagDefinition,
+    RunEndEvent,
+    RunStartEvent,
+)
 from rio.inbox import (
     EventKind,
     EventPriority,
@@ -33,7 +45,61 @@ from rio.snapshots import (
 from rio.version import current_version
 
 
-def build_parser() -> argparse.ArgumentParser:
+def _add_extension_flags(
+    parser: argparse.ArgumentParser, extra_flags: Sequence[FlagDefinition]
+) -> None:
+    for flag in extra_flags:
+        dest = f"ext_flag__{flag.name}"
+        opt = f"--{flag.name}"
+        if flag.flag_type == "bool":
+            parser.add_argument(
+                opt,
+                dest=dest,
+                action="store_true",
+                default=bool(flag.default),
+                help=flag.description or f"Extension flag ({flag.extension}).",
+            )
+        else:
+            parser.add_argument(
+                opt,
+                dest=dest,
+                default=str(flag.default) if flag.default is not False else "",
+                help=flag.description or f"Extension flag ({flag.extension}).",
+            )
+
+
+def _extract_extension_flags(
+    args: argparse.Namespace, runtime: ExtensionRuntime
+) -> dict[str, bool | str]:
+    values: dict[str, bool | str] = {}
+    for flag in runtime.flags():
+        dest = f"ext_flag__{flag.name}"
+        if hasattr(args, dest):
+            values[flag.name] = getattr(args, dest)
+    runtime.set_flag_values(values)
+    return values
+
+
+def _prescan_extensions(argv: Sequence[str]) -> list[Path]:
+    found: list[Path] = []
+    i = 0
+    while i < len(argv):
+        token = argv[i]
+        if token == "--":
+            break
+        if token in ("-e", "--extension") and i + 1 < len(argv):
+            found.append(Path(argv[i + 1]))
+            i += 2
+            continue
+        if token.startswith("--extension="):
+            found.append(Path(token.split("=", 1)[1]))
+        i += 1
+    return found
+
+
+def build_parser(
+    *, extra_flags: Sequence[FlagDefinition] = ()
+) -> argparse.ArgumentParser:
     """Build Rio's command-line parser."""
     parser = argparse.ArgumentParser(
         prog="rio",
@@ -57,6 +123,16 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Capture a git-safe workspace snapshot before running for conflict-checked rollback.",
     )
+    run_parser.add_argument(
+        "-e",
+        "--extension",
+        dest="extensions",
+        action="append",
+        type=Path,
+        default=[],
+        help="Load a Rio extension file or package directory (repeatable).",
+    )
+    _add_extension_flags(run_parser, extra_flags)
     run_parser.set_defaults(handler=_run, parser=run_parser)
 
     mcp_parser = commands.add_parser(
@@ -71,6 +147,15 @@ def build_parser() -> argparse.ArgumentParser:
         type=Path,
         help="Optional private Unix socket serving session MCP servers.",
     )
+    mcp_parser.add_argument(
+        "-e",
+        "--extension",
+        dest="extensions",
+        action="append",
+        type=Path,
+        default=[],
+        help="Load a Rio extension file or package directory (repeatable).",
+    )
     mcp_parser.set_defaults(handler=_mcp)
 
     acp_parser = commands.add_parser(
@@ -82,7 +167,55 @@ def build_parser() -> argparse.ArgumentParser:
         "-a", "--agent", choices=list(AGENTS), default="claude", help="Agent CLI (default: claude)."
     )
     acp_parser.add_argument("-m", "--model", help="Model name, passed to the agent CLI.")
+    acp_parser.add_argument(
+        "-e",
+        "--extension",
+        dest="extensions",
+        action="append",
+        type=Path,
+        default=[],
+        help="Load a Rio extension file or package directory (repeatable).",
+    )
     acp_parser.set_defaults(handler=_acp)
+
+    ext_parser = commands.add_parser(
+        "ext",
+        help="inspect or run Rio extensions and workflow commands",
+        description="List loaded extensions or run an extension-registered workflow command.",
+    )
+    ext_sub = ext_parser.add_subparsers(title="actions", metavar="ACTION", required=True)
+
+    ext_list = ext_sub.add_parser("list", help="list loaded extensions and capabilities")
+    ext_list.add_argument(
+        "-e",
+        "--extension",
+        dest="extensions",
+        action="append",
+        type=Path,
+        default=[],
+        help="Load an additional extension file or package directory (repeatable).",
+    )
+    ext_list.set_defaults(handler=_ext_list)
+
+    ext_run = ext_sub.add_parser("run", help="run an extension-registered workflow command")
+    ext_run.add_argument("command", metavar="COMMAND", help="Extension command name.")
+    ext_run.add_argument("cmd_args", nargs="*", metavar="ARG", help="Arguments for the command.")
+    ext_run.add_argument("--cwd", type=Path, help="Working directory.")
+    ext_run.add_argument(
+        "-a", "--agent", choices=list(AGENTS), default="claude", help="Default agent CLI."
+    )
+    ext_run.add_argument("-m", "--model", help="Default model name.")
+    ext_run.add_argument(
+        "-e",
+        "--extension",
+        dest="extensions",
+        action="append",
+        type=Path,
+        default=[],
+        help="Load an additional extension file or package directory (repeatable).",
+    )
+    _add_extension_flags(ext_run, extra_flags)
+    ext_run.set_defaults(handler=_ext_run)
 
     snap_parser = commands.add_parser(
         "snapshot",
@@ -149,11 +282,152 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _load_runtime(extra: Sequence[Path] = ()) -> tuple[ExtensionRuntime, list[Path]]:
+    runtime = ExtensionRuntime()
+    paths = discover_extension_paths(extra=extra)
+    if paths:
+        runtime.load_paths(paths)
+    return runtime, paths
+
+
 def app(argv: Sequence[str] | None = None) -> None:
     """Run the command-line application."""
-    parser = build_parser()
-    args = parser.parse_args(argv)
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
+    preloaded_runtime: ExtensionRuntime | None = None
+    preloaded_paths: list[Path] = []
+    if raw_argv and raw_argv[0] in ("run", "ext"):
+        try:
+            preloaded_runtime, preloaded_paths = _load_runtime(_prescan_extensions(raw_argv[1:]))
+        except ExtensionError as exc:
+            print(f"rio: error: {exc}", file=sys.stderr)
+            raise SystemExit(1) from None
+    extra_flags = preloaded_runtime.flags() if preloaded_runtime is not None else []
+    parser = build_parser(extra_flags=extra_flags)
+    args = parser.parse_args(raw_argv)
+    args._ext_runtime = preloaded_runtime
+    args._ext_paths = preloaded_paths
     args.handler(args)
+
+
+def _execute_agent_run(
+    *,
+    task: str,
+    agent: str,
+    model: str | None,
+    cwd: Path,
+    snapshot: bool = False,
+    runtime: ExtensionRuntime | None = None,
+    ext_paths: Sequence[Path] = (),
+    flag_values: dict[str, bool | str] | None = None,
+    append_system: str = "",
+) -> AgentRunResult:
+    configured_servers = load_servers()
+    ext_servers = runtime.mcp_servers() if runtime is not None else {}
+    all_mcp_names = sorted(configured_servers.keys() | ext_servers.keys())
+    direct_tools = [t["name"] for t in runtime.direct_mcp_tools()] if runtime is not None else []
+
+    home = runs_dir() / uuid.uuid4().hex
+    home.mkdir(parents=True)
+    snap_store: SnapshotStore | None = None
+    snap_id: str | None = None
+    if snapshot or load_snapshots_enabled():
+        snap_store = SnapshotStore(cwd)
+        snap_id = snap_store.create(label=f"run:{home.name}").snapshot_id
+
+    ext_ctx = (
+        ExtensionContext(
+            cwd=cwd,
+            run_dir=home,
+            run_id=home.name,
+            mode="run",
+            runtime=runtime,
+            agent_runner=lambda **kw: _execute_agent_run(
+                runtime=runtime,
+                ext_paths=ext_paths,
+                flag_values=flag_values,
+                **kw,
+            ),
+        )
+        if runtime is not None
+        else None
+    )
+
+    code = 0
+    current_task = task
+    iteration = 0
+    try:
+        while True:
+            run = Run(
+                task=current_task,
+                cwd=cwd,
+                home=home,
+                model=model,
+                mcp_servers=all_mcp_names,
+                extensions=list(ext_paths),
+                extension_flags=dict(flag_values or {}),
+                direct_tools=direct_tools,
+            )
+            if append_system:
+                run = run.model_copy(
+                    update={"system_override": f"{run.system.rstrip()}\n\n{append_system}"}
+                )
+            if runtime is not None and ext_ctx is not None:
+                checked = runtime.dispatch_before_run(
+                    BeforeRunEvent(
+                        task=run.task,
+                        agent=agent,
+                        model=run.model,
+                        cwd=run.cwd,
+                        system_prompt=run.system,
+                        env={},
+                        iteration=iteration,
+                    ),
+                    ext_ctx,
+                )
+                run = run.model_copy(
+                    update={
+                        "task": checked.task,
+                        "system_override": checked.system_prompt,
+                        "extra_env": checked.env,
+                    }
+                )
+                runtime.dispatch_run_start(
+                    RunStartEvent(
+                        task=run.task,
+                        agent=agent,
+                        model=run.model,
+                        cwd=run.cwd,
+                        run_id=home.name,
+                        iteration=iteration,
+                    ),
+                    ext_ctx,
+                )
+            code = launch(AGENTS[agent](run), cwd)
+            next_task: str | None = None
+            if runtime is not None and ext_ctx is not None:
+                next_task = runtime.dispatch_run_end(
+                    RunEndEvent(
+                        task=run.task,
+                        agent=agent,
+                        model=run.model,
+                        cwd=run.cwd,
+                        run_id=home.name,
+                        returncode=code,
+                        cancelled=False,
+                        iteration=iteration,
+                    ),
+                    ext_ctx,
+                )
+            if code == 0 and next_task:
+                current_task = next_task
+                iteration += 1
+                continue
+            break
+    finally:
+        if snap_store is not None and snap_id is not None:
+            with suppress(SnapshotError):
+                snap_store.finalize(snap_id)
+    return AgentRunResult(returncode=code, run_dir=home, snapshot_id=snap_id)
 
 
 def _run(args: argparse.Namespace) -> None:
@@ -164,43 +438,34 @@ def _run(args: argparse.Namespace) -> None:
     if not cwd.is_dir():
         print(f"rio: error: Working directory does not exist: {cwd}", file=sys.stderr)
         raise SystemExit(1)
-    try:
-        configured = sorted(load_servers().keys())
-    except ValueError as exc:
-        print(f"rio: error: {exc}", file=sys.stderr)
-        raise SystemExit(1) from None
-    home = runs_dir() / uuid.uuid4().hex
-    home.mkdir(parents=True)
-    snap_store: SnapshotStore | None = None
-    snap_id: str | None = None
-    if args.snapshot or load_snapshots_enabled():
-        try:
-            snap_store = SnapshotStore(cwd)
-            snap_id = snap_store.create(label=f"run:{home.name}").snapshot_id
-        except SnapshotError as exc:
-            print(f"rio: error: {exc}", file=sys.stderr)
-            raise SystemExit(1) from None
-    run = Run(task=task, cwd=cwd, home=home, model=args.model, mcp_servers=configured)
+    runtime: ExtensionRuntime | None = getattr(args, "_ext_runtime", None)
+    ext_paths: list[Path] = getattr(args, "_ext_paths", [])
+    flag_values = _extract_extension_flags(args, runtime) if runtime is not None else {}
     status.report("working")
     try:
-        code = launch(AGENTS[args.agent](run), cwd)
+        result = _execute_agent_run(
+            task=task,
+            agent=args.agent,
+            model=args.model,
+            cwd=cwd,
+            snapshot=args.snapshot,
+            runtime=runtime,
+            ext_paths=ext_paths,
+            flag_values=flag_values,
+        )
     except KeyboardInterrupt:
         status.report("idle")
         raise SystemExit(130) from None
-    except OSError as exc:
+    except (ExtensionBlockedError, ExtensionError, SnapshotError, ValueError, OSError) as exc:
         status.report("error")
         print(f"rio: error: {exc}", file=sys.stderr)
         raise SystemExit(1) from None
-    finally:
-        if snap_store is not None and snap_id is not None:
-            with suppress(SnapshotError):
-                snap_store.finalize(snap_id)
-    status.report("done" if code == 0 else "error")
-    print(f"Run: {home}", file=sys.stderr)
-    if snap_id is not None:
-        print(f"Snapshot: {snap_id}", file=sys.stderr)
-    if code:
-        raise SystemExit(code)
+    status.report("done" if result.returncode == 0 else "error")
+    print(f"Run: {result.run_dir}", file=sys.stderr)
+    if result.snapshot_id is not None:
+        print(f"Snapshot: {result.snapshot_id}", file=sys.stderr)
+    if result.returncode:
+        raise SystemExit(result.returncode)
 
 
 def runs_dir() -> Path:
@@ -240,9 +505,22 @@ def _mcp(args: argparse.Namespace) -> None:
             fetch_session_servers(sock_path, token) if sock_path is not None else None
         )
         servers = load_servers(session_servers=session_servers)
-    except ValueError as exc:
+        runtime, _paths = _load_runtime(args.extensions)
+        raw_flags = os.environ.get("RIO_EXT_FLAGS")
+        if raw_flags:
+            parsed_flags = json.loads(raw_flags)
+            if isinstance(parsed_flags, dict):
+                runtime.set_flag_values(
+                    {
+                        k: v
+                        for k, v in parsed_flags.items()
+                        if isinstance(k, str) and isinstance(v, (bool, str))
+                    }
+                )
+    except (ExtensionError, ValueError) as exc:
         print(f"rio: error: {exc}", file=sys.stderr)
         raise SystemExit(1) from None
+
     def _emit(event: dict[str, Any]) -> None:
         if sock_path is not None:
             emit_session_event(sock_path, token, event)
@@ -253,12 +531,107 @@ def _mcp(args: argparse.Namespace) -> None:
             out.resolve(),
             servers=servers,
             on_event=_emit if sock_path is not None else None,
+            extensions=runtime if runtime.loaded_extensions() else None,
         )
     )
 
 
 def _acp(args: argparse.Namespace) -> None:
-    code = acp.serve(agent=args.agent, model=args.model)
+    try:
+        code = acp.serve(agent=args.agent, model=args.model, extensions=args.extensions)
+    except ExtensionError as exc:
+        print(f"rio: error: {exc}", file=sys.stderr)
+        raise SystemExit(1) from None
+    if code:
+        raise SystemExit(code)
+
+
+def _ext_list(args: argparse.Namespace) -> None:
+    runtime: ExtensionRuntime | None = getattr(args, "_ext_runtime", None)
+    if runtime is None:
+        try:
+            runtime, _paths = _load_runtime(args.extensions)
+        except ExtensionError as exc:
+            print(f"rio: error: {exc}", file=sys.stderr)
+            raise SystemExit(1) from None
+    loaded = runtime.loaded_extensions()
+    if not loaded:
+        print("(no extensions loaded)")
+        return
+    print("Extensions:")
+    for ext in loaded:
+        print(f"  {ext.name}\t(api v{ext.api_version})\t{ext.source}")
+    if runtime.commands():
+        print("Commands:")
+        for cmd in runtime.commands():
+            desc = f"\t{cmd.description}" if cmd.description else ""
+            print(f"  {cmd.name}{desc}")
+    if runtime.list_tools():
+        print("Tools:")
+        for tool in runtime.list_tools():
+            print(f"  {tool.name}\t[{tool.exposure}]\t{tool.description}")
+    if runtime.vfs_mounts():
+        print("VFS:")
+        for mount in runtime.vfs_mounts():
+            print(f"  /rio/{mount.namespace}/\t{mount.description}")
+    if runtime.mcp_servers():
+        print("MCP servers:")
+        for name in sorted(runtime.mcp_servers()):
+            print(f"  {name}")
+    if runtime.flags():
+        print("Flags:")
+        for flag in runtime.flags():
+            print(f"  --{flag.name}\t({flag.flag_type}, default={flag.default!r})")
+
+
+def _ext_run(args: argparse.Namespace) -> None:
+    cwd = _snapshot_cwd(args.cwd)
+    runtime: ExtensionRuntime | None = getattr(args, "_ext_runtime", None)
+    ext_paths: list[Path] = getattr(args, "_ext_paths", [])
+    if runtime is None:
+        try:
+            runtime, ext_paths = _load_runtime(args.extensions)
+        except ExtensionError as exc:
+            print(f"rio: error: {exc}", file=sys.stderr)
+            raise SystemExit(1) from None
+    flag_values = _extract_extension_flags(args, runtime)
+    home = runs_dir() / uuid.uuid4().hex
+    home.mkdir(parents=True)
+
+    def _run_sub_agent(
+        *,
+        task: str,
+        agent: str = args.agent,
+        model: str | None = args.model,
+        cwd: Path = cwd,
+        snapshot: bool = False,
+        append_system: str = "",
+    ) -> AgentRunResult:
+        return _execute_agent_run(
+            task=task,
+            agent=agent,
+            model=model,
+            cwd=cwd,
+            snapshot=snapshot,
+            runtime=runtime,
+            ext_paths=ext_paths,
+            flag_values=flag_values,
+            append_system=append_system,
+        )
+
+    ctx = ExtensionContext(
+        cwd=cwd,
+        run_dir=home,
+        run_id=home.name,
+        mode="command",
+        runtime=runtime,
+        agent_runner=_run_sub_agent,
+    )
+    try:
+        code = runtime.run_command(args.command, list(args.cmd_args), ctx)
+    except (ExtensionBlockedError, ExtensionError, ValueError, OSError) as exc:
+        print(f"rio: error: {exc}", file=sys.stderr)
+        raise SystemExit(1) from None
     if code:
         raise SystemExit(code)
 

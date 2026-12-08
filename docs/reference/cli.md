@@ -1,9 +1,10 @@
 # Command-line interface
 
 ```text
-rio run [-a AGENT] [-m MODEL] [--cwd PATH] [--snapshot] TASK...
-rio mcp [--cwd PATH] [--out PATH] [--mcp-socket PATH]
-rio acp [-a AGENT] [-m MODEL]
+rio run [-a AGENT] [-m MODEL] [--cwd PATH] [--snapshot] [-e EXT]... TASK...
+rio mcp [--cwd PATH] [--out PATH] [--mcp-socket PATH] [-e EXT]...
+rio acp [-a AGENT] [-m MODEL] [-e EXT]...
+rio ext {list,run} ...
 rio snapshot {create,list,restore} ...
 rio steer [--list | --run RUN_ID | --cwd PATH] MESSAGE...
 rio version
@@ -23,6 +24,7 @@ arguments are joined.
 | `-m`, `--model MODEL` | Model name, passed to the agent CLI. |
 | `--cwd PATH` | Project directory; defaults to the current directory. |
 | `--snapshot` | Capture a git-safe out-of-repo workspace snapshot before running (also enabled via `"snapshots": true` in `~/.rio/config.json`). |
+| `-e`, `--extension PATH` | Load a Rio extension file or package directory (repeatable; custom extension flags registered via `rio.register_flag()` are accepted directly on `rio run`). |
 
 The agent CLI writes to the terminal directly. Rio then prints `Run: DIR` on
 stderr and exits with the CLI's exit code; 1 if `--cwd` does not exist or the CLI
@@ -68,6 +70,18 @@ newline-delimited JSON-RPC 2.0 on stdin/stdout (`initialize`, `session/new`,
 
 `session/new` accepts `cwd` (existing absolute directory) and optional `mcpServers`
 (stdio and Streamable HTTP). Diagnostics go to stderr; stdout is reserved for ACP.
+
+## `rio ext`
+
+Inspects loaded extensions (`~/.rio/extensions/`, `~/.rio/config.json`, `-e PATH`) or runs
+an extension-registered workflow command with `ExtensionContext` (including `ctx.run_agent`).
+
+```text
+rio ext list [-e PATH]...
+rio ext run COMMAND [-e PATH]... [--cwd PATH] [-a AGENT] [-m MODEL] [ARGS...]
+```
+
+See [Extensions API (v1)](../protocols/extensions.md) for the full Python API.
 
 ## `rio snapshot`
 

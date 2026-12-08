@@ -19,12 +19,16 @@ import uuid
 from collections.abc import Callable
 from contextlib import suppress
 from pathlib import Path
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel
 
 from rio.hooks import HookRunner, load_hooks
 from rio.shellenv import EnvPolicy, filter_env, load_env_policy
+
+if TYPE_CHECKING:
+    from rio.extensions.runtime import ExtensionRuntime
+    from rio.extensions.types import ExtensionContext
 
 DEFAULT_CMD_TIMEOUT_S = 120
 MAX_CMD_TIMEOUT_S = 86_400
@@ -137,11 +141,15 @@ class CmdManager:
         *,
         on_event: Callable[[dict[str, Any]], None] | None = None,
         hooks: HookRunner | None = None,
+        extensions: ExtensionRuntime | None = None,
+        ext_ctx: ExtensionContext | None = None,
     ) -> None:
         self.cwd = cwd.resolve()
         self.out_dir = out_dir.resolve()
         self.env_policy = env_policy if env_policy is not None else load_env_policy()
         self.hooks = hooks if hooks is not None else HookRunner(load_hooks(), cwd=self.cwd)
+        self.extensions = extensions
+        self.ext_ctx = ext_ctx
         self._on_event = on_event
         self._instance_id = uuid.uuid4().hex[:8]
         self._lock = threading.Lock()
@@ -164,6 +172,18 @@ class CmdManager:
             or not (1 <= timeout_s <= MAX_CMD_TIMEOUT_S)
         ):
             raise ValueError(f"timeout_s must be an integer from 1 to {MAX_CMD_TIMEOUT_S}")
+        if self.extensions is not None and self.ext_ctx is not None:
+            from rio.extensions.types import BeforeCmdEvent
+
+            checked = self.extensions.dispatch_before_cmd(
+                BeforeCmdEvent(command=command, timeout_s=timeout_s),
+                self.ext_ctx,
+            )
+            command, timeout_s = checked.command, checked.timeout_s
+            if not command.strip():
+                raise ValueError("command must be a nonempty string")
+            if not (1 <= timeout_s <= MAX_CMD_TIMEOUT_S):
+                raise ValueError(f"timeout_s must be an integer from 1 to {MAX_CMD_TIMEOUT_S}")
         self.hooks.check("pre_cmd", {"command": command, "timeout_s": timeout_s}, cwd=self.cwd)
         with self._lock:
             if self._closed:
@@ -264,6 +284,19 @@ class CmdManager:
                     },
                     cwd=self.cwd,
                 )
+                if self.extensions is not None and self.ext_ctx is not None:
+                    from rio.extensions.types import AfterCmdEvent
+
+                    self.extensions.dispatch_after_cmd(
+                        AfterCmdEvent(
+                            job_id=final_info.job_id,
+                            command=final_info.command,
+                            status=final_info.status,
+                            returncode=final_info.returncode,
+                            out_path=final_info.out_path,
+                        ),
+                        self.ext_ctx,
+                    )
                 running.done.set()
 
         thread = threading.Thread(target=_monitor, name=f"rio-cmd-{job_id}", daemon=True)
