@@ -39,6 +39,7 @@ PathKind = Literal[
     "mcp_server",
     "mcp_tool",
     "skills",
+    "docs",
 ]
 
 
@@ -68,7 +69,7 @@ class RioVfsSpec(Protocol):
     last_write_kind: State[PathKind]
 
     def read_index(
-        self, kind: Literal["root", "fs", "cmd_read", "mcp_index", "skills"]
+        self, kind: Literal["root", "fs", "cmd_read", "mcp_index", "skills", "docs"]
     ) -> Annotated[
         None,
         Action(lambda s, kind: prime(s.mcp_connected) == s.mcp_connected),

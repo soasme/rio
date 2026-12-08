@@ -51,7 +51,7 @@ Serves the `python` codemode tool over stdio MCP until stdin closes.
 in a fresh Small Python runtime (`std=False`, core Python 3 language features and
 builtins only — zero custom globals) with `open()` accessing `cwd`, a per-call `/tmp`,
 and virtual paths under `/rio/` (`/rio/fs/`, `/rio/cmd/`, `/rio/mcp/`, `/rio/skills/`,
-`/rio/inbox/`, `/rio/ext/`, and extension VFS mounts). `rio mcp` also advertises the
+`/rio/inbox/`, `/rio/docs/`, `/rio/ext/`, and extension VFS mounts). `rio mcp` also advertises the
 `io.modelcontextprotocol/tasks` (`tasks/get`, `tasks/cancel`, `tasks/update`) and
 `io.modelcontextprotocol/skills` (`skills/list`, `skills/get`, `resources/list`,
 `resources/read`, `resources/directory/read`) extensions, plus `rio/steer` and

@@ -38,7 +38,7 @@ if TYPE_CHECKING:
 
 API_VERSION = 1
 MAX_CONTINUATIONS = 8
-RESERVED_VFS_NAMESPACES = frozenset({"fs", "cmd", "mcp", "skills", "inbox", "ext"})
+RESERVED_VFS_NAMESPACES = frozenset({"fs", "cmd", "mcp", "skills", "inbox", "ext", "docs"})
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 
 ToolExposure = Literal["codemode", "direct", "hidden"]

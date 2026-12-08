@@ -17,6 +17,7 @@ using only Python's builtin ``open()`` — zero custom globals in Small Python:
 - ``/rio/skills/<source>/<path>`` — read skill file (SHA-256 verified for remote)
 - ``/rio/inbox/`` — live steering and MCP server event inbox (``unread``, ``peers``,
   ``wait``, ``<id>``, ``<id>/ack``, ``subscribe``, write to ``/rio/inbox`` to steer a peer)
+- ``/rio/docs/`` — built-in Rio Markdown documentation (read-only progressive disclosure)
 """
 
 from __future__ import annotations
@@ -52,6 +53,8 @@ ROOT_INDEX = (
     "/rio/inbox/   human/peer steering & live MCP events (read /rio/inbox/, /rio/inbox/unread,"
     " /rio/inbox/wait, /rio/inbox/peers; ack via /rio/inbox/<id>/ack; write to /rio/inbox to"
     " steer a peer or /rio/inbox/subscribe to listen to an MCP server)\n"
+    "/rio/docs/    Rio runtime, VFS, CLI, config, and Extension API docs"
+    " (open('/rio/docs/').read(), open('/rio/docs/<topic>').read())\n"
 )
 
 CMD_HELP = (
@@ -103,6 +106,29 @@ def _split_rio_path(path: str) -> tuple[list[str], bool]:
     return parts, trailing_slash
 
 
+def find_docs_root() -> Path | None:
+    """Locate Rio's bundled Markdown documentation directory (repo checkout or wheel)."""
+    pkg_dir = Path(__file__).resolve().parent
+    repo_docs = pkg_dir.parent.parent / "docs"
+    if (repo_docs / "protocols" / "codemode.md").is_file():
+        return repo_docs.resolve()
+    bundled = pkg_dir / "_docs"
+    if bundled.is_dir():
+        return bundled.resolve()
+    return None
+
+
+def _doc_title(path: Path) -> str:
+    try:
+        for line in path.read_text(encoding="utf-8").splitlines():
+            stripped = line.strip()
+            if stripped.startswith("# "):
+                return stripped[2:].strip()
+    except OSError:
+        pass
+    return path.stem
+
+
 class RioVfs:
     """Host backing store for ``open('/rio/...')`` inside Small Python."""
 
@@ -115,6 +141,7 @@ class RioVfs:
         inbox: EventInbox | None = None,
         extensions: ExtensionRuntime | None = None,
         ext_ctx: ExtensionContext | None = None,
+        docs_root: Path | None = None,
     ) -> None:
         self.cwd = cwd.resolve()
         self.mcp_client = mcp_client
@@ -123,6 +150,7 @@ class RioVfs:
         self.inbox = inbox
         self.extensions = extensions
         self.ext_ctx = ext_ctx
+        self.docs_root = docs_root.resolve() if docs_root is not None else find_docs_root()
 
     def _root_index(self) -> str:
         text = ROOT_INDEX
@@ -156,6 +184,8 @@ class RioVfs:
             return self._read_skills(rest, trailing_slash=trailing_slash)
         if namespace == "inbox":
             return self._read_inbox(rest)
+        if namespace == "docs":
+            return self._read_docs(rest)
         if namespace == "ext":
             return self._read_ext(rest)
         if self.extensions is not None and self.ext_ctx is not None:
@@ -197,6 +227,65 @@ class RioVfs:
             "Virtual path is read-only (writable: /rio/cmd, /rio/cmd/<id>/ctl, "
             f"/rio/mcp/<server>/<tool>, /rio/inbox*, /rio/ext/<tool>): {path}"
         )
+
+    def _iter_doc_files(self, base: Path) -> list[Path]:
+        assert self.docs_root is not None
+        found: list[Path] = []
+        for path in sorted(base.rglob("*.md")):
+            if path.is_symlink():
+                continue
+            resolved = path.resolve()
+            try:
+                resolved.relative_to(self.docs_root)
+            except ValueError:
+                continue
+            if resolved.is_file():
+                found.append(resolved)
+        return found
+
+    def _read_docs(self, rest: list[str]) -> str:
+        if self.docs_root is None or not self.docs_root.is_dir():
+            raise FileNotFoundError("Rio documentation is not installed")
+        if not rest:
+            files = self._iter_doc_files(self.docs_root)
+            lines = [
+                f"{p.relative_to(self.docs_root).as_posix()}\t{_doc_title(p)}" for p in files
+            ]
+            header = (
+                'read: open("/rio/docs/<path>").read()'
+                '  (shorthand: open("/rio/docs/extensions").read())\n'
+            )
+            return header + "\n".join(lines) + ("\n" if lines else "")
+        candidate = self.docs_root.joinpath(*rest).resolve()
+        try:
+            candidate.relative_to(self.docs_root)
+        except ValueError:
+            raise PermissionError("Path escapes documentation root") from None
+        if candidate.is_dir():
+            files = self._iter_doc_files(candidate)
+            lines = [f"{p.relative_to(candidate).as_posix()}\t{_doc_title(p)}" for p in files]
+            return "\n".join(lines) + ("\n" if lines else "")
+        if candidate.is_file() and candidate.suffix.lower() == ".md":
+            return candidate.read_text(encoding="utf-8")
+        if not candidate.suffix:
+            with_md = candidate.with_suffix(".md").resolve()
+            try:
+                with_md.relative_to(self.docs_root)
+            except ValueError:
+                pass
+            else:
+                if with_md.is_file():
+                    return with_md.read_text(encoding="utf-8")
+        if len(rest) == 1:
+            needle = rest[0].removesuffix(".md").lower()
+            matches = [
+                p
+                for p in self._iter_doc_files(self.docs_root)
+                if p.stem.lower() == needle
+            ]
+            if len(matches) == 1:
+                return matches[0].read_text(encoding="utf-8")
+        raise FileNotFoundError(f"No such documentation path: /rio/docs/{'/'.join(rest)}")
 
     def _read_ext(self, rest: list[str]) -> str:
         if self.extensions is None:

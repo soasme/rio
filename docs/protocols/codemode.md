@@ -38,7 +38,7 @@ Instead of injecting schemas or helper globals into the prompt, the model discov
 
 | Path | Mode | Behavior |
 | --- | --- | --- |
-| `/rio/` | `"r"` | Top-level index of available namespaces (`/rio/fs/`, `/rio/cmd/`, `/rio/mcp/`, `/rio/skills/`, `/rio/inbox/`, plus `/rio/ext/` and custom `/rio/<ns>/` mounts when extensions are loaded). |
+| `/rio/` | `"r"` | Top-level index of available namespaces (`/rio/fs/`, `/rio/cmd/`, `/rio/mcp/`, `/rio/skills/`, `/rio/inbox/`, `/rio/docs/`, plus `/rio/ext/` and custom `/rio/<ns>/` mounts when extensions are loaded). |
 | `/rio/fs/` or `/rio/fs/<dir>` | `"r"` | Sorted directory listing inside `cwd` (trailing `/` on subdirectories; `.git` and `__pycache__` skipped; traversal outside `cwd` raises `PermissionError`). |
 | `/rio/cmd/` | `"r"` | Usage notes and list of submitted asynchronous command jobs (`id`, `status`, `command`). |
 | `/rio/cmd` or `/rio/cmd/new` | `"r+"` / `"w"` | Write a command string (or JSON / Python dict `{"command": ..., "timeout_s": ...}`, timeout `1..86400`, default `120`) to submit an async background request; `read()` immediately returns its job path (`/rio/cmd/0001`). |
@@ -62,6 +62,8 @@ Instead of injecting schemas or helper globals into the prompt, the model discov
 | `/rio/inbox` or `/rio/inbox/send` | `"w"` / `"r+"` | Write `repr({"to": "<run_id>", "body": "...", "kind": "steer\|notify", "priority": "normal\|high\|interrupt"})` to steer a peer Rio run under the same runs root. |
 | `/rio/inbox/subscribe` | `"w"` / `"r+"` | Write `repr({"server": "<name>"})` (connect & listen for notifications) or `repr({"server": "<name>", "uri": "..."})` (`resources/subscribe`). |
 | `/rio/inbox/unsubscribe` | `"w"` / `"r+"` | Write `repr({"server": "<name>", "uri": "..."})` (`resources/unsubscribe`). |
+| `/rio/docs/` | `"r"` | Index of bundled Rio Markdown documentation (`<path>\t<Title>`). |
+| `/rio/docs/<path>` | `"r"` | Reads a documentation page (supports subdirectory listings like `/rio/docs/protocols/`, full paths like `/rio/docs/protocols/extensions.md`, and unique topic shorthands like `/rio/docs/extensions`). Strictly read-only. |
 | `/rio/ext/` | `"r"` | Lists extension tools registered with `"codemode"` or `"direct"` exposure. |
 | `/rio/ext/<tool>` | `"r"` / `"r+"` | Read schema & description, or write `repr(args)` in `"r+"` mode and `eval(f.read())` to execute. |
 | `/rio/<namespace>/<path>` | `"r"` / `"r+"` / `"w"` | Custom virtual namespace mounted by a loaded extension via `rio.register_vfs()`. |

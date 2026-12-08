@@ -110,7 +110,7 @@ theorem dir_read_requires_flag (skillsCap : Bool) :
     all discovery, status, output, wait, inbox reads, and skill paths are strictly read-only. -/
 inductive VfsPath where
   | root | fs | cmdRead | cmdSubmit | cmdCtl | mcpIndex | mcpServer | mcpTool
-  | skills | inboxRead | inboxWrite
+  | skills | docs | inboxRead | inboxWrite
   deriving DecidableEq, Repr
 
 def vfsWritable : VfsPath → Bool
@@ -127,6 +127,7 @@ theorem only_writable_vfs_paths :
     vfsWritable .mcpIndex = false ∧
     vfsWritable .mcpServer = false ∧
     vfsWritable .skills = false ∧
+    vfsWritable .docs = false ∧
     vfsWritable .inboxRead = false ∧
     vfsWritable .cmdSubmit = true ∧
     vfsWritable .cmdCtl = true ∧
@@ -191,7 +192,7 @@ def loadUserExtensionsOnly (userExts _repoExts explicitExts : List String) : Lis
 theorem ext_never_loads_from_repo (user repo₁ repo₂ explicit : List String) :
     loadUserExtensionsOnly user repo₁ explicit = loadUserExtensionsOnly user repo₂ explicit := rfl
 
-def reservedVfsNamespaces : List String := ["fs", "cmd", "mcp", "skills", "inbox", "ext"]
+def reservedVfsNamespaces : List String := ["fs", "cmd", "mcp", "skills", "inbox", "ext", "docs"]
 
 def canMountVfs (ns : String) : Bool := !(ns ∈ reservedVfsNamespaces)
 
@@ -202,6 +203,7 @@ theorem ext_reserved_vfs_protected :
     canMountVfs "skills" = false ∧
     canMountVfs "inbox" = false ∧
     canMountVfs "ext" = false ∧
+    canMountVfs "docs" = false ∧
     canMountVfs "plan" = true := by decide
 
 def extGuardAllows (returnedBlock raisedError : Bool) : Bool := !returnedBlock && !raisedError

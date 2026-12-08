@@ -38,8 +38,8 @@ custom globals and no stdlib imports). `open()` reaches the working directory, a
 per-call `/tmp`, and Rio's virtual `/rio/` namespace for progressive disclosure
 `/rio/fs/` for directory listings, `/rio/cmd/` for asynchronous command requests,
 `/rio/mcp/` for MCP discovery and `r+` tool calls, `/rio/skills/` for local and
-remote skills, and `/rio/inbox/` for human steering, peer-agent steering, and live
-MCP server notifications). Calls run with a model-chosen
+remote skills, `/rio/inbox/` for human steering, peer-agent steering, and live
+MCP server notifications, and `/rio/docs/` for built-in Rio documentation). Calls run with a model-chosen
 timeout (default 120 seconds, at most a day); long output shows its head and tail
 with the path of the full output. Rio implements the official MCP extensions for
 OAuth Client Credentials (`ext-auth`, including `private_key_jwt`), asynchronous

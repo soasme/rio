@@ -29,6 +29,14 @@ build-backend = "hatchling.build"
 [tool.hatch.build.targets.wheel]
 packages = ["src/rio"]
 
+[tool.hatch.build.targets.wheel.force-include]
+"docs/README.md" = "rio/_docs/README.md"
+"docs/tutorials" = "rio/_docs/tutorials"
+"docs/reference" = "rio/_docs/reference"
+"docs/protocols" = "rio/_docs/protocols"
+"docs/explanation" = "rio/_docs/explanation"
+"docs/verification" = "rio/_docs/verification"
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]

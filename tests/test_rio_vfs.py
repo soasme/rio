@@ -225,3 +225,37 @@ def test_async_cmd_persists_across_mcp_calls_and_can_be_cancelled(tmp_path: Path
         assert r2["result"]["content"][0]["text"].startswith("cancelled\n[exit 0, ")
     finally:
         server.close()
+
+
+def test_vfs_docs_progressive_disclosure_and_readonly(tmp_path: Path) -> None:
+    out = tools.run_code(
+        'root = open("/rio/").read()\n'
+        'assert "/rio/docs/" in root, root\n'
+        'index = open("/rio/docs/").read()\n'
+        'assert "protocols/extensions.md\\tExtensions API (v1)" in index, index\n'
+        'assert "protocols/codemode.md\\tSmall Python Codemode" in index, index\n'
+        'sub = open("/rio/docs/protocols/").read()\n'
+        'assert "extensions.md\\tExtensions API (v1)" in sub, sub\n'
+        'full = open("/rio/docs/protocols/extensions.md").read()\n'
+        'shorthand = open("/rio/docs/extensions").read()\n'
+        'no_ext = open("/rio/docs/protocols/extensions").read()\n'
+        'assert full == shorthand == no_ext\n'
+        'assert "ExtensionAPI" in full\n'
+        'for bad in ("/rio/docs/../README.md", "/rio/docs/protocols/../../pyproject.toml"):\n'
+        "    try:\n"
+        "        open(bad).read()\n"
+        '        raise AssertionError("traversal should fail")\n'
+        "    except PermissionError:\n"
+        "        pass\n"
+        "try:\n"
+        '    with open("/rio/docs/extensions", "w") as f:\n'
+        '        f.write("nope")\n'
+        '    raise AssertionError("write should fail")\n'
+        "except PermissionError:\n"
+        "    pass\n"
+        'print("docs-ok")\n',
+        5,
+        tmp_path,
+        tmp_path / "o.txt",
+    )
+    assert out.startswith("docs-ok\n[exit 0, ")

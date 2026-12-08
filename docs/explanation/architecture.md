@@ -30,7 +30,7 @@ flowchart LR
 | `rio.snapshots` | Out-of-repo bare-git workspace snapshots under `~/.rio/snapshots/` with conflict-checked rollback. |
 | `rio.inbox` | Human steering (`rio steer`, ACP `rio/steer`), peer-agent steering, and live MCP event inbox (`/rio/inbox/`). |
 | `rio.extensions` | Stable Python Extension API (v1): typed lifecycle guards/transforms, custom `/rio/<ns>/` VFS mounts, `codemode`/`direct` tools, dynamic MCP servers, workflow commands, and CLI flags. |
-| `rio.vfs` | Virtual `/rio/` filesystem for progressive disclosure (`/rio/fs/`, `/rio/cmd/`, `/rio/mcp/`, `/rio/skills/`, `/rio/inbox/`) and `r+` RPC. |
+| `rio.vfs` | Virtual `/rio/` filesystem for progressive disclosure (`/rio/fs/`, `/rio/cmd/`, `/rio/mcp/`, `/rio/skills/`, `/rio/inbox/`, `/rio/docs/`, `/rio/ext/`, custom mounts) and `r+` RPC. |
 | `rio.mcp` | Serve `python`, `io.modelcontextprotocol/tasks`, and `io.modelcontextprotocol/skills` over stdio MCP. |
 | `rio.mcp_client` | Connect external stdio and Streamable HTTP MCP servers behind `/rio/mcp/` and `/rio/skills/`. |
 | `rio.mcp_oauth` | MCP OAuth Client Credentials (`client_secret_basic`, `client_secret_post`, `private_key_jwt`). |
