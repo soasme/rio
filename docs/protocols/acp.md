@@ -52,8 +52,15 @@ Pass `-m MODEL` in `args` to select a specific model for the underlying agent CL
 | --- | --- | --- |
 | `initialize` | Request | Negotiates `protocolVersion: 1`, returns `agentCapabilities` (`mcpCapabilities: {"http": true, "sse": false}`, `promptCapabilities: {"embeddedContext": true}`) and `agentInfo`. Duplicate `initialize` returns `-32600`. |
 | `session/new` | Request | Requires `initialize` first (`-32002` otherwise). Validates `cwd` (existing absolute directory) and optional `mcpServers`. Creates `~/.rio/runs/<sessionId>/` and returns `{"sessionId": "..."}`. |
-| `session/prompt` | Request | Validates `sessionId` and content blocks (`text`, `resource_link`, text `resource`). Rejects concurrent prompts on the same session (`-32000`). Runs the agent CLI with `rio mcp`, streams `session/update` (`agent_message_chunk`), and returns `{"stopReason": "end_turn"}` or `{"stopReason": "cancelled"}`. |
+| `session/prompt` | Request | Validates `sessionId` and content blocks (`text`, `resource_link`, text `resource`). Rejects concurrent prompts on the same session (`-32000`). Runs the agent CLI with `rio mcp`, streams `session/update` notifications (`tool_call`, `tool_call_update`, and `agent_message_chunk`), and returns `{"stopReason": "end_turn"}` or `{"stopReason": "cancelled"}`. |
 | `session/cancel` | Notification | Cancels the active prompt by terminating its subprocess group cleanly. |
+
+## Live Tool Updates & Desktop `PATH` Fallback
+
+Every ACP session runs an authenticated `0600` Unix domain socket broker (`--mcp-socket` + `RIO_MCP_SOCKET_TOKEN`) shared with `rio mcp`:
+
+- **`tool_call` / `tool_call_update` streaming**: `rio mcp` reports each Small Python `python` call and each `/rio/cmd/` command job over the broker socket so Zed and JetBrains render live tool cards (`in_progress` -> `completed` / `failed`) alongside `agent_message_chunk` output across all supported agent CLIs. Events are forwarded only while a prompt is active and only for whitelisted `tool_call` / `tool_call_update` payloads.
+- **Desktop `PATH` fallback**: GUI editors launched from macOS Finder or Dock often pass a minimal `PATH` (`/usr/bin:/bin`). Before spawning `claude`, `codex`, `gemini`, or `agy`, Rio appends standard user and package directories (`~/.local/bin`, `~/.npm-global/bin`, `~/.bun/bin`, `~/.volta/bin`, `~/.cargo/bin`, latest `~/.nvm/versions/node/*/bin`, `/opt/homebrew/bin`, `/usr/local/bin`) without shadowing explicit `PATH` entries.
 
 ## Session MCP Servers
 

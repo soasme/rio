@@ -62,10 +62,28 @@ def mergeSessionServers (configured session : List String) : Option (List String
 theorem collision_is_rejected :
     mergeSessionServers ["docs"] ["docs", "extra"] = none := by decide
 
-/-- ACP requires `initialize` before any session method. -/
+/-- ACP requires `initialize` before any session method, and only forwards
+    `tool_call` / `tool_call_update` events while a prompt is active and authenticated. -/
 def acpSessionAllowed (initialized : Bool) : Bool := initialized
 
 theorem acp_rejects_session_before_init : acpSessionAllowed false = false := rfl
+
+def acpToolEventAllowed (active validToken validKind : Bool) : Bool :=
+  active && validToken && validKind
+
+theorem acp_tool_event_blocked_when_idle (tok kind : Bool) :
+    acpToolEventAllowed false tok kind = false := rfl
+
+theorem acp_tool_event_requires_token (active kind : Bool) :
+    acpToolEventAllowed active false kind = false := by cases active <;> rfl
+
+/-- Desktop CLI PATH fallback appends standard bin dirs after the user's explicit PATH
+    so user-chosen binaries are never shadowed. -/
+def fallbackPath (userPath fallbackDirs : List String) : List String :=
+  userPath ++ fallbackDirs
+
+theorem fallback_preserves_user_path_priority (first : String) (rest fallback : List String) :
+    (fallbackPath (first :: rest) fallback).head? = some first := rfl
 
 /-- MCP Tasks (`io.modelcontextprotocol/tasks`): a task handle is returned only when
     the client declared the tasks extension on the request. -/

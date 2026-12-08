@@ -1,11 +1,13 @@
-"""ACP v1 server (`rio.acp.Server`): initialize-first, single active prompt, cancel, and cleanup.
+"""ACP v1 server (`rio.acp.Server`): init-first, single active prompt, tool events, and cleanup.
 
-Models one ACP server managing one session with an optional in-memory Unix socket
-MCP broker (zero credentials written to disk):
+Models one ACP server managing one session with an in-memory `0600` Unix socket
+broker (zero credentials written to disk):
 - `initialize` succeeds once before `session/new` or `session/prompt`.
+- Every open session owns an authenticated broker socket closed on `close()`.
 - At most one prompt is active in the session at a time.
+- `tool_call` / `tool_call_update` events are forwarded only while a prompt is active.
 - A cancelled active prompt eventually finishes with `cancelled`.
-- Closing the server cancels any active prompt and closes/unlinks the MCP socket.
+- Closing the server cancels any active prompt and closes/unlinks the broker socket.
 
 Expected:
     acp_server_model: PASS
@@ -42,6 +44,7 @@ TurnState = Literal["idle", "running", "cancelling"]
             and not s.session_open
             and s.turn == "idle"
             and not s.mcp_socket_open
+            and not s.tool_event_emitted
             and not s.closed
         )
     ),
@@ -50,9 +53,16 @@ TurnState = Literal["idle", "running", "cancelling"]
     socket_requires_session=Invariant(
         lambda s: implies(s.mcp_socket_open, s.session_open and not s.closed)
     ),
+    tool_event_requires_active_turn=Invariant(
+        lambda s: implies(s.tool_event_emitted, s.turn != "idle" and s.mcp_socket_open)
+    ),
     closed_cleans_everything=Invariant(
         lambda s: implies(
-            s.closed, not s.session_open and s.turn == "idle" and not s.mcp_socket_open
+            s.closed,
+            not s.session_open
+            and s.turn == "idle"
+            and not s.mcp_socket_open
+            and not s.tool_event_emitted,
         )
     ),
     fair=Fairness(lambda s: weak_fairness(s.finish_cancel())),
@@ -63,6 +73,7 @@ class AcpServerSpec(Protocol):
     session_open: State[bool]
     turn: State[TurnState]
     mcp_socket_open: State[bool]
+    tool_event_emitted: State[bool]
     closed: State[bool]
 
     def initialize(
@@ -75,15 +86,11 @@ class AcpServerSpec(Protocol):
     ]: ...
 
     def new_session(
-        self, has_mcp: bool
+        self,
     ) -> Annotated[
         None,
-        Requires(lambda s, has_mcp: s.initialized and not s.session_open and not s.closed),
-        Action(
-            lambda s, has_mcp: (
-                prime(s.session_open) is True and prime(s.mcp_socket_open) == has_mcp
-            )
-        ),
+        Requires(lambda s: s.initialized and not s.session_open and not s.closed),
+        Action(lambda s: prime(s.session_open) is True and prime(s.mcp_socket_open) is True),
         Modifies("session_open", "mcp_socket_open"),
     ]: ...
 
@@ -92,8 +99,17 @@ class AcpServerSpec(Protocol):
     ) -> Annotated[
         None,
         Requires(lambda s: s.session_open and s.turn == "idle" and not s.closed),
-        Action(lambda s: prime(s.turn) == "running"),
-        Modifies("turn"),
+        Action(lambda s: prime(s.turn) == "running" and prime(s.tool_event_emitted) is False),
+        Modifies("turn", "tool_event_emitted"),
+    ]: ...
+
+    def emit_tool_event(
+        self,
+    ) -> Annotated[
+        None,
+        Requires(lambda s: s.mcp_socket_open and s.turn == "running"),
+        Action(lambda s: prime(s.tool_event_emitted) is True),
+        Modifies("tool_event_emitted"),
     ]: ...
 
     def finish_prompt(
@@ -101,8 +117,8 @@ class AcpServerSpec(Protocol):
     ) -> Annotated[
         None,
         Requires(lambda s: s.turn == "running"),
-        Action(lambda s: prime(s.turn) == "idle"),
-        Modifies("turn"),
+        Action(lambda s: prime(s.turn) == "idle" and prime(s.tool_event_emitted) is False),
+        Modifies("turn", "tool_event_emitted"),
     ]: ...
 
     def cancel(
@@ -119,8 +135,8 @@ class AcpServerSpec(Protocol):
     ) -> Annotated[
         None,
         Requires(lambda s: s.turn == "cancelling"),
-        Action(lambda s: prime(s.turn) == "idle"),
-        Modifies("turn"),
+        Action(lambda s: prime(s.turn) == "idle" and prime(s.tool_event_emitted) is False),
+        Modifies("turn", "tool_event_emitted"),
     ]: ...
 
     def close(
@@ -134,9 +150,10 @@ class AcpServerSpec(Protocol):
                 and prime(s.session_open) is False
                 and prime(s.turn) == "idle"
                 and prime(s.mcp_socket_open) is False
+                and prime(s.tool_event_emitted) is False
             )
         ),
-        Modifies("closed", "session_open", "turn", "mcp_socket_open"),
+        Modifies("closed", "session_open", "turn", "mcp_socket_open", "tool_event_emitted"),
     ]: ...
 
 

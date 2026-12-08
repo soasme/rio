@@ -15,6 +15,8 @@ import signal
 import subprocess
 import threading
 import time
+import uuid
+from collections.abc import Callable
 from contextlib import suppress
 from pathlib import Path
 from typing import Any, Literal
@@ -116,6 +118,13 @@ class _RunningJob:
         self.thread: threading.Thread | None = None
 
 
+def _summarize_title(command: str, limit: int = 60) -> str:
+    first = next((line.strip() for line in command.splitlines() if line.strip()), "")
+    if len(first) > limit:
+        return first[: limit - 3] + "..."
+    return first or "cmd"
+
+
 class CmdManager:
     """Lifecycle manager for asynchronous ``/rio/cmd/<id>`` background jobs."""
 
@@ -124,14 +133,23 @@ class CmdManager:
         cwd: Path,
         out_dir: Path,
         env_policy: EnvPolicy | None = None,
+        *,
+        on_event: Callable[[dict[str, Any]], None] | None = None,
     ) -> None:
         self.cwd = cwd.resolve()
         self.out_dir = out_dir.resolve()
         self.env_policy = env_policy if env_policy is not None else load_env_policy()
+        self._on_event = on_event
+        self._instance_id = uuid.uuid4().hex[:8]
         self._lock = threading.Lock()
         self._next_id = 0
         self._jobs: dict[str, _RunningJob] = {}
         self._closed = False
+
+    def _emit(self, event: dict[str, Any]) -> None:
+        if self._on_event is not None:
+            with suppress(Exception):
+                self._on_event(event)
 
     def submit(self, command: str, timeout_s: int = DEFAULT_CMD_TIMEOUT_S) -> str:
         """Start ``command`` asynchronously and return its virtual path ``/rio/cmd/<id>``."""
@@ -174,6 +192,18 @@ class CmdManager:
             running = _RunningJob(info, proc)
             self._jobs[job_id] = running
 
+        tool_call_id = f"rio-cmd-{self._instance_id}-{job_id}"
+        self._emit(
+            {
+                "sessionUpdate": "tool_call",
+                "toolCallId": tool_call_id,
+                "title": f"cmd: {_summarize_title(command)}",
+                "kind": "execute",
+                "status": "in_progress",
+                "rawInput": {"command": command, "timeout_s": timeout_s},
+            }
+        )
+
         def _monitor() -> None:
             timed_out = False
             try:
@@ -194,6 +224,32 @@ class CmdManager:
                         else:
                             running.info.status = "exited"
                             running.info.returncode = proc.returncode
+                    final_info = running.info.model_copy()
+                shown = _truncate_output(final_info.out_path)
+                out_text = (
+                    (shown.rstrip("\n") + "\n" if shown.strip() else "")
+                    + final_info.footer()
+                    + "\n"
+                )
+                self._emit(
+                    {
+                        "sessionUpdate": "tool_call_update",
+                        "toolCallId": tool_call_id,
+                        "status": (
+                            "completed"
+                            if final_info.status == "exited" and final_info.returncode == 0
+                            else "failed"
+                        ),
+                        "content": [
+                            {"type": "content", "content": {"type": "text", "text": out_text}}
+                        ],
+                        "rawOutput": {
+                            "job": f"/rio/cmd/{final_info.job_id}",
+                            "status": final_info.status,
+                            "returncode": final_info.returncode,
+                        },
+                    }
+                )
                 running.done.set()
 
         thread = threading.Thread(target=_monitor, name=f"rio-cmd-{job_id}", daemon=True)

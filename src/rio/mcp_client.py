@@ -196,7 +196,9 @@ def fetch_session_servers(sock_path: Path, token: str) -> dict[str, McpServerCon
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
             conn.settimeout(SOCKET_TIMEOUT_S)
             conn.connect(str(sock_path))
-            conn.sendall((json.dumps({"token": token}) + "\n").encode("utf-8"))
+            conn.sendall(
+                (json.dumps({"token": token, "action": "get_servers"}) + "\n").encode("utf-8")
+            )
             conn.shutdown(socket.SHUT_WR)
             chunks: list[bytes] = []
             while chunk := conn.recv(65536):
@@ -210,6 +212,26 @@ def fetch_session_servers(sock_path: Path, token: str) -> dict[str, McpServerCon
     if isinstance(raw, dict) and raw.get("error"):
         raise ValueError(str(raw["error"]))
     return _parse_servers_dict(raw, literal=True, source="session socket")
+
+
+def emit_session_event(sock_path: Path, token: str, event: dict[str, Any]) -> bool:
+    """Send a best-effort ACP tool update event to the authenticated session broker socket."""
+    if not token:
+        return False
+    payload = (
+        json.dumps({"token": token, "action": "event", "event": event}, ensure_ascii=False) + "\n"
+    ).encode("utf-8")
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
+            conn.settimeout(1.0)
+            conn.connect(str(sock_path))
+            conn.sendall(payload)
+            conn.shutdown(socket.SHUT_WR)
+            reply = conn.recv(4096)
+        data = json.loads(reply.decode("utf-8"))
+        return isinstance(data, dict) and data.get("ok") is True
+    except (OSError, UnicodeDecodeError, ValueError):
+        return False
 
 
 def load_servers(

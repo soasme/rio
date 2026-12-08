@@ -10,11 +10,12 @@ import uuid
 from collections.abc import Sequence
 from contextlib import suppress
 from pathlib import Path
+from typing import Any
 
 from rio import acp, mcp
-from rio.agents import AGENTS, Launch, Run
+from rio.agents import AGENTS, Launch, Run, resolve_launch
 from rio.cli import status
-from rio.mcp_client import fetch_session_servers, load_servers
+from rio.mcp_client import emit_session_event, fetch_session_servers, load_servers
 from rio.version import current_version
 
 
@@ -120,8 +121,9 @@ def launch(spec: Launch, cwd: Path) -> int:
         for path, text in spec.files.items():
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(text, encoding="utf-8")
+        argv, env = resolve_launch(spec)
         try:
-            return subprocess.run(spec.argv, cwd=cwd, env={**os.environ, **spec.env}).returncode
+            return subprocess.run(argv, cwd=cwd, env=env).returncode
         except FileNotFoundError:
             raise OSError(f"{spec.argv[0]} is not installed or not on PATH") from None
     finally:
@@ -137,17 +139,28 @@ def launch(spec: Launch, cwd: Path) -> int:
 def _mcp(args: argparse.Namespace) -> None:
     cwd = (args.cwd or Path.cwd()).resolve()
     out = args.out or runs_dir() / uuid.uuid4().hex / "out"
+    token = os.environ.get("RIO_MCP_SOCKET_TOKEN", "")
+    sock_path: Path | None = args.mcp_socket
     try:
         session_servers = (
-            fetch_session_servers(args.mcp_socket, os.environ.get("RIO_MCP_SOCKET_TOKEN", ""))
-            if args.mcp_socket is not None
-            else None
+            fetch_session_servers(sock_path, token) if sock_path is not None else None
         )
         servers = load_servers(session_servers=session_servers)
     except ValueError as exc:
         print(f"rio: error: {exc}", file=sys.stderr)
         raise SystemExit(1) from None
-    mcp.serve(mcp.Server(cwd, out.resolve(), servers=servers))
+    def _emit(event: dict[str, Any]) -> None:
+        if sock_path is not None:
+            emit_session_event(sock_path, token, event)
+
+    mcp.serve(
+        mcp.Server(
+            cwd,
+            out.resolve(),
+            servers=servers,
+            on_event=_emit if sock_path is not None else None,
+        )
+    )
 
 
 def _acp(args: argparse.Namespace) -> None:

@@ -8,7 +8,8 @@ from pathlib import Path
 
 import pytest
 
-from rio.agents import AGENTS, GEMINI_BUILTINS, Launch, Run
+from rio import agents
+from rio.agents import AGENTS, GEMINI_BUILTINS, Launch, Run, fallback_path, resolve_launch
 from rio.cli import _resolve_task, app, launch
 from rio.tools import MAX_TIMEOUT_S
 
@@ -148,10 +149,69 @@ def test_missing_cli_is_reported(
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("PATH", str(tmp_path))
     monkeypatch.setenv("RIO_PROGRAM_STATUS", "0")
+    monkeypatch.setattr(agents, "SYSTEM_BIN_DIRS", ())
     with pytest.raises(SystemExit) as raised:
         app(["run", "--agent", "codex", "--cwd", str(tmp_path), "task"])
     assert raised.value.code == 1
     assert capsys.readouterr().err == "rio: error: codex is not installed or not on PATH\n"
+
+
+def test_fallback_path_preserves_user_priority_and_appends_user_bins(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(agents, "SYSTEM_BIN_DIRS", ())
+    local_bin = tmp_path / ".local" / "bin"
+    local_bin.mkdir(parents=True)
+    nvm_bin = tmp_path / ".nvm" / "versions" / "node" / "v22.0.0" / "bin"
+    nvm_bin.mkdir(parents=True)
+    custom = tmp_path / "custom"
+    custom.mkdir()
+    result = fallback_path(str(custom), home=tmp_path)
+    parts = result.split(":")
+    assert parts[0] == str(custom)
+    assert str(local_bin) in parts
+    assert str(nvm_bin) in parts
+
+
+def test_resolve_launch_finds_cli_in_fallback_bin_dir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(agents, "SYSTEM_BIN_DIRS", ())
+    local_bin = tmp_path / ".local" / "bin"
+    local_bin.mkdir(parents=True)
+    fake_cli = local_bin / "fake-agent-cli"
+    fake_cli.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    fake_cli.chmod(0o755)
+    argv, env = resolve_launch(
+        Launch(argv=["fake-agent-cli", "--flag"]),
+        base_env={"PATH": "/usr/bin:/bin"},
+        home=tmp_path,
+    )
+    assert argv == [str(fake_cli), "--flag"]
+    assert str(local_bin) in env["PATH"].split(":")
+
+
+def test_resolve_launch_does_not_shadow_explicit_user_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(agents, "SYSTEM_BIN_DIRS", ())
+    local_bin = tmp_path / ".local" / "bin"
+    local_bin.mkdir(parents=True)
+    (local_bin / "fake-agent-cli").write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+    (local_bin / "fake-agent-cli").chmod(0o755)
+
+    user_bin = tmp_path / "user_bin"
+    user_bin.mkdir()
+    preferred = user_bin / "fake-agent-cli"
+    preferred.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    preferred.chmod(0o755)
+
+    argv, _env = resolve_launch(
+        Launch(argv=["fake-agent-cli"]),
+        base_env={"PATH": str(user_bin)},
+        home=tmp_path,
+    )
+    assert argv == [str(preferred)]
 
 
 def test_cli_requires_a_task() -> None:

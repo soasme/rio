@@ -66,6 +66,7 @@ indent-style = "space"
 
 [dependency-groups]
 dev = [
+    "agent-client-protocol>=1.0",
     "markdown>=3.7",
     "mypy>=2.4.0",
     "psutil>=7.0",

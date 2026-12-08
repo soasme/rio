@@ -8,8 +8,10 @@ CLI allows it, turns off built-in tools where it can, and points the CLI at
 from __future__ import annotations
 
 import json
+import os
+import shutil
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 
 from pydantic import BaseModel, Field
@@ -174,6 +176,76 @@ def agy(run: Run) -> Launch:
         env=run.server_env,
         files={config: json.dumps({"mcpServers": {"rio": run.server}}, indent=1)},
     )
+
+
+SYSTEM_BIN_DIRS: tuple[Path, ...] = (
+    Path("/opt/homebrew/bin"),
+    Path("/opt/homebrew/sbin"),
+    Path("/usr/local/bin"),
+)
+
+
+def _user_bin_dirs(home: Path) -> list[Path]:
+    dirs = [
+        home / ".local" / "bin",
+        home / ".npm-global" / "bin",
+        home / ".bun" / "bin",
+        home / ".volta" / "bin",
+        home / ".cargo" / "bin",
+    ]
+    nvm_nodes = home / ".nvm" / "versions" / "node"
+    if nvm_nodes.is_dir():
+        for version_dir in sorted(nvm_nodes.iterdir(), key=lambda p: p.name, reverse=True):
+            bin_dir = version_dir / "bin"
+            if bin_dir.is_dir():
+                dirs.append(bin_dir)
+                break
+    return dirs
+
+
+def fallback_path(base_path: str | None = None, *, home: Path | None = None) -> str:
+    """Append standard macOS/Unix user and package bin dirs without shadowing ``base_path``."""
+    entries = [p for p in (base_path or "").split(os.pathsep) if p]
+    seen = set(entries)
+    user_home = home if home is not None else Path.home()
+    candidates = [
+        Path(sys.executable).parent,
+        *_user_bin_dirs(user_home),
+        *SYSTEM_BIN_DIRS,
+    ]
+    for directory in candidates:
+        text = str(directory)
+        if text not in seen and directory.is_dir():
+            entries.append(text)
+            seen.add(text)
+    return os.pathsep.join(entries)
+
+
+def resolve_executable(command: str, *, path: str) -> str | None:
+    """Locate ``command`` using ``path`` (preserving explicit path separators)."""
+    if os.sep in command or (os.altsep is not None and os.altsep in command):
+        return shutil.which(command)
+    return shutil.which(command, path=path)
+
+
+def resolve_launch(
+    spec: Launch,
+    base_env: Mapping[str, str] | None = None,
+    *,
+    home: Path | None = None,
+) -> tuple[list[str], dict[str, str]]:
+    """Build subprocess ``(argv, env)`` with desktop-safe ``PATH`` fallback."""
+    merged = dict(os.environ if base_env is None else base_env)
+    merged.update(spec.env)
+    search_path = fallback_path(merged.get("PATH"), home=home)
+    if search_path:
+        merged["PATH"] = search_path
+    argv = list(spec.argv)
+    if argv:
+        resolved = resolve_executable(argv[0], path=search_path)
+        if resolved is not None:
+            argv[0] = resolved
+    return argv, merged
 
 
 AGENTS: dict[str, Callable[[Run], Launch]] = {

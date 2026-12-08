@@ -35,7 +35,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
-from rio.agents import AGENTS, Launch, Run
+from rio.agents import AGENTS, Launch, Run, resolve_launch
 from rio.mcp_client import (
     McpServerConfig,
     load_servers,
@@ -47,8 +47,24 @@ from rio.version import current_version
 
 PROTOCOL_VERSION = 1
 MAX_BYTES = 16 * 1024 * 1024
+MAX_BROKER_REQUEST_BYTES = 256 * 1024
 MAX_SESSIONS = 64
 MAX_MCP_SERVERS = 64
+_TOOL_KINDS = frozenset(
+    {
+        "read",
+        "edit",
+        "delete",
+        "move",
+        "search",
+        "execute",
+        "think",
+        "fetch",
+        "switch_mode",
+        "other",
+    }
+)
+_TOOL_STATUSES = frozenset({"pending", "in_progress", "completed", "failed"})
 
 
 class RpcError(Exception):
@@ -65,6 +81,7 @@ class PromptResult(BaseModel):
 
     returncode: int
     cancelled: bool = False
+    error: str | None = None
 
 
 class SessionConfig(BaseModel):
@@ -182,11 +199,76 @@ def parse_mcp_servers(raw: Any) -> dict[str, McpServerConfig]:
     return parsed
 
 
-class _McpSocketBroker:
-    """In-memory Unix socket serving per-session MCP specs only to bearers of its token."""
+def _sanitize_tool_event(raw: Any) -> dict[str, Any] | None:
+    """Validate and whitelist one ``tool_call`` or ``tool_call_update`` payload."""
+    if not isinstance(raw, dict):
+        return None
+    update_type = raw.get("sessionUpdate")
+    if update_type not in ("tool_call", "tool_call_update"):
+        return None
+    tool_call_id = raw.get("toolCallId")
+    if (
+        not isinstance(tool_call_id, str)
+        or not tool_call_id
+        or len(tool_call_id) > 128
+        or "\x00" in tool_call_id
+    ):
+        return None
+    clean: dict[str, Any] = {"sessionUpdate": update_type, "toolCallId": tool_call_id}
+    title = raw.get("title")
+    if update_type == "tool_call":
+        if not isinstance(title, str) or not title or "\x00" in title:
+            return None
+        clean["title"] = title[:256]
+    elif isinstance(title, str) and title and "\x00" not in title:
+        clean["title"] = title[:256]
+    kind = raw.get("kind")
+    if kind is not None:
+        if not isinstance(kind, str) or kind not in _TOOL_KINDS:
+            return None
+        clean["kind"] = kind
+    status = raw.get("status")
+    if status is not None:
+        if not isinstance(status, str) or status not in _TOOL_STATUSES:
+            return None
+        clean["status"] = status
+    content = raw.get("content")
+    if content is not None:
+        if not isinstance(content, list):
+            return None
+        clean_content: list[dict[str, Any]] = []
+        for item in content:
+            if not isinstance(item, dict) or item.get("type") != "content":
+                return None
+            inner = item.get("content")
+            if (
+                not isinstance(inner, dict)
+                or inner.get("type") != "text"
+                or not isinstance(inner.get("text"), str)
+            ):
+                return None
+            clean_content.append(
+                {"type": "content", "content": {"type": "text", "text": inner["text"]}}
+            )
+        clean["content"] = clean_content
+    if "rawInput" in raw:
+        clean["rawInput"] = raw["rawInput"]
+    if "rawOutput" in raw:
+        clean["rawOutput"] = raw["rawOutput"]
+    return clean
 
-    def __init__(self, servers: dict[str, McpServerConfig]) -> None:
+
+class _McpSocketBroker:
+    """In-memory ``0600`` Unix socket serving session MCP specs and receiving tool events."""
+
+    def __init__(
+        self,
+        servers: dict[str, McpServerConfig],
+        *,
+        on_event: Callable[[dict[str, Any]], None] | None = None,
+    ) -> None:
         self.token = secrets.token_hex(32)
+        self._on_event = on_event
         payload = {
             "mcpServers": {
                 name: config.model_dump(exclude_none=True, exclude={"literal"})
@@ -201,13 +283,16 @@ class _McpSocketBroker:
         self._sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         self._sock.bind(str(self.path))
         os.chmod(self.path, 0o600)
-        self._sock.listen(8)
+        self._sock.listen(16)
         self._sock.settimeout(0.2)
         self._stop = threading.Event()
         self._thread = threading.Thread(
             target=self._serve, name="rio-acp-mcp-broker", daemon=True
         )
         self._thread.start()
+
+    def set_on_event(self, callback: Callable[[dict[str, Any]], None] | None) -> None:
+        self._on_event = callback
 
     def _serve(self) -> None:
         while not self._stop.is_set():
@@ -221,21 +306,40 @@ class _McpSocketBroker:
                 conn.settimeout(2.0)
                 try:
                     raw = b""
-                    while b"\n" not in raw and len(raw) < 4096:
-                        chunk = conn.recv(4096)
+                    while b"\n" not in raw and len(raw) < MAX_BROKER_REQUEST_BYTES:
+                        chunk = conn.recv(65536)
                         if not chunk:
                             break
                         raw += chunk
                     msg = json.loads(raw.decode("utf-8"))
                     provided = msg.get("token") if isinstance(msg, dict) else None
                 except (OSError, UnicodeDecodeError, ValueError):
+                    msg = None
                     provided = None
-                if isinstance(provided, str) and hmac.compare_digest(provided, self.token):
-                    with contextlib.suppress(OSError):
-                        conn.sendall(self._payload_bytes)
-                else:
+                if not isinstance(provided, str) or not hmac.compare_digest(provided, self.token):
                     with contextlib.suppress(OSError):
                         conn.sendall(b'{"error":"unauthorized"}\n')
+                    continue
+                action = msg.get("action", "get_servers") if isinstance(msg, dict) else None
+                if action == "get_servers":
+                    with contextlib.suppress(OSError):
+                        conn.sendall(self._payload_bytes)
+                elif action == "event":
+                    raw_event = msg.get("event") if isinstance(msg, dict) else None
+                    clean = _sanitize_tool_event(raw_event)
+                    if clean is None:
+                        with contextlib.suppress(OSError):
+                            conn.sendall(b'{"error":"invalid event"}\n')
+                        continue
+                    cb = self._on_event
+                    if cb is not None:
+                        with contextlib.suppress(Exception):
+                            cb(clean)
+                    with contextlib.suppress(OSError):
+                        conn.sendall(b'{"ok":true}\n')
+                else:
+                    with contextlib.suppress(OSError):
+                        conn.sendall(b'{"error":"unknown action"}\n')
 
     def close(self) -> None:
         self._stop.set()
@@ -290,16 +394,23 @@ def _run_launch(
         for path, text in spec.files.items():
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(text, encoding="utf-8")
+        argv, env = resolve_launch(spec)
         try:
             proc = subprocess.Popen(
-                spec.argv,
+                argv,
                 cwd=cwd,
-                env={**os.environ, **spec.env},
+                env=env,
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.DEVNULL,
                 text=True,
                 start_new_session=True,
+            )
+        except FileNotFoundError:
+            return PromptResult(
+                returncode=1,
+                cancelled=handle.cancelled,
+                error=f"{spec.argv[0]} is not installed or not on PATH.",
             )
         except OSError:
             return PromptResult(returncode=1, cancelled=handle.cancelled)
@@ -362,6 +473,13 @@ class _Session:
             }
         )
 
+    def emit_tool_event(self, event: dict[str, Any]) -> None:
+        """Forward a validated ``tool_call`` / ``tool_call_update`` while a prompt is active."""
+        with self.lock:
+            if not self.active:
+                return
+            self.update(**event)
+
     def prompt(self, rid: Any, text: str, finish: Callable[[Any, dict[str, Any]], None]) -> None:
         with self.lock:
             if self.active:
@@ -398,7 +516,8 @@ class _Session:
                     reply = {
                         "error": {
                             "code": -32603,
-                            "message": "The agent CLI exited with a nonzero status.",
+                            "message": outcome.error
+                            or "The agent CLI exited with a nonzero status.",
                         }
                     }
             except Exception:
@@ -576,7 +695,7 @@ class Server:
         session_id = uuid.uuid4().hex
         home = self.runs_root / session_id
         home.mkdir(parents=True, exist_ok=True)
-        broker = _McpSocketBroker(client_servers) if client_servers else None
+        broker = _McpSocketBroker(client_servers)
         all_names = sorted(configured.keys() | client_servers.keys())
         config = SessionConfig(
             session_id=session_id,
@@ -584,11 +703,13 @@ class Server:
             home=home,
             agent=self.agent,
             model=self.model,
-            mcp_socket=broker.path if broker is not None else None,
-            mcp_socket_token=broker.token if broker is not None else None,
+            mcp_socket=broker.path,
+            mcp_socket_token=broker.token,
             mcp_names=all_names,
         )
-        self.sessions[session_id] = _Session(config, self.write, self.runner, broker=broker)
+        session = _Session(config, self.write, self.runner, broker=broker)
+        broker.set_on_event(session.emit_tool_event)
+        self.sessions[session_id] = session
         return {"sessionId": session_id}
 
     def close(self) -> None:

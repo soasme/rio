@@ -39,7 +39,7 @@ Serves the `python` codemode tool over stdio MCP until stdin closes.
 | --- | --- |
 | `--cwd PATH` | Working directory mounted for `open()`; defaults to the current directory. |
 | `--out PATH` | Directory for full call output; defaults to a new `~/.rio/runs/RUN_ID/out`. |
-| `--mcp-socket PATH` | Optional `0600` Unix domain socket serving per-session MCP servers (authenticated with `RIO_MCP_SOCKET_TOKEN`). |
+| `--mcp-socket PATH` | Optional `0600` Unix domain socket serving per-session MCP servers and relaying ACP tool updates (authenticated with `RIO_MCP_SOCKET_TOKEN`). |
 
 `python` takes `code` and an optional `timeout_s` (1 to 86400, default 120). Code runs
 in a fresh Small Python runtime (`std=False`, core Python 3 language features and

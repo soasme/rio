@@ -26,7 +26,7 @@ Tanny explores every reachable state of all 16 models without executing user cod
 | `specs/mcp_oauth.py::mcp_oauth_model` | `rio.mcp_oauth`, `rio.mcp_client` | At most one token fetch per HTTP 401 challenge (no retry loops); retry requires token; challenge resolves |
 | `specs/mcp_tasks.py::mcp_tasks_model`, `mcp_tasks_without_cap_model` | `rio.mcp_tasks` | Task handles never created without client capability; `completed` has result, `failed` has error, disjoint; cancel leads to terminal state |
 | `specs/mcp_skills.py::mcp_skills_full_model`, `mcp_skills_no_dir_model` | `rio.mcp_skills`, `rio.mcp_client` | `skills/list` requires extension capability; `resources/directory/read` requires `directoryRead: true`; skill read accepted only when SHA-256 digest matches |
-| `specs/acp_server.py::acp_server_model` | `rio.acp.Server` | `initialize` before sessions; single active prompt per session; cancellation returns to `idle`; `close()` cleans sessions and closes the in-memory MCP Unix socket |
+| `specs/acp_server.py::acp_server_model` | `rio.acp.Server` | `initialize` before sessions; single active prompt per session; `tool_call` / `tool_call_update` emitted only during an active turn; cancellation returns to `idle`; `close()` cleans sessions and closes the in-memory broker Unix socket |
 
 ## Lean 4 Behavior Models (`tests/lean/`)
 
@@ -38,7 +38,7 @@ cd tests/lean && lake build
 
 | Module | Theorems |
 | --- | --- |
-| `RioAgent.lean` | MCP notifications get no reply, known methods (`initialize`, `server/discover`, `tools/*`, `tasks/*`, `skills/*`, `resources/*`) are answered; only `python` is listed (`bash` and unknown tools are errors); distinct output files per call; only `/rio/cmd`, `/rio/cmd/<id>/ctl`, and `/rio/mcp/<server>/<tool>` are writable in `/rio/`; repo `.mcp.json` is never auto-loaded, default `env_policy` drops secrets, CRLF HTTP headers are rejected; task handles require client capability; tampered skill digests and ungated directory reads are rejected; session MCP name collisions rejected; ACP rejects sessions before `initialize`; every agent CLI receives the `rio` MCP server |
+| `RioAgent.lean` | MCP notifications get no reply, known methods (`initialize`, `server/discover`, `tools/*`, `tasks/*`, `skills/*`, `resources/*`) are answered; only `python` is listed (`bash` and unknown tools are errors); distinct output files per call; only `/rio/cmd`, `/rio/cmd/<id>/ctl`, and `/rio/mcp/<server>/<tool>` are writable in `/rio/`; repo `.mcp.json` is never auto-loaded, default `env_policy` drops secrets, CRLF HTTP headers are rejected; task handles require client capability; tampered skill digests and ungated directory reads are rejected; session MCP name collisions rejected; ACP rejects sessions before `initialize` and gates tool updates on an active prompt and valid token; desktop CLI `PATH` fallback preserves user `PATH` priority; every agent CLI receives the `rio` MCP server |
 | `RioCli.lean` | Bare `rio` exits 2; known `--agent` validation; OSC 7501 environment override beats TTY detection; 2-state lifecycle (`working` -> `done`/`error`/`idle`); exit codes (`0`, agent code, `1` missing CLI, `130` interrupt); release checks run before publishing |
 | `RioEvals.lean` | Timeouts, skipped tests, missing required tests, and zero exits without tests never pass grading; changed inputs or dropped trials block comparison; Git index staging/committing cannot hide file diffs; failed attempts contribute to cost and unknown usage is never treated as free |
 

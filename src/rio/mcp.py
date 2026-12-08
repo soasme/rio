@@ -5,6 +5,9 @@ from __future__ import annotations
 import json
 import sys
 import threading
+import uuid
+from collections.abc import Callable
+from contextlib import suppress
 from pathlib import Path
 from typing import Any, TextIO
 
@@ -18,6 +21,31 @@ from rio.version import current_version
 PROTOCOL_VERSION = "2025-06-18"
 
 
+def _python_title(args: Any, limit: int = 60) -> str:
+    if isinstance(args, dict):
+        code = args.get("code")
+        if isinstance(code, str):
+            for line in code.splitlines():
+                stripped = line.strip()
+                if stripped and not stripped.startswith("#"):
+                    summary = stripped if len(stripped) <= limit else stripped[: limit - 3] + "..."
+                    return f"python: {summary}"
+    return "python"
+
+
+def _raw_tool_input(args: Any) -> dict[str, Any]:
+    if not isinstance(args, dict):
+        return {}
+    out: dict[str, Any] = {}
+    code = args.get("code")
+    if isinstance(code, str):
+        out["code"] = code[:4000]
+    timeout_s = args.get("timeout_s")
+    if isinstance(timeout_s, int) and not isinstance(timeout_s, bool):
+        out["timeout_s"] = timeout_s
+    return out
+
+
 class Server:
     """Answer MCP JSON-RPC requests with ``python`` codemode, Tasks, and Skills extensions."""
 
@@ -29,16 +57,24 @@ class Server:
         *,
         skills_dirs: list[Path] | None = None,
         async_tasks: bool = False,
+        on_event: Callable[[dict[str, Any]], None] | None = None,
     ) -> None:
         self.cwd = cwd
         self.out = out
         self.calls = 0
         self._call_lock = threading.Lock()
+        self._instance_id = uuid.uuid4().hex[:8]
+        self._on_event = on_event
         self.mcp_client = McpClient(servers or {})
-        self.cmd_manager = CmdManager(cwd, out)
+        self.cmd_manager = CmdManager(cwd, out, on_event=on_event)
         self.tasks = TaskManager()
         self.skills = SkillCatalog(cwd, roots=skills_dirs)
         self.async_tasks = async_tasks
+
+    def _emit(self, event: dict[str, Any]) -> None:
+        if self._on_event is not None:
+            with suppress(Exception):
+                self._on_event(event)
 
     def _capabilities(self) -> dict[str, Any]:
         return {
@@ -126,17 +162,57 @@ class Server:
 
     def _run_tool(self, name: Any, args: Any) -> dict[str, Any]:
         if name != "python":
-            return {"content": [{"type": "text", "text": f"unknown tool {name}"}], "isError": True}
+            tool_call_id = f"rio-err-{self._instance_id}-{uuid.uuid4().hex[:6]}"
+            text = f"unknown tool {name}"
+            self._emit(
+                {
+                    "sessionUpdate": "tool_call",
+                    "toolCallId": tool_call_id,
+                    "title": str(name),
+                    "kind": "other",
+                    "status": "in_progress",
+                }
+            )
+            self._emit(
+                {
+                    "sessionUpdate": "tool_call_update",
+                    "toolCallId": tool_call_id,
+                    "status": "failed",
+                    "content": [{"type": "content", "content": {"type": "text", "text": text}}],
+                    "rawOutput": {"text": text, "isError": True},
+                }
+            )
+            return {"content": [{"type": "text", "text": text}], "isError": True}
         with self._call_lock:
             self.calls += 1
             call_num = self.calls
             self.out.mkdir(parents=True, exist_ok=True)
+        tool_call_id = f"rio-py-{self._instance_id}-{call_num:04d}"
+        self._emit(
+            {
+                "sessionUpdate": "tool_call",
+                "toolCallId": tool_call_id,
+                "title": _python_title(args),
+                "kind": "execute",
+                "status": "in_progress",
+                "rawInput": _raw_tool_input(args),
+            }
+        )
         text, error = tools.call(
             args if isinstance(args, dict) else {},
             self.cwd,
             self.out / f"{call_num:04d}.txt",
             mcp_client=self.mcp_client,
             cmd_manager=self.cmd_manager,
+        )
+        self._emit(
+            {
+                "sessionUpdate": "tool_call_update",
+                "toolCallId": tool_call_id,
+                "status": "failed" if error else "completed",
+                "content": [{"type": "content", "content": {"type": "text", "text": text}}],
+                "rawOutput": {"text": text, "isError": error},
+            }
         )
         return {"content": [{"type": "text", "text": text}], "isError": error}
 
