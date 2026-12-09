@@ -511,10 +511,11 @@ def test_skills_extension_server_client_and_codemode(tmp_path: Path) -> None:
         )
         assert out.startswith("Use short branches.\n[exit 0, ")
 
-        # Tampering after listing causes SHA-256 digest mismatch rejection.
-        (skill_dir / "SKILL.md").write_text("TAMPERED", encoding="utf-8")
+        # Tampering after listing (same size) causes SHA-256 digest mismatch rejection.
+        tampered = skill_md.replace("short", "tight")
+        (skill_dir / "SKILL.md").write_text(tampered, encoding="utf-8")
         assert (
-            sha256_digest(b"TAMPERED")
+            sha256_digest(tampered.encode())
             != client.skill_digests[("local", "skill://git-flow/SKILL.md")]
         )
         with pytest.raises(McpClientError, match="digest mismatch"):

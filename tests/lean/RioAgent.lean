@@ -112,12 +112,16 @@ theorem server_has_no_task_methods :
     reply (.request "tasks/cancel") = .methodNotFound ∧
     reply (.request "tasks/update") = .methodNotFound := by decide
 
-/-- MCP Skills (`io.modelcontextprotocol/skills`): digest mismatch rejects the read,
-    and `resources/directory/read` requires `directoryRead = true`. -/
-def skillReadAccepted (serverCap digestMatches : Bool) : Bool := serverCap && digestMatches
+/-- MCP Skills (`io.modelcontextprotocol/skills`): a size or digest mismatch rejects
+    the read, and `resources/directory/read` requires `directoryRead = true`. -/
+def skillReadAccepted (serverCap sizeMatches digestMatches : Bool) : Bool :=
+  serverCap && sizeMatches && digestMatches
 
-theorem tampered_skill_is_rejected (cap : Bool) :
-    skillReadAccepted cap false = false := by cases cap <;> rfl
+theorem tampered_skill_is_rejected (cap sizeOk : Bool) :
+    skillReadAccepted cap sizeOk false = false := by cases cap <;> cases sizeOk <;> rfl
+
+theorem resized_skill_is_rejected (cap digestOk : Bool) :
+    skillReadAccepted cap false digestOk = false := by cases cap <;> cases digestOk <;> rfl
 
 def dirReadAllowed (skillsCap dirCap : Bool) : Bool := skillsCap && dirCap
 

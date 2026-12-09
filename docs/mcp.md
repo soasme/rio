@@ -62,13 +62,13 @@ A `tools/call` from codemode waits until the call's `timeout_s` or cancel; other
 
 Publishes local [Agent Skills](https://agentskills.io/) directories over MCP Resources (`skill://` URIs) and consumes remote MCP skill catalogs with SHA-256 verification:
 
-- **Server discovery**: `rio mcp` scans `<cwd>/.agents/skills/` and `<cwd>/.claude/skills/` for `SKILL.md` files, parses frontmatter, rejects symlinks escaping the skill root, and computes `sha256:<hex>` digests and byte sizes for every file in each skill directory.
+- **Server discovery**: `rio mcp` scans `<cwd>/.agents/skills/` and `<cwd>/.claude/skills/` for `SKILL.md` files, serves frontmatter verbatim, rejects symlinks escaping the skill root, and computes `sha256:<hex>` digests and byte sizes for every file in each skill directory. A skill is served whole or not at all (see [Skills](skills.md)).
 - **Server methods**:
   - `skills/list`: paginated list of `Skill` entries (`uri`, `frontmatter`, `resources` manifest) with `resultType: "complete"`, `ttlMs`, and `cacheScope`.
   - `skills/get`: returns one `Skill` entry by `SKILL.md` URI, or `-32602` if unknown.
   - `resources/list` and `resources/read`: serves skill files as UTF-8 `text` or base64 `blob`.
   - `resources/directory/read`: returns direct children (`inode/directory` for subdirectories), gated by `directoryRead: true`.
-- **Client integrity**: `McpClient` only calls `skills/list` / `skills/get` when the server advertises `io.modelcontextprotocol/skills`, and only calls `resources/directory/read` when `directoryRead: true`. Reading `/mnt/skills/<server>/<path>` verifies every read against the held SHA-256 digest and raises an error on mismatch (`specs/mcp_skills.py`).
+- **Client integrity**: `McpClient` only calls `skills/list` / `skills/get` when the server advertises `io.modelcontextprotocol/skills`, and only calls `resources/directory/read` when `directoryRead: true`. Reading `/mnt/skills/<server>/<path>` verifies every read against the held byte size and SHA-256 digest and raises an error on mismatch (`specs/mcp_skills.py`).
 
 ## Live MCP Event Client & Steering Notifications
 
