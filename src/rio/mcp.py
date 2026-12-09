@@ -27,7 +27,7 @@ from rio.extensions.types import (
     SessionShutdownEvent,
     SessionStartEvent,
 )
-from rio.hooks import HookRunner, load_hooks
+from rio.hooks import HookConfig, install_hooks, load_hooks
 from rio.inbox import (
     EventInbox,
     EventRecord,
@@ -97,7 +97,7 @@ class Server:
         *,
         skills_dirs: list[Path] | None = None,
         on_event: Callable[[dict[str, Any]], None] | None = None,
-        hooks: HookRunner | None = None,
+        hooks: HookConfig | None = None,
         inbox: EventInbox | None = None,
         extensions: ExtensionRuntime | None = None,
     ) -> None:
@@ -107,9 +107,13 @@ class Server:
         self._call_lock = threading.Lock()
         self._instance_id = uuid.uuid4().hex[:8]
         self._on_event = on_event
-        self.hooks = hooks if hooks is not None else HookRunner(load_hooks(), cwd=cwd)
         run_dir = out.parent if out.name == "out" else out
         self.inbox = inbox if inbox is not None else EventInbox(run_dir, cwd)
+        hook_config = hooks if hooks is not None else load_hooks()
+        if extensions is None and hook_config.enabled:
+            extensions = ExtensionRuntime()
+        if extensions is not None:
+            install_hooks(extensions, hook_config, cwd)
         self.extensions = extensions
         self.ext_ctx: ExtensionContext | None = (
             ExtensionContext(
@@ -131,7 +135,6 @@ class Server:
             merged_servers.update(servers)
         self.mcp_client = McpClient(
             merged_servers,
-            hooks=self.hooks,
             on_notification=self.inbox.push_mcp_notification,
             extensions=extensions,
             ext_ctx=self.ext_ctx,
@@ -139,7 +142,6 @@ class Server:
         self.cmd_manager = CmdManager(
             cwd,
             out,
-            hooks=self.hooks,
             on_event=on_event,
             extensions=extensions,
             ext_ctx=self.ext_ctx,

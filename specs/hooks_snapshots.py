@@ -1,4 +1,4 @@
-"""Lifecycle hooks (`rio.hooks`) and conflict-checked snapshots (`rio.snapshots`):
+"""Shell hooks (`rio.hooks`, an extension guard) and conflict-checked snapshots (`rio.snapshots`):
 
 Models two ergonomic safety invariants with explicit rejected transitions:
 1. `hook_gate_model`: `execute` can only be reached when `run_pre_hook(True)`

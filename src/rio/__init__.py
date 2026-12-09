@@ -3,7 +3,7 @@
 - ``rio.tools`` runs the Small Python codemode tool.
 - ``rio.cmd`` runs asynchronous ``/cmd/<id>`` command jobs and Plan 9 ``/proc/``.
 - ``rio.shellenv`` filters environment variables passed to ``/cmd/`` and ``/env/``.
-- ``rio.hooks`` runs user-configured ``pre_cmd`` / ``post_cmd`` / ``pre_mcp`` / ``post_mcp`` hooks.
+- ``rio.hooks`` installs user-configured shell hooks as the ``shell_hooks`` extension.
 - ``rio.snapshots`` stores git-safe out-of-repo workspace snapshots with conflict-checked rollback.
 - ``rio.inbox`` implements steering and live MCP events (``/mnt/inbox/``, ``rio steer``).
 - ``rio.extensions`` provides Rio's stable Extension API (v1) for workflows, tools, VFS, and hooks.

@@ -22,8 +22,9 @@ from rio.acp import _StdioWire
 from rio.agents import _user_bin_dirs
 from rio.cli import _add_extension_flags
 from rio.cmd import CmdManager
-from rio.extensions.types import FlagDefinition
-from rio.hooks import HookConfig, HookRunner
+from rio.extensions import ExtensionRuntime
+from rio.extensions.types import ExtensionContext, FlagDefinition
+from rio.hooks import HookConfig, install_hooks
 from rio.mcp_client import McpClient, McpServerConfig
 
 
@@ -136,8 +137,10 @@ def test_initialize_negotiates_supported_version(tmp_path: Path) -> None:
 
 
 def test_slow_post_cmd_hook_does_not_delay_wait(tmp_path: Path) -> None:
-    hooks = HookRunner(HookConfig(post_cmd=["sleep 5"]), cwd=tmp_path)
-    cmds = CmdManager(tmp_path, tmp_path / "out", hooks=hooks)
+    runtime = ExtensionRuntime()
+    install_hooks(runtime, HookConfig(post_cmd=["sleep 5"]), tmp_path)
+    ctx = ExtensionContext(cwd=tmp_path, run_dir=tmp_path, run_id="t", mode="mcp", runtime=runtime)
+    cmds = CmdManager(tmp_path, tmp_path / "out", extensions=runtime, ext_ctx=ctx)
     try:
         job = cmds.submit("true", 10)
         started = time.monotonic()

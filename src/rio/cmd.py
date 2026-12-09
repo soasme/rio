@@ -24,7 +24,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 from rio._util import CallScope, ensure_private_dir, kill_process_group, wait_event
-from rio.hooks import HookRunner
 from rio.shellenv import EnvPolicy, filter_env, load_env_policy
 from rio.tools import DEFAULT_TIMEOUT_S, MAX_OUTPUT_BYTES, MAX_TIMEOUT_S, truncate_middle
 
@@ -174,14 +173,12 @@ class CmdManager:
         env_policy: EnvPolicy | None = None,
         *,
         on_event: Callable[[dict[str, Any]], None] | None = None,
-        hooks: HookRunner | None = None,
         extensions: ExtensionRuntime | None = None,
         ext_ctx: ExtensionContext | None = None,
     ) -> None:
         self.cwd = cwd.resolve()
         self.out_dir = out_dir.resolve()
         self.env_policy = env_policy if env_policy is not None else load_env_policy()
-        self.hooks = hooks
         self.extensions = extensions
         self.ext_ctx = ext_ctx
         self._on_event = on_event
@@ -219,8 +216,6 @@ class CmdManager:
                 raise ValueError("command must be a nonempty string")
             if not (1 <= timeout_s <= MAX_CMD_TIMEOUT_S):
                 raise ValueError(f"timeout_s must be an integer from 1 to {MAX_CMD_TIMEOUT_S}")
-        if self.hooks is not None:
-            self.hooks.check("pre_cmd", {"command": command, "timeout_s": timeout_s}, cwd=self.cwd)
         with self._lock:
             if self._closed:
                 raise OSError("Command manager is closed")
@@ -328,17 +323,6 @@ class CmdManager:
                             out_path=final_info.out_path,
                         ),
                         self.ext_ctx,
-                    )
-                if self.hooks is not None:
-                    self.hooks.run(
-                        "post_cmd",
-                        {
-                            "job_id": final_info.job_id,
-                            "command": final_info.command,
-                            "status": final_info.status,
-                            "returncode": final_info.returncode,
-                        },
-                        cwd=self.cwd,
                     )
 
         thread = threading.Thread(target=_monitor, name=f"rio-cmd-{job_id}", daemon=True)

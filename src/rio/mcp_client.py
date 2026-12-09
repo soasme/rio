@@ -33,7 +33,6 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
 from rio._util import CallScope, kill_process_group
-from rio.hooks import HookRunner
 from rio.mcp_oauth import (
     _NO_REDIRECT_OPENER,
     McpAuthError,
@@ -770,13 +769,11 @@ class McpClient:
         self,
         servers: dict[str, McpServerConfig],
         *,
-        hooks: HookRunner | None = None,
         on_notification: NotificationCallback | None = None,
         extensions: ExtensionRuntime | None = None,
         ext_ctx: ExtensionContext | None = None,
     ) -> None:
         self.servers = dict(servers)
-        self.hooks = hooks
         self.on_notification = on_notification
         self.extensions = extensions
         self.ext_ctx = ext_ctx
@@ -856,11 +853,6 @@ class McpClient:
                 self.ext_ctx,
             )
             call_args = checked.arguments
-        if self.hooks is not None:
-            self.hooks.check(
-                "pre_mcp",
-                {"server": server_name, "tool": tool_name, "arguments": call_args},
-            )
         is_error = False
         value: Any = None
         try:
@@ -896,16 +888,6 @@ class McpClient:
             value = after.result
             is_error = after.is_error
 
-        if self.hooks is not None:
-            self.hooks.run(
-                "post_mcp",
-                {
-                    "server": server_name,
-                    "tool": tool_name,
-                    "arguments": call_args,
-                    "is_error": is_error,
-                },
-            )
         if is_error:
             raise McpClientError(str(value) if value else f"{name} failed")
         return value

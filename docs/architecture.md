@@ -26,7 +26,7 @@ flowchart LR
 | `rio.tools` | Run one Small Python codemode call: `std=False` (builtins only), closure-wrapped `open()`, model-chosen timeout, bounded output. |
 | `rio.cmd` | Run asynchronous `/cmd/<id>` background command jobs in isolated process groups with filtered environments and timeout/cancel cleanup. |
 | `rio.shellenv` | Filter host secrets (`*KEY*`, `*SECRET*`, `*TOKEN*`) out of `/cmd/` subprocess environments using `~/.rio/config.json`. |
-| `rio.hooks` | Run user-only `pre_cmd` / `post_cmd` / `pre_mcp` / `post_mcp` hooks from `~/.rio/config.json`. |
+| `rio.hooks` | Install user-only `pre_cmd` / `post_cmd` / `pre_mcp` / `post_mcp` shell hooks from `~/.rio/config.json` as the built-in `shell_hooks` extension. |
 | `rio.snapshots` | Out-of-repo bare-git workspace snapshots under `~/.rio/snapshots/` with conflict-checked rollback. |
 | `rio.inbox` | Human steering (`rio steer`, ACP `_rio/steer`), peer-agent steering, and live MCP event inbox (`/mnt/inbox/`). |
 | `rio.extensions` | Stable Python Extension API (v1): typed lifecycle guards/transforms, custom `/mnt/<ns>/` VFS mounts, `codemode`/`direct` tools, dynamic MCP servers, workflow commands, and CLI flags. |
