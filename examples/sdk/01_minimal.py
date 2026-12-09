@@ -12,9 +12,9 @@ def main() -> None:
     with tempfile.TemporaryDirectory(prefix="rio-sdk-") as tmp:
         out_file = Path(tmp) / "0001.txt"
         result = tools.run_code(
-            'print(open("/").read().splitlines()[0])\n'
-            'print("osversion:", open("/dev/osversion").read().strip())\n'
-            'print("manifest:", open("/srv/oafs").read().strip())\n',
+            'print(open("/").read())\n'
+            'print("time:", open("/dev/time").read().strip())\n'
+            'print("files:", open(".").read().split())\n',
             timeout=10,
             cwd=Path.cwd(),
             out=out_file,

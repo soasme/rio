@@ -65,7 +65,7 @@ MD_PAGES: list[tuple[str, str, str, str, str, str, str | None]] = [
         "Settings",
         "Guides",
         "manual",
-        "User-owned ~/.rio/config.json, ~/.rio/mcp.json, env_policy, net_policy, hooks, snapshots, and OAuth.",
+        "User-owned ~/.config/rio/config.json and mcp.json, env_policy, net_policy, hooks, snapshots, and OAuth.",
         "settings.md",
         None,
     ),
@@ -92,7 +92,7 @@ MD_PAGES: list[tuple[str, str, str, str, str, str, str | None]] = [
         "Steering & Event Inbox",
         "Guides",
         "manual",
-        "Human steering (rio steer), peer-agent coordination, live MCP notifications, and /mnt/inbox/.",
+        "Human steering (rio steer), live MCP notifications, and /mnt/inbox.",
         "steering.md",
         None,
     ),
@@ -110,7 +110,7 @@ MD_PAGES: list[tuple[str, str, str, str, str, str, str | None]] = [
         "Open Agent File System (OAFS v1)",
         "Protocols",
         "protocols",
-        "Plan 9-style Open Agent File System v1 specification at /: /dev, /env, /cmd, /proc, /net, /srv, /mnt, /doc.",
+        "Plan 9-style Open Agent File System v1 specification at /: /dev, /env, /cmd, /net, /mnt.",
         "oafs.md",
         None,
     ),
@@ -392,15 +392,15 @@ Python 3 builtins (zero custom globals): <code>open()</code> reaches <code>cwd</
                 _code(
                     "python",
                     '''# Executed by the model via rio's single MCP tool: python
-print(open("/fs/").read())  # list cwd without os.listdir
+print(open(".").read())  # reading a directory lists it
 src = open("calculator.py").read()
 open("calculator.py", "w").write(src.replace("a // b", "a / b"))
 
-# Submit an async command request to /cmd and await its output
-with open("/cmd", "r+") as f:
-    f.write("pytest -q")
-    job = f.read().strip()
-print(open(job + "/wait").read())
+# Run a command (Inferno cmd(3)) and read its result
+f = open("/cmd/clone", "r+")
+f.write("exec pytest -q")
+n = f.read().strip()
+print(open(f"/cmd/{n}/wait").read(), open(f"/cmd/{n}/data").read())
 
 # Progressive disclosure & RPC for external MCP servers via open()
 print(open("/mnt/mcp/docs/").read())
@@ -432,7 +432,7 @@ with open("/mnt/mcp/docs/search", "r+") as f:
   <tbody>
     <tr><td><strong>Headless runner</strong></td><td><code>rio run</code></td><td>Launches Claude, Codex, Gemini, or Antigravity with a lean prompt and <code>rio mcp</code>, restores launch files, reports OSC 7501 status</td></tr>
     <tr><td><strong>Codemode MCP server</strong></td><td><code>rio mcp</code></td><td>Serves <code>python</code> (Small Python), <code>io.modelcontextprotocol/tasks</code>, and <code>io.modelcontextprotocol/skills</code> over stdio JSON-RPC</td></tr>
-    <tr><td><strong>OAFS v1 VFS</strong></td><td><code>open("/...")</code></td><td>Plan 9-style <a href="{{ROOT}}protocols/oafs/">Open Agent File System v1</a>: <code>/fs/</code>, <code>/dev/</code>, <code>/env/</code>, <code>/cmd/</code>, <code>/proc/</code>, <code>/net/</code>, <code>/srv/</code>, <code>/mnt/mcp/</code>, <code>/mnt/skills/</code>, <code>/mnt/inbox/</code>, and <code>/doc/</code></td></tr>
+    <tr><td><strong>OAFS v1 VFS</strong></td><td><code>open("/...")</code></td><td>Plan 9-style <a href="{{ROOT}}protocols/oafs/">Open Agent File System v1</a>: <code>/dev/</code>, <code>/env/</code>, <code>/cmd/</code>, <code>/net/</code>, <code>/mnt/mcp/</code>, <code>/mnt/skills/</code>, and <code>/mnt/inbox</code></td></tr>
     <tr><td><strong>ACP v1 server</strong></td><td><code>rio acp</code></td><td>Exposes Rio to Zed, JetBrains, and other ACP clients with streaming updates, cancellation, and isolated per-session <code>mcpServers</code></td></tr>
     <tr><td><strong>Extension API (v1)</strong></td><td><code>rio ext</code></td><td>Stable typed Python API for lifecycle hooks, custom <code>/mnt/&lt;ns&gt;/</code> VFS mounts, tools, dynamic MCP servers, flags, and workflow loops across all CLIs</td></tr>
   </tbody>
@@ -484,7 +484,7 @@ running in <a href="{SMALL_PYTHON}" target="_blank" rel="noopener">Small Python<
   <tbody>
     <tr><td>First-party CLIs</td><td>Many built-in tools + shell</td><td>Injected into prompt schemas</td><td>Unit tests</td></tr>
     <tr><td>Shell-only harnesses</td><td>Raw <code>bash</code></td><td>CLI wrapper via bash</td><td>Benchmarks &amp; tests</td></tr>
-    <tr><td><strong>Rio</strong></td><td>One Small Python <code>python</code> tool (builtins only)</td><td>Virtual <code>open("/...")</code> (async <code>/cmd/</code> + MCP + skills + <code>/mnt/inbox/</code> + extensions)</td><td>20 Temporal Typing models + Lean 4 + Docker evals</td></tr>
+    <tr><td><strong>Rio</strong></td><td>One Small Python <code>python</code> tool (builtins only)</td><td>Virtual <code>open("/...")</code> (<code>/cmd/</code> + MCP + skills + <code>/mnt/inbox</code> + extensions)</td><td>20 Temporal Typing models + Lean 4 + Docker evals</td></tr>
   </tbody>
 </table>
 
