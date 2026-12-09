@@ -228,6 +228,10 @@ External and extension services follow Plan 9 `namespace(4)` and mount under `/m
 
 Reading `/mnt/` lists all active mounts under `/mnt/`.
 
+## Serving OAFS over MCP Resources
+
+Clients that do not run code can read the same tree as standard [MCP resources](https://modelcontextprotocol.io/specification/2025-06-18/server/resources). `rio mcp` lists `oafs:///` in `resources/list`, offers the template `oafs:///{+path}` in `resources/templates/list`, and serves `resources/read` for any `oafs:///<path>` (for example `oafs:///srv/oafs`, `oafs:///cmd/0001/status`, `oafs:///doc/oafs`). Resources are read-only; writes (`/cmd`, `ctl`, RPC) stay behind `open()`. Blocking reads end after 30 seconds. Errors: unknown path `-32002`, invalid or forbidden path `-32602`, other failures `-32603`.
+
 ## Minimal System Prompt Specification
 
 Because Plan 9 file conventions are self-describing and already familiar to frontier models, an OAFS v1 harness needs no workflow instructions, no tool parameter catalogs, and no harness-specific rules in the system prompt.

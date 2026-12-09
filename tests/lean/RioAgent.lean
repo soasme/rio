@@ -21,7 +21,8 @@ inductive Reply where
 
 def methods : List String :=
   ["initialize", "server/discover", "ping", "tools/list", "tools/call",
-   "skills/list", "skills/get", "resources/list", "resources/read", "resources/directory/read",
+   "skills/list", "skills/get", "resources/list", "resources/templates/list", "resources/read",
+   "resources/directory/read",
    "rio/steer"]
 
 def reply : Message → Reply
