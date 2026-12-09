@@ -30,6 +30,17 @@ from rio._util import (
 
 MAX_SNAPSHOT_FILE_BYTES = 1_048_576  # 1 MiB
 MAX_SNAPSHOTS = 50  # newest snapshots kept per workspace
+# Dependency and cache dirs excluded even without a .gitignore; they can hold 100k+ files.
+DEFAULT_EXCLUDES = (
+    ".venv",
+    "venv",
+    "node_modules",
+    "__pycache__",
+    ".mypy_cache",
+    ".pytest_cache",
+    ".ruff_cache",
+    ".tox",
+)
 _REF_PREFIX = "refs/rio/snapshots/"
 _GIT_SAFE_FLAGS = (
     "-c",
@@ -186,11 +197,20 @@ class SnapshotStore:
             ensure_private_dir(self.repo_dir)
 
     def _eligible_files(self, index_file: Path) -> builtins.list[str]:
-        """Workspace files not ignored by its ``.gitignore`` files, minus symlinks and big files.
+        """Workspace files not git-ignored or in ``DEFAULT_EXCLUDES``, minus symlinks and big files.
 
         Git never lists ``.git`` itself, and lists nested repositories as ``dir/``.
         """
-        raw = self._git(["ls-files", "-z", "--others", "--exclude-standard"], index_file=index_file)
+        raw = self._git(
+            [
+                "ls-files",
+                "-z",
+                "--others",
+                "--exclude-standard",
+                *(f"--exclude={d}/" for d in DEFAULT_EXCLUDES),
+            ],
+            index_file=index_file,
+        )
         eligible: list[str] = []
         for item in raw.split(b"\x00"):
             if not item or item.endswith(b"/"):

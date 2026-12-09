@@ -92,7 +92,8 @@ See [Extensions API (v1)](extensions.md) for the full Python API.
 
 Creates, lists, and restores git-safe out-of-repo workspace snapshots stored under
 `~/.rio/snapshots/`. Snapshots never modify the project's `.git/` directory, skip files
-ignored by the workspace's `.gitignore` files, symlinks, and files over 1 MiB, and keep the
+ignored by the workspace's `.gitignore` files, dependency and cache dirs such as `.venv/` and
+`node_modules/`, symlinks, and files over 1 MiB, and keep the
 newest 50 snapshots per workspace.
 
 ```text

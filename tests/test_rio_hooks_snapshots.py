@@ -314,6 +314,18 @@ def test_snapshot_follows_workspace_gitignore(tmp_path: Path) -> None:
     assert (work / "logs" / "secret.txt").read_text(encoding="utf-8") == "s2\n"
 
 
+def test_snapshot_skips_dependency_dirs_without_gitignore(tmp_path: Path) -> None:
+    work = tmp_path / "work"
+    (work / "node_modules").mkdir(parents=True)
+    (work / ".venv").mkdir()
+    (work / "node_modules" / "x.js").write_text("x\n", encoding="utf-8")
+    (work / ".venv" / "y").write_text("y\n", encoding="utf-8")
+    (work / "app.py").write_text("a\n", encoding="utf-8")
+    store = SnapshotStore(work, root=tmp_path / "snaps")
+    rec = store.create()
+    assert sorted(store._ls_tree(rec.tree)) == ["app.py"]
+
+
 def test_snapshot_prune_keeps_newest(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(snapshots, "MAX_SNAPSHOTS", 3)
     work = tmp_path / "work"

@@ -88,7 +88,7 @@ Define user-owned lifecycle hooks under `"hooks"` in `~/.rio/config.json` (never
 
 Set `"snapshots": true` in `~/.rio/config.json` (or pass `--snapshot` to `rio run`) to automatically capture an out-of-repo git snapshot before every `rio run` or `rio acp` turn and record the post-turn baseline on completion.
 
-Snapshots live under `~/.rio/snapshots/<workspace-hash>/repo.git`, run git with `core.fsmonitor=false`, `core.hooksPath=/dev/null`, and isolated config (`GIT_CONFIG_NOSYSTEM=1`, `GIT_CONFIG_GLOBAL=/dev/null`), skip files ignored by the workspace's `.gitignore` files, `.git/`, nested git repositories, symlinks, and files larger than 1 MiB, keep the newest 50 snapshots per workspace, and refuse to overwrite post-run local edits during `rio snapshot restore` unless `--force` is passed.
+Snapshots live under `~/.rio/snapshots/<workspace-hash>/repo.git`, run git with `core.fsmonitor=false`, `core.hooksPath=/dev/null`, and isolated config (`GIT_CONFIG_NOSYSTEM=1`, `GIT_CONFIG_GLOBAL=/dev/null`), skip files ignored by the workspace's `.gitignore` files, `.venv/`, `venv/`, `node_modules/`, `__pycache__/`, `.mypy_cache/`, `.pytest_cache/`, `.ruff_cache/`, `.tox/`, `.git/`, nested git repositories, symlinks, and files larger than 1 MiB, keep the newest 50 snapshots per workspace, and refuse to overwrite post-run local edits during `rio snapshot restore` unless `--force` is passed.
 
 ## Extensions (`~/.rio/config.json` & `~/.rio/extensions/`)
 
