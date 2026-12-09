@@ -61,9 +61,9 @@ def test_stdio_server_through_codemode(tmp_path: Path) -> None:
     )
     try:
         output = tools.run_code(
-            'listing = open("/rio/mcp/demo/").read()\n'
+            'listing = open("/mnt/mcp/demo/").read()\n'
             'assert "echo" in listing\n'
-            'with open("/rio/mcp/demo/echo", "r+") as f:\n'
+            'with open("/mnt/mcp/demo/echo", "r+") as f:\n'
             '    f.write(repr({"text": "hi"}))\n'
             "    print(eval(f.read()))",
             10,

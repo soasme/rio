@@ -148,9 +148,9 @@ def test_property_window_and_validators_over_randomized_inputs() -> None:
         if "\r" in s or "\n" in s or "\x00" in s:
             assert not mcp_client.valid_http_url(s)
             assert not mcp_client.valid_http_header("X-Test", s)
-        # _split_rio_path must reject NUL/'..' via PermissionError and otherwise return clean parts.
+        # _split_oafs_path must reject NUL/'..' with PermissionError and return clean parts.
         try:
-            parts, _ = vfs._split_rio_path("/rio/" + s)
+            parts, _ = vfs._split_oafs_path("/" + s)
         except PermissionError:
             rel = s.strip("/")
             assert "\x00" in s or any(p in ("", ".", "..") for p in rel.split("/"))

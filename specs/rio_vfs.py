@@ -1,7 +1,7 @@
-"""Plan-9 virtual filesystem (`rio.vfs.RioVfs`, `open('/rio/...')`).
+"""Plan 9 Open Agent File System (`rio.vfs.RioVfs`, `open('/...')`).
 
 Models progressive disclosure, lazy MCP connection, read-only path gating across
-all `/rio/` namespaces (including rejected writes), and write-then-read RPC semantics.
+all OAFS namespaces (including rejected writes), and write-then-read RPC semantics.
 
 Expected:
     rio_vfs_model: PASS
@@ -27,6 +27,9 @@ from temporal_typing import (
 PathKind = Literal[
     "root",
     "fs",
+    "dev_read",
+    "dev_null_write",
+    "env_read",
     "cmd_submit",
     "cmd_ctl",
     "cmd_read",
@@ -35,11 +38,13 @@ PathKind = Literal[
     "proc_note",
     "net_read",
     "net_write",
+    "srv_read",
+    "mnt_index",
     "mcp_index",
     "mcp_server",
     "mcp_tool",
     "skills",
-    "docs",
+    "doc",
     "inbox_read",
     "inbox_write",
     "ext_read",
@@ -47,6 +52,7 @@ PathKind = Literal[
 ]
 
 WRITABLE_KINDS = (
+    "dev_null_write",
     "cmd_submit",
     "cmd_ctl",
     "proc_ctl",
@@ -88,12 +94,16 @@ class RioVfsSpec(Protocol):
         kind: Literal[
             "root",
             "fs",
+            "dev_read",
+            "env_read",
             "cmd_read",
             "proc_read",
             "net_read",
+            "srv_read",
+            "mnt_index",
             "mcp_index",
             "skills",
-            "docs",
+            "doc",
             "inbox_read",
             "ext_read",
         ],

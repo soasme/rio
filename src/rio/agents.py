@@ -23,15 +23,12 @@ from rio.tools import MAX_TIMEOUT_S
 AgentName = Literal["claude", "codex", "gemini", "agy"]
 ThinkingLevel = Literal["low", "medium", "high", "xhigh", "max"]
 
-PROMPT = """You are a coding agent. You run inside a minimal framework: one loop that \
-sends this conversation to you, executes the tools you call, and appends their results. \
-Nothing else is decided for you. How you approach the task and how you use your context are \
-yours to manage. Complete the task as efficiently and accurately as you can.
+PROMPT = """You are a coding agent in a Plan 9-style Open Agent File System (OAFS) environment. \
+Nothing else is prescribed; manage your approach and context as you see fit.
 
-Tool: python, from the rio MCP server. Write code using only core Python 3 language features \
-and builtins (no stdlib imports). Use open() for files in {cwd}, per-call /tmp, and /rio/ \
-(read open("/rio/").read() to discover /rio/fs/, /rio/cmd/, /rio/proc/, /rio/net/, /rio/mcp/, \
-/rio/skills/, /rio/inbox/, and /rio/docs/). {mcp_note}You choose each call's timeout_s.
+Tool: python (core Python 3 language features and builtins only; no stdlib imports; model-chosen \
+timeout_s). Everything is a file via open(): workspace files in {cwd}, ephemeral /tmp, and the \
+Plan 9 tree at / (read open("/").read() to discover namespaces). {mcp_note}
 
 When the task is done, reply without calling a tool: that reply ends the task, so say what \
 was produced and where.
@@ -160,9 +157,9 @@ class Run(BaseModel):
             return self.system_override
         notes: list[str] = []
         if self.mcp_servers:
-            notes.append(f"Configured MCP servers under /rio/mcp/: {', '.join(self.mcp_servers)}. ")
+            notes.append(f"Configured MCP servers under /mnt/mcp/: {', '.join(self.mcp_servers)}. ")
         if self.extensions:
-            notes.append("Extension tools and mounts are discoverable under /rio/ext/ and /rio/. ")
+            notes.append("Extension tools and mounts are discoverable under /mnt/ext/ and /mnt/. ")
         return PROMPT.format(cwd=self.cwd, mcp_note="".join(notes))
 
     @property

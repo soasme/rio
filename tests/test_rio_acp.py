@@ -283,7 +283,7 @@ def test_mcp_server_emits_tool_call_and_cmd_events(tmp_path: Path) -> None:
                     "name": "python",
                     "arguments": {
                         "code": (
-                            'with open("/rio/cmd", "r+") as f:\n'
+                            'with open("/cmd", "r+") as f:\n'
                             '    f.write("echo hello-cmd")\n'
                             "    job = f.read().strip()\n"
                             'print(open(job + "/wait").read().strip())\n'
@@ -438,7 +438,7 @@ def test_official_acp_sdk_conformance_tool_updates_path_fallback_and_cancel(
     work.mkdir()
 
     # Fake codex installed ONLY in ~/.local/bin (not in minimal desktop PATH).
-    # It spawns real ``rio mcp``, runs a Small Python call + /rio/cmd job, and replies.
+    # It spawns real ``rio mcp``, runs a Small Python call + /cmd job, and replies.
     fake_codex = local_bin / "codex"
     fake_codex.write_text(
         f"#!{sys.executable}\n"
@@ -469,7 +469,7 @@ def test_official_acp_sdk_conformance_tool_updates_path_fallback_and_cancel(
         "    return json.loads(proc.stdout.readline())\n"
         "rpc({'jsonrpc': '2.0', 'id': 1, 'method': 'initialize', 'params': {}})\n"
         "code = (\n"
-        '    \'with open("/rio/cmd", "r+") as f:\\n\'\n'
+        '    \'with open("/cmd", "r+") as f:\\n\'\n'
         "    '    f.write(\"echo sdk-cmd-ok\")\\n'\n"
         "    '    job = f.read().strip()\\n'\n"
         '    \'print("py:", 2 + 2, open(job + "/wait").read().strip())\\n\'\n'

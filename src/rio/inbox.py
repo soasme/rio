@@ -7,7 +7,7 @@ Unifies three asynchronous event sources into one ordered inbox per running
    HTTP MCP servers (``source="mcp"``, ``kind="mcp_notification"``).
 2. **Human steering** sent via ``rio steer`` or ACP ``rio/steer`` /
    ``session/steer`` (``source="human"``, ``kind="steer"``).
-3. **Peer agent steering** sent from another Rio agent via ``/rio/inbox`` or
+3. **Peer agent steering** sent from another agent via ``/mnt/inbox`` or
    ``rio steer --source agent`` (``source="agent"``, ``kind="steer"``).
 
 Events written from external processes append NDJSON lines to a private
@@ -315,7 +315,7 @@ def format_piggyback(events: list[EventRecord]) -> str:
         lines.append(
             f"- #{event.id} [{event.source}/{event.kind}/{event.priority} from {sender}]: {text}"
         )
-    lines.append('(inspect via open("/rio/inbox/").read(); ack via /rio/inbox/<id>/ack)')
+    lines.append('(inspect via open("/mnt/inbox/").read(); ack via /mnt/inbox/<id>/ack)')
     return "\n".join(lines)
 
 
@@ -549,7 +549,7 @@ class EventInbox:
             self._sync_file_locked()
             found = self._by_id.get(event_id)
             if found is None:
-                raise FileNotFoundError(f"Unknown inbox event: /rio/inbox/{event_id}")
+                raise FileNotFoundError(f"Unknown inbox event: /mnt/inbox/{event_id}")
             return found.model_copy()
 
     def ack(self, event_id: str) -> EventRecord:
@@ -557,7 +557,7 @@ class EventInbox:
             self._sync_file_locked()
             found = self._by_id.get(event_id)
             if found is None:
-                raise FileNotFoundError(f"Unknown inbox event: /rio/inbox/{event_id}")
+                raise FileNotFoundError(f"Unknown inbox event: /mnt/inbox/{event_id}")
             found.delivered = True
             found.acked = True
             return found.model_copy()

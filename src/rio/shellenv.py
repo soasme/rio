@@ -1,7 +1,7 @@
-"""Environment filtering for ``/rio/cmd/`` subprocesses.
+"""Environment filtering for ``/cmd/`` subprocesses and ``/env/``.
 
 Small Python itself (``std=False``) cannot read ``os.environ``. Filtering the
-environment passed to ``/rio/cmd/`` keeps API keys, tokens, and secrets out of
+environment passed to ``/cmd/`` and ``/env/`` keeps API keys, tokens, and secrets out of
 command output by default, while letting users customize rules in
 ``~/.rio/config.json`` (never from a repository).
 """
@@ -52,7 +52,7 @@ _ALWAYS_STRIP_ENV = frozenset({"RIO_MCP_SOCKET_TOKEN"})
 
 
 class EnvPolicy(BaseModel):
-    """Subprocess environment policy for ``/rio/cmd/`` jobs."""
+    """Subprocess and ``/env/`` environment policy."""
 
     model_config = ConfigDict(extra="ignore")
 

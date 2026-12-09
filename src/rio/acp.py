@@ -8,7 +8,7 @@ streams output back through ``session/update`` notifications.
 Client-supplied per-session ``mcpServers`` never touch disk: they are held in
 memory and served to ``rio mcp`` over a private ``0600`` Unix domain socket
 authenticated with a per-session ``RIO_MCP_SOCKET_TOKEN`` (which ``rio.shellenv``
-strips from ``/rio/cmd/`` subprocesses).
+strips from ``/cmd/`` subprocesses).
 """
 
 from __future__ import annotations

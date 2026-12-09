@@ -359,11 +359,11 @@ def test_skills_extension_server_client_and_codemode(tmp_path: Path) -> None:
             "examples": "inode/directory",
         }
 
-        # Read through Small Python codemode via open("/rio/skills/...")!
+        # Read through Small Python codemode via open("/mnt/skills/...")!
         out = tools.run_code(
-            'idx = open("/rio/skills/").read()\n'
+            'idx = open("/mnt/skills/").read()\n'
             'assert "local/git-flow/SKILL.md" in idx\n'
-            'body = open("/rio/skills/local/git-flow/SKILL.md").read()\n'
+            'body = open("/mnt/skills/local/git-flow/SKILL.md").read()\n'
             "print(body.splitlines()[-1])",
             10,
             tmp_path,

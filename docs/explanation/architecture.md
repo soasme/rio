@@ -11,11 +11,11 @@ flowchart LR
     P --> A[Agent CLI]
     R[rio run / rio ext] -->|headless argv, prompt, extensions| A
     A -->|tools/call python| M[rio mcp]
-    M -->|std=False, cwd + /tmp + /rio/| S[Small Python]
-    S -->|open /rio/mcp & /rio/skills| X[External MCP servers]
+    M -->|std=False, cwd + /tmp + /| S[Small Python]
+    S -->|open /mnt/mcp & /mnt/skills| X[External MCP servers]
     X -.->|live notifications| I[inbox.jsonl / EventInbox]
     H[rio steer / Peer Agent] -->|NDJSON| I
-    I -->|piggyback + /rio/inbox/| M
+    I -->|piggyback + /mnt/inbox/| M
     M -->|full output & entries| O[run dir]
 ```
 
@@ -24,15 +24,15 @@ flowchart LR
 | Module | Job |
 | --- | --- |
 | `rio.tools` | Run one Small Python codemode call: `std=False` (builtins only), closure-wrapped `open()`, model-chosen timeout, bounded output. |
-| `rio.cmd` | Run asynchronous `/rio/cmd/<id>` background command jobs in isolated process groups with filtered environments and timeout/cancel cleanup. |
-| `rio.shellenv` | Filter host secrets (`*KEY*`, `*SECRET*`, `*TOKEN*`) out of `/rio/cmd/` subprocess environments using `~/.rio/config.json`. |
+| `rio.cmd` | Run asynchronous `/cmd/<id>` background command jobs in isolated process groups with filtered environments and timeout/cancel cleanup. |
+| `rio.shellenv` | Filter host secrets (`*KEY*`, `*SECRET*`, `*TOKEN*`) out of `/cmd/` subprocess environments using `~/.rio/config.json`. |
 | `rio.hooks` | Run user-only `pre_cmd` / `post_cmd` / `pre_mcp` / `post_mcp` hooks from `~/.rio/config.json`. |
 | `rio.snapshots` | Out-of-repo bare-git workspace snapshots under `~/.rio/snapshots/` with conflict-checked rollback. |
-| `rio.inbox` | Human steering (`rio steer`, ACP `rio/steer`), peer-agent steering, and live MCP event inbox (`/rio/inbox/`). |
-| `rio.extensions` | Stable Python Extension API (v1): typed lifecycle guards/transforms, custom `/rio/<ns>/` VFS mounts, `codemode`/`direct` tools, dynamic MCP servers, workflow commands, and CLI flags. |
-| `rio.vfs` | Virtual `/rio/` filesystem for progressive disclosure (`/rio/fs/`, `/rio/cmd/`, `/rio/proc/`, `/rio/net/`, `/rio/mcp/`, `/rio/skills/`, `/rio/inbox/`, `/rio/docs/`, `/rio/ext/`, custom mounts) and `r+` RPC. |
+| `rio.inbox` | Human steering (`rio steer`, ACP `rio/steer`), peer-agent steering, and live MCP event inbox (`/mnt/inbox/`). |
+| `rio.extensions` | Stable Python Extension API (v1): typed lifecycle guards/transforms, custom `/mnt/<ns>/` VFS mounts, `codemode`/`direct` tools, dynamic MCP servers, workflow commands, and CLI flags. |
+| `rio.vfs` | Plan 9-style [OAFS v1](../protocols/oafs.md) virtual `/` filesystem (`/fs/`, `/dev/`, `/env/`, `/cmd/`, `/proc/`, `/net/`, `/srv/`, `/mnt/mcp/`, `/mnt/skills/`, `/mnt/inbox/`, `/doc/`, `/mnt/ext/`, custom mounts) and `r+` RPC. |
 | `rio.mcp` | Serve `python`, `io.modelcontextprotocol/tasks`, and `io.modelcontextprotocol/skills` over stdio MCP. |
-| `rio.mcp_client` | Connect external stdio and Streamable HTTP MCP servers behind `/rio/mcp/` and `/rio/skills/`. |
+| `rio.mcp_client` | Connect external stdio and Streamable HTTP MCP servers behind `/mnt/mcp/` and `/mnt/skills/`. |
 | `rio.mcp_oauth` | MCP OAuth Client Credentials (`client_secret_basic`, `client_secret_post`, `private_key_jwt`). |
 | `rio.mcp_tasks` | Asynchronous task handles (`resultType: "task"`, `tasks/get`, `tasks/cancel`). |
 | `rio.mcp_skills` | Local skill catalog (`skills/list`, `skills/get`, `resources/read`, `resources/directory/read`) and SHA-256 verification. |
@@ -87,7 +87,7 @@ applicable:
 ## Runs
 
 Each run or ACP session gets `~/.rio/runs/RUN_ID/`. `out/` holds the full output of
-each codemode call (`0001.txt`, ...) and `/rio/cmd` job (`cmd-0001.txt`, ...); generated
+each codemode call (`0001.txt`, ...) and `/cmd` job (`cmd-0001.txt`, ...); generated
 settings and prompt files sit beside it, along with `0600` `inbox.jsonl` (steering and
 MCP events), `0600` `run.json` (active run registration, removed on close), and `0600`
 `entries.jsonl` (durable extension entries). ACP session MCP credentials stay in memory
@@ -98,12 +98,12 @@ history, resume and usage belong to the agent CLI.
 ## Safety
 
 Small Python runs each call in its own worker process with `std=False` and mounts
-only `cwd`, a fresh per-call `/tmp`, and `/rio/` (no shell/bash tool). Untrusted
+only `cwd`, a fresh per-call `/tmp`, and `/` (no shell/bash tool). Untrusted
 repository files (`<cwd>/.mcp.json`, `<cwd>/.rio/extensions/`, `<cwd>/.git/config`)
-are never auto-loaded or executed by Rio's loader or snapshot store; `/rio/cmd/`
+are never auto-loaded or executed by Rio's loader or snapshot store; `/cmd/`
 subprocesses drop `*KEY*`, `*SECRET*`, and `*TOKEN*` environment variables by default
 (configurable only via `~/.rio/config.json`); and extension `before_*` guards fail
 closed on block or error. However, approvals are turned off on the agent CLI,
-codemode can write files inside `cwd` and submit commands via `/rio/cmd`, and
+codemode can write files inside `cwd` and submit commands via `/cmd`, and
 user-configured external stdio MCP servers and extensions run with your user
 permissions. Use a container or VM for untrusted repositories or untrusted MCP servers.

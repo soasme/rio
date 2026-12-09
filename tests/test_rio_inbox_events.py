@@ -1,4 +1,4 @@
-"""MCP live event client, /rio/inbox/ VFS, human steering, peer steering, and ACP/MCP steer."""
+"""MCP live event client, /mnt/inbox/ VFS, human steering, peer steering, and ACP/MCP steer."""
 
 from __future__ import annotations
 
@@ -74,18 +74,18 @@ def test_mcp_client_live_stdio_notifications_and_subscribe_via_inbox(tmp_path: P
 
     server = mcp.Server(tmp_path, run_out, servers=servers)
     try:
-        # Subscribe to resource updates via /rio/inbox/subscribe and wait via /rio/inbox/wait.
+        # Subscribe to resource updates via /mnt/inbox/subscribe and wait via /mnt/inbox/wait.
         code = (
-            'with open("/rio/inbox/subscribe", "r+") as f:\n'
+            'with open("/mnt/inbox/subscribe", "r+") as f:\n'
             '    f.write(repr({"server": "ci", "uri": "ci://builds/42"}))\n'
             "    sub = f.read().strip()\n"
             'assert sub == "subscribed ci ci://builds/42", sub\n'
-            'with open("/rio/inbox/wait", "r+") as f:\n'
+            'with open("/mnt/inbox/wait", "r+") as f:\n'
             '    f.write("5")\n'
             "    arrived = f.read()\n"
             'assert "ci://builds/42" in arrived or "build failed" in arrived '
             'or "re-run pytest" in arrived, arrived\n'
-            'with open("/rio/inbox/unsubscribe", "r+") as f:\n'
+            'with open("/mnt/inbox/unsubscribe", "r+") as f:\n'
             '    f.write(repr({"server": "ci", "uri": "ci://builds/42"}))\n'
             '    assert "unsubscribed ci ci://builds/42" in f.read()\n'
             'print("SUB_OK")\n'
@@ -218,7 +218,7 @@ def test_human_steer_cli_piggybacks_once_and_acks_via_vfs(
         assert text1.splitlines()[-1].startswith("[exit 0,")
 
         # Subsequent call does NOT re-piggyback the already-delivered event,
-        # while /rio/inbox/unread still lists it until explicitly acked.
+        # while /mnt/inbox/unread still lists it until explicitly acked.
         second = server.handle(
             {
                 "jsonrpc": "2.0",
@@ -228,13 +228,13 @@ def test_human_steer_cli_piggybacks_once_and_acks_via_vfs(
                     "name": "python",
                     "arguments": {
                         "code": (
-                            'unread = open("/rio/inbox/unread").read()\n'
+                            'unread = open("/mnt/inbox/unread").read()\n'
                             'assert "#0001" in unread\n'
-                            'detail = open("/rio/inbox/0001").read()\n'
+                            'detail = open("/mnt/inbox/0001").read()\n'
                             'assert "sender: human" in detail\n'
-                            'with open("/rio/inbox/0001/ack", "w") as f:\n'
+                            'with open("/mnt/inbox/0001/ack", "w") as f:\n'
                             '    f.write("ok")\n'
-                            'assert "(no unread events)" in open("/rio/inbox/unread").read()\n'
+                            'assert "(no unread events)" in open("/mnt/inbox/unread").read()\n'
                             'print("ACKED")\n'
                         )
                     },
@@ -256,16 +256,16 @@ def test_peer_agent_steering_and_path_traversal_rejection(tmp_path: Path) -> Non
     agent_a = mcp.Server(work, runs_root / "agent-a" / "out")
     agent_b = mcp.Server(work, runs_root / "agent-b" / "out")
     try:
-        # Agent A discovers Agent B via /rio/inbox/peers and sends a steering message.
+        # Agent A discovers Agent B via /mnt/inbox/peers and sends a steering message.
         code_a = (
-            'peers = open("/rio/inbox/peers").read()\n'
+            'peers = open("/mnt/inbox/peers").read()\n'
             'assert "agent-a (self)" in peers\n'
             'assert "agent-b" in peers\n'
-            'with open("/rio/inbox", "r+") as f:\n'
+            'with open("/mnt/inbox", "r+") as f:\n'
             '    f.write(repr({"to": "agent-b", "body": "schema ready at commit abc"}))\n'
             '    assert f.read().strip() == "sent to agent-b"\n'
             "try:\n"
-            '    with open("/rio/inbox", "r+") as f:\n'
+            '    with open("/mnt/inbox", "r+") as f:\n'
             '        f.write(repr({"to": "../escape", "body": "bad"}))\n'
             "        f.read()\n"
             '    assert False, "expected ValueError"\n'
@@ -294,7 +294,7 @@ def test_peer_agent_steering_and_path_traversal_rejection(tmp_path: Path) -> Non
                     "name": "python",
                     "arguments": {
                         "code": (
-                            'with open("/rio/inbox/wait", "r+") as f:\n'
+                            'with open("/mnt/inbox/wait", "r+") as f:\n'
                             '    f.write("2")\n'
                             "    msg = f.read()\n"
                             'assert "agent:agent-a" in msg and "schema ready" in msg, msg\n'

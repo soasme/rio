@@ -16,6 +16,7 @@ Published site: [soasme.github.io/rio](https://soasme.github.io/rio/)
 
 ## Protocols
 
+- [Open Agent File System (OAFS v1)](protocols/oafs.md)
 - [Small Python codemode](protocols/codemode.md)
 - [MCP extensions](protocols/mcp-extensions.md)
 - [ACP v1 (Editors)](protocols/acp.md)

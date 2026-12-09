@@ -124,18 +124,20 @@ def dirReadAllowed (skillsCap dirCap : Bool) : Bool := skillsCap && dirCap
 theorem dir_read_requires_flag (skillsCap : Bool) :
     dirReadAllowed skillsCap false = false := by cases skillsCap <;> rfl
 
-/-- Virtual `/rio/` paths: only `/rio/cmd`, `/rio/cmd/<id>/ctl`,
-    `/rio/proc/<pid>/{ctl,note,notepg}`, `/rio/net/{cs,dns,<proto>/clone,<proto>/<id>/{ctl,data}}`,
-    `/rio/mcp/<server>/<tool>`, `/rio/inbox*`, and `/rio/ext/<tool>` are writable;
-    all discovery, status, output, wait, proc/net inspection, inbox reads, docs, and
-    skill paths are read-only. -/
+/-- Plan 9 OAFS v1 virtual paths: only `/dev/null`, `/cmd`, `/cmd/<id>/ctl`,
+    `/proc/<pid>/{ctl,note,notepg}`, `/net/{cs,dns,<proto>/clone,<proto>/<id>/{ctl,data}}`,
+    `/mnt/mcp/<server>/<tool>`, `/mnt/inbox*`, and `/mnt/ext/<tool>` are writable;
+    all discovery, dev (except null), env, srv, mnt index, status, output, wait,
+    proc/net inspection, inbox reads, doc, and skill paths are read-only. -/
 inductive VfsPath where
-  | root | fs | cmdRead | cmdSubmit | cmdCtl | procRead | procCtl | procNote
-  | netRead | netWrite | mcpIndex | mcpServer | mcpTool | skills | docs
+  | root | fs | devRead | devNullWrite | envRead | cmdRead | cmdSubmit | cmdCtl
+  | procRead | procCtl | procNote | netRead | netWrite | srvRead | mntIndex
+  | mcpIndex | mcpServer | mcpTool | skills | doc
   | inboxRead | inboxWrite | extRead | extWrite
   deriving DecidableEq, Repr
 
 def vfsWritable : VfsPath → Bool
+  | .devNullWrite => true
   | .cmdSubmit => true
   | .cmdCtl => true
   | .procCtl => true
@@ -149,15 +151,20 @@ def vfsWritable : VfsPath → Bool
 theorem only_writable_vfs_paths :
     vfsWritable .root = false ∧
     vfsWritable .fs = false ∧
+    vfsWritable .devRead = false ∧
+    vfsWritable .envRead = false ∧
     vfsWritable .cmdRead = false ∧
     vfsWritable .procRead = false ∧
     vfsWritable .netRead = false ∧
+    vfsWritable .srvRead = false ∧
+    vfsWritable .mntIndex = false ∧
     vfsWritable .mcpIndex = false ∧
     vfsWritable .mcpServer = false ∧
     vfsWritable .skills = false ∧
-    vfsWritable .docs = false ∧
+    vfsWritable .doc = false ∧
     vfsWritable .inboxRead = false ∧
     vfsWritable .extRead = false ∧
+    vfsWritable .devNullWrite = true ∧
     vfsWritable .cmdSubmit = true ∧
     vfsWritable .cmdCtl = true ∧
     vfsWritable .procCtl = true ∧
@@ -167,13 +174,13 @@ theorem only_writable_vfs_paths :
     vfsWritable .inboxWrite = true ∧
     vfsWritable .extWrite = true := by decide
 
-/-- Plan 9 `/rio/proc/` isolation: only session-owned PIDs may be inspected or controlled. -/
+/-- Plan 9 `/proc/` isolation: only session-owned PIDs may be inspected or controlled. -/
 def procPidAllowed (sessionPids : List Nat) (pid : Nat) : Bool := pid ∈ sessionPids
 
 theorem foreign_pid_is_rejected : procPidAllowed [101, 102] 1 = false := by decide
 theorem owned_pid_is_allowed : procPidAllowed [101, 102] 101 = true := by decide
 
-/-- Plan 9 `/rio/net/` policy: disabled networking or metadata targets (without opt-in) are blocked. -/
+/-- Plan 9 `/net/` policy: disabled networking or metadata targets (without opt-in) are blocked. -/
 def netTargetAllowed (enabled allowMetadata isMetadata : Bool) : Bool :=
   enabled && (!isMetadata || allowMetadata)
 
@@ -231,7 +238,7 @@ theorem snapshot_conflict_blocks_restore_without_force :
 theorem snapshot_force_overrides_conflict (hasConflict : Bool) :
     snapshotRestoreAllowed hasConflict true = true := by cases hasConflict <;> rfl
 
-/-- Extension API (v1): repo extensions are never auto-loaded, reserved `/rio/` VFS
+/-- Extension API (v1): repo extensions are never auto-loaded, reserved OAFS VFS
     namespaces cannot be overridden, `before_*` guards fail closed on block or error,
     and `run_end` continuations stay bounded. -/
 def loadUserExtensionsOnly (userExts _repoExts explicitExts : List String) : List String :=
@@ -241,20 +248,24 @@ theorem ext_never_loads_from_repo (user repo₁ repo₂ explicit : List String) 
     loadUserExtensionsOnly user repo₁ explicit = loadUserExtensionsOnly user repo₂ explicit := rfl
 
 def reservedVfsNamespaces : List String :=
-  ["fs", "cmd", "proc", "net", "mcp", "skills", "inbox", "ext", "docs"]
+  ["fs", "dev", "env", "cmd", "proc", "net", "srv", "mnt", "doc", "mcp", "skills", "inbox", "ext"]
 
 def canMountVfs (ns : String) : Bool := !(ns ∈ reservedVfsNamespaces)
 
 theorem ext_reserved_vfs_protected :
     canMountVfs "fs" = false ∧
+    canMountVfs "dev" = false ∧
+    canMountVfs "env" = false ∧
     canMountVfs "cmd" = false ∧
     canMountVfs "proc" = false ∧
     canMountVfs "net" = false ∧
+    canMountVfs "srv" = false ∧
+    canMountVfs "mnt" = false ∧
+    canMountVfs "doc" = false ∧
     canMountVfs "mcp" = false ∧
     canMountVfs "skills" = false ∧
     canMountVfs "inbox" = false ∧
     canMountVfs "ext" = false ∧
-    canMountVfs "docs" = false ∧
     canMountVfs "plan" = true := by decide
 
 def extGuardAllows (returnedBlock raisedError : Bool) : Bool := !returnedBlock && !raisedError

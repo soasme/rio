@@ -59,14 +59,14 @@ def test_prompt_is_lean_and_specifies_core_python_builtins(tmp_path: Path) -> No
     system = run(tmp_path).system
     assert "core Python 3 language features and builtins" in system
     assert str(tmp_path / "project") in system
-    assert 'open("/rio/").read()' in system
+    assert 'open("/").read()' in system
     assert "reply without calling a tool" in system
     assert "Configured MCP servers" not in system
 
 
 def test_prompt_lists_configured_mcp_servers(tmp_path: Path) -> None:
     system = run(tmp_path, mcp_servers=["docs", "fs"]).system
-    assert "/rio/mcp/" in system
+    assert "/mnt/mcp/" in system
     assert "docs, fs" in system
 
 

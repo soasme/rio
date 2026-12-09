@@ -3,7 +3,7 @@
 Models core security invariants including adversarial / rejected transitions:
 - Repository `.mcp.json` load attempts are rejected; only user and session
   sources are accepted.
-- `/rio/cmd/` subprocesses never receive `RIO_MCP_SOCKET_TOKEN`, and under
+- `/cmd/` subprocesses never receive `RIO_MCP_SOCKET_TOKEN`, and under
   `drop_secrets=True` never receive secret-named environment variables.
 - The in-memory ACP Unix socket broker only serves credentials while open and
   only when the caller presents a valid token.

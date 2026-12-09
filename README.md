@@ -35,11 +35,9 @@ keeps the full output of every codemode call.
 The `python` tool runs each call in a fresh [Small Python](https://pypi.org/project/small-python/)
 runtime (`std=False`, core Python 3 language features and builtins only — zero
 custom globals and no stdlib imports). `open()` reaches the working directory, a
-per-call `/tmp`, and Rio's virtual `/rio/` namespace for progressive disclosure
-`/rio/fs/` for directory listings, `/rio/cmd/` for asynchronous command requests,
-`/rio/mcp/` for MCP discovery and `r+` tool calls, `/rio/skills/` for local and
-remote skills, `/rio/inbox/` for human steering, peer-agent steering, and live
-MCP server notifications, and `/rio/docs/` for built-in Rio documentation). Calls run with a model-chosen
+per-call `/tmp`, and Rio's Plan 9-style [Open Agent File System (OAFS v1)](docs/protocols/oafs.md)
+at `/` (`/fs/`, `/dev/`, `/env/`, `/cmd/`, `/proc/`,
+`/net/`, `/srv/`, `/mnt/mcp/`, `/mnt/skills/`, `/mnt/inbox/`, and `/doc/`). Calls run with a model-chosen
 timeout (default 120 seconds, at most a day); long output shows its head and tail
 with the path of the full output. Rio implements the official MCP extensions for
 OAuth Client Credentials (`ext-auth`, including `private_key_jwt`), asynchronous
@@ -86,18 +84,18 @@ cd tests/lean && lake build
 See [the Lean behavior models](tests/lean/README.md) for their scope and limits.
 
 * [rio.tools](src/rio/tools.py) runs the Small Python codemode tool.
-* [rio.cmd](src/rio/cmd.py) runs asynchronous `/rio/cmd/<id>` command jobs with filtered environments.
-* [rio.shellenv](src/rio/shellenv.py) filters host secrets out of `/rio/cmd/` subprocess environments (`~/.rio/config.json`).
+* [rio.cmd](src/cmd.py) runs asynchronous `/cmd/<id>` command jobs with filtered environments.
+* [rio.shellenv](src/rio/shellenv.py) filters host secrets out of `/cmd/` subprocess environments (`~/.rio/config.json`).
 * [rio.hooks](src/rio/hooks.py) runs user-configured `pre_cmd` / `post_cmd` / `pre_mcp` / `post_mcp` hooks (`~/.rio/config.json`).
 * [rio.snapshots](src/rio/snapshots.py) stores git-safe out-of-repo workspace snapshots with conflict-checked rollback (`rio snapshot`).
-* [rio.inbox](src/rio/inbox.py) implements human steering, peer-agent steering, and live MCP server notifications (`/rio/inbox/`, `rio steer`).
-* [rio.extensions](src/rio/extensions/__init__.py) provides Rio's stable Extension API (v1) for custom workflows, tools, `/rio/` VFS namespaces, and lifecycle hooks (`rio ext`).
-* [rio.vfs](src/rio/vfs.py) backs `open("/rio/...")` progressive disclosure, async commands, and MCP RPC.
-* [rio.mcp](src/rio/mcp.py) serves codemode, MCP Tasks, and MCP Skills over stdio MCP.
-* [rio.mcp_client](src/rio/mcp_client.py) connects external stdio and Streamable HTTP MCP servers.
-* [rio.mcp_oauth](src/rio/mcp_oauth.py) implements MCP OAuth Client Credentials (including `private_key_jwt`).
-* [rio.mcp_tasks](src/rio/mcp_tasks.py) implements the MCP Tasks extension (`io.modelcontextprotocol/tasks`).
-* [rio.mcp_skills](src/rio/mcp_skills.py) implements the MCP Skills extension (`io.modelcontextprotocol/skills`).
+* [rio.inbox](src/mnt/inbox.py) implements human steering, peer-agent steering, and live MCP server notifications (`/mnt/inbox/`, `rio steer`).
+* [rio.extensions](src/mnt/extensions/__init__.py) provides Rio's stable Extension API (v1) for custom workflows, tools, `/` VFS namespaces, and lifecycle hooks (`rio ext`).
+* [rio.vfs](src/rio/vfs.py) implements the Plan 9-style [Open Agent File System (OAFS v1)](docs/protocols/oafs.md) behind `open("/...")`.
+* [rio.mcp](src/mnt/mcp.py) serves codemode, MCP Tasks, and MCP Skills over stdio MCP.
+* [rio.mcp_client](src/mnt/mcp_client.py) connects external stdio and Streamable HTTP MCP servers.
+* [rio.mcp_oauth](src/mnt/mcp_oauth.py) implements MCP OAuth Client Credentials (including `private_key_jwt`).
+* [rio.mcp_tasks](src/mnt/mcp_tasks.py) implements the MCP Tasks extension (`io.modelcontextprotocol/tasks`).
+* [rio.mcp_skills](src/mnt/mcp_skills.py) implements the MCP Skills extension (`io.modelcontextprotocol/skills`).
 * [rio.acp](src/rio/acp.py) serves Agent Client Protocol v1 over stdio JSON-RPC.
 * [rio.agents](src/rio/agents.py) builds the headless command for each agent CLI.
 * [rio.cli](src/rio/cli/README.md) runs tasks, serves MCP, and serves ACP.

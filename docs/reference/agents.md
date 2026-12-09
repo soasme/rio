@@ -13,12 +13,12 @@ Rio does not bundle an LLM HTTP client or manage model credentials. Instead, it 
 
 ## The System Prompt
 
-Rio sends a lean system prompt telling the model how the runtime behaves without prescribing step-by-step workflows:
+Rio sends a minimal Plan 9-style [OAFS v1](../protocols/oafs.md) system prompt telling the model how the runtime behaves without prescribing harness-specific rules or workflows:
 
 - Use the `python` tool from the `rio` MCP server.
 - Write code using only core Python 3 language features and builtins (no standard library imports).
-- Use `open()` for files in `{cwd}`, a per-call `/tmp`, and `/rio/` (`open("/rio/").read()` for progressive disclosure of `/rio/fs/`, `/rio/cmd/`, `/rio/proc/`, `/rio/net/`, `/rio/mcp/`, `/rio/skills/`, `/rio/inbox/`, and `/rio/docs/`).
-- When external MCP servers are configured, their names are noted under `/rio/mcp/`.
+- Everything is a file via `open()`: files in `{cwd}`, ephemeral `/tmp`, and the Plan 9 virtual tree at `/` (`open("/").read()` discovers `/fs/`, `/dev/`, `/env/`, `/cmd/`, `/proc/`, `/net/`, `/srv/`, `/mnt/mcp/`, `/mnt/skills/`, `/mnt/inbox/`, and `/doc/`).
+- When external MCP servers are configured, their names are noted under `/mnt/mcp/`.
 - Reply without calling a tool to end the task.
 - Extensions may append sections or override the system prompt in `before_run`.
 

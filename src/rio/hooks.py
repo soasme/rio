@@ -1,4 +1,4 @@
-"""User-configured lifecycle hooks for ``/rio/cmd/`` and external MCP calls.
+"""User-configured lifecycle hooks for ``/cmd/`` and external MCP calls.
 
 Hooks are loaded strictly from user-owned ``~/.rio/config.json`` under
 ``"hooks"`` (never from an untrusted repository). Each hook receives a single

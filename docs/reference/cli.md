@@ -51,8 +51,8 @@ Serves the `python` codemode tool over stdio MCP until stdin closes.
 `python` takes `code` and an optional `timeout_s` (1 to 86400, default 120). Code runs
 in a fresh Small Python runtime (`std=False`, core Python 3 language features and
 builtins only — zero custom globals) with `open()` accessing `cwd`, a per-call `/tmp`,
-and virtual paths under `/rio/` (`/rio/fs/`, `/rio/cmd/`, `/rio/mcp/`, `/rio/skills/`,
-`/rio/inbox/`, `/rio/docs/`, `/rio/ext/`, and extension VFS mounts). `rio mcp` also advertises the
+and virtual paths under `/` (`/fs/`, `/cmd/`, `/mnt/mcp/`, `/mnt/skills/`,
+`/mnt/inbox/`, `/doc/`, `/mnt/ext/`, and extension VFS mounts). `rio mcp` also advertises the
 `io.modelcontextprotocol/tasks` (`tasks/get`, `tasks/cancel`, `tasks/update`) and
 `io.modelcontextprotocol/skills` (`skills/list`, `skills/get`, `resources/list`,
 `resources/read`, `resources/directory/read`) extensions, plus `rio/steer` and
@@ -109,7 +109,7 @@ rio snapshot restore SNAPSHOT_ID [--cwd PATH] [--force]
 Sends human or peer-agent steering messages to a running Rio agent's `0600` inbox
 (`~/.rio/runs/<run_id>/inbox.jsonl`). The running agent receives the message automatically
 on its next `python` tool result and can also inspect, wait on, or acknowledge it via
-`/rio/inbox/`.
+`/mnt/inbox/`.
 
 ```text
 rio steer --list
@@ -135,7 +135,7 @@ When `--run` is omitted, Rio matches the active run whose working directory equa
 | Variable | Surface | Purpose |
 | --- | --- | --- |
 | `RIO_PROGRAM_STATUS` | `rio run` | Set `1` or `0` to force OSC 7501 status reporting on or off. |
-| `RIO_MCP_SOCKET_TOKEN` | `rio acp` -> `rio mcp` | Per-session bearer token for `--mcp-socket` (stripped from `/rio/cmd/` by default). |
+| `RIO_MCP_SOCKET_TOKEN` | `rio acp` -> `rio mcp` | Per-session bearer token for `--mcp-socket` (stripped from `/cmd/` by default). |
 | `RIO_EXT_FLAGS` | `rio run` -> `rio mcp` | JSON object forwarding parsed extension CLI flag values into `rio mcp`. |
 
 ## `rio version`

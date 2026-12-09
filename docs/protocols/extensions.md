@@ -34,7 +34,7 @@ Paths are deduplicated by resolved path while preserving first-seen order. Untru
 | `register_tool` | `register_tool(tool: ToolDefinition)` | Registers a callable tool. Cannot override `"python"` or a tool owned by another extension (same extension may re-register). |
 | `set_tool_exposure` | `set_tool_exposure(name, exposure)` | Dynamically changes a tool between `"codemode"`, `"direct"`, and `"hidden"`. |
 | `get_tools` | `get_tools() -> list[ToolInfo]` | Returns sorted metadata snapshots for all registered extension tools. |
-| `register_vfs` | `register_vfs(namespace, *, description, read, write=None)` | Mounts `/rio/<namespace>/` in Small Python's `open()` and adds it to `/rio/`. Cannot override reserved namespaces (`fs`, `cmd`, `proc`, `net`, `mcp`, `skills`, `inbox`, `ext`, `docs`) or another extension's mount. |
+| `register_vfs` | `register_vfs(namespace, *, description, read, write=None)` | Mounts `/mnt/<namespace>/` in Small Python's `open()` and adds it to `/mnt/`. Cannot override reserved OAFS namespaces (`fs`, `dev`, `env`, `cmd`, `proc`, `net`, `srv`, `mnt`, `doc`, `mcp`, `skills`, `inbox`, `ext`) or another extension's mount. |
 | `register_mcp_server` | `register_mcp_server(name, config)` | Programmatically registers a stdio or Streamable HTTP `McpServerConfig` (or dict). Must specify exactly one of `command` or `url`. User `~/.rio/mcp.json` and ACP session servers take precedence on name collisions. |
 | `unregister_mcp_server` | `unregister_mcp_server(name)` | Removes an MCP server registered by the same extension. |
 | `register_command` | `register_command(name, handler, *, description="")` | Registers a workflow command `handler(argv: list[str], ctx: ExtensionContext) -> int \| None`, invoked via `rio ext run <name>`. |
@@ -44,7 +44,7 @@ Paths are deduplicated by resolved path while preserving first-seen order. Untru
 
 ### Tool Exposure Modes
 
-| Exposure | Listed in `/rio/ext/` | Callable via `/rio/ext/<tool>` | Listed in MCP `tools/list` | Added to Claude `--allowedTools` |
+| Exposure | Listed in `/mnt/ext/` | Callable via `/mnt/ext/<tool>` | Listed in MCP `tools/list` | Added to Claude `--allowedTools` |
 | --- | --- | --- | --- | --- |
 | `"codemode"` (default) | Yes | Yes (`r+` RPC) | No (zero prompt bloat) | No |
 | `"direct"` | Yes | Yes (`r+` RPC) | Yes | Yes (`mcp__rio__<name>`) |
@@ -53,7 +53,7 @@ Paths are deduplicated by resolved path while preserving first-seen order. Untru
 `ToolDefinition` fields:
 
 - `name: str` — identifier matching `NAME_RE`, not `"python"`.
-- `description: str` — shown in `/rio/ext/` and (when `"direct"`) MCP `tools/list`.
+- `description: str` — shown in `/mnt/ext/` and (when `"direct"`) MCP `tools/list`.
 - `input_schema: dict[str, Any]` — JSON Schema object (default `{"type": "object", "properties": {}}`).
 - `execute: Callable[[dict[str, Any], ExtensionContext], Any]` — returns native Python data (`repr()` in codemode; text or JSON string when `"direct"`).
 - `exposure: Literal["codemode", "direct", "hidden"] = "codemode"`.
@@ -156,7 +156,7 @@ rio ext list -e ./plan_workflow.py
 rio run -e ./plan_workflow.py --plan-first "Refactor auth.py"
 ```
 
-### 2. Custom `/rio/<namespace>/` VFS + Codemode Tool
+### 2. Custom `/mnt/<namespace>/` VFS + Codemode Tool
 
 ```python
 from typing import Any
@@ -179,7 +179,7 @@ def setup(rio: ExtensionAPI) -> None:
 
     rio.register_vfs(
         "notes",
-        description="scratch notes shared across python calls (/rio/notes/<key>)",
+        description="scratch notes shared across python calls (/mnt/notes/<key>)",
         read=read_notes,
         write=write_notes,
     )

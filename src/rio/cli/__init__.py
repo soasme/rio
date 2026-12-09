@@ -514,7 +514,7 @@ def _ext_list(args: argparse.Namespace) -> None:
     if runtime.vfs_mounts():
         print("VFS:")
         for mount in runtime.vfs_mounts():
-            print(f"  /rio/{mount.namespace}/\t{mount.description}")
+            print(f"  /mnt/{mount.namespace}/\t{mount.description}")
     if runtime.mcp_servers():
         print("MCP servers:")
         for name in sorted(runtime.mcp_servers()):

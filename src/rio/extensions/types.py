@@ -6,8 +6,8 @@ LLM loops and exposes one versioned Python Extension API around the runtime:
 - Lifecycle hooks (``before_run``, ``run_start``, ``run_end``, ``session_start``,
   ``session_shutdown``, ``before_python``, ``after_python``, ``before_cmd``,
   ``after_cmd``, ``before_mcp``, ``after_mcp``, ``inbox_event``)
-- Custom virtual filesystems under ``/rio/<namespace>/``
-- Custom tools (``codemode`` under ``/rio/ext/<tool>``, ``direct`` in MCP
+- Custom virtual filesystems under ``/mnt/<namespace>/``
+- Custom tools (``codemode`` under ``/mnt/ext/<tool>``, ``direct`` in MCP
   ``tools/list``, or ``hidden``)
 - Dynamic external MCP server registration
 - Workflow commands (``rio ext run <cmd>``) and CLI flags (``rio run --<flag>``)
@@ -38,7 +38,21 @@ if TYPE_CHECKING:
 API_VERSION = 1
 MAX_CONTINUATIONS = 8
 RESERVED_VFS_NAMESPACES = frozenset(
-    {"fs", "cmd", "proc", "net", "mcp", "skills", "inbox", "ext", "docs"}
+    {
+        "fs",
+        "dev",
+        "env",
+        "cmd",
+        "proc",
+        "net",
+        "srv",
+        "mnt",
+        "doc",
+        "mcp",
+        "skills",
+        "inbox",
+        "ext",
+    }
 )
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 
@@ -297,7 +311,7 @@ class ToolDefinition(BaseModel):
 
 
 class VfsProvider(BaseModel):
-    """Custom virtual namespace mounted under ``/rio/<namespace>/``."""
+    """Custom virtual namespace mounted under ``/mnt/<namespace>/``."""
 
     model_config = ConfigDict(arbitrary_types_allowed=True)
 

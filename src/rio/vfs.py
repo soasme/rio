@@ -1,33 +1,45 @@
-"""Plan-9-style virtual filesystem under ``/rio/`` for Small Python's ``open()``.
+"""Plan 9-style Open Agent File System (OAFS v1) mounted at ``/`` for ``open()``.
 
-Provides progressive disclosure, asynchronous command requests, and MCP RPC
+Provides progressive disclosure, devices, environment, asynchronous commands,
+process control, networking, service registry, mounted services, and docs
 using only Python's builtin ``open()`` — zero custom globals in Small Python:
 
-- ``/rio/`` — index of virtual namespaces (``fs/``, ``cmd/``, ``mcp/``, ``skills/``)
-- ``/rio/fs/[dir]`` — list files and subdirectories inside ``cwd``
-- ``/rio/cmd/`` (read) — usage and list of submitted async command jobs
-- ``/rio/cmd`` (r+/w) — write a shell command (or dict with ``timeout_s``) to
-  submit an async job; returns ``/rio/cmd/<id>`` immediately
-- ``/rio/cmd/<id>/{status,output,wait,ctl}`` — inspect, stream, await, or
-  cancel (write ``kill`` to ``ctl``) a command job
-- ``/rio/mcp/`` — list configured external MCP server names
-- ``/rio/mcp/<server>/`` — list tool names and summaries on ``<server>``
-- ``/rio/mcp/<server>/<tool>`` (read / r+) — inspect schema or invoke tool
-- ``/rio/skills/`` — list local and remote ``ext-skills`` entries
-- ``/rio/skills/<source>/<path>`` — read skill file (SHA-256 verified for remote)
-- ``/rio/inbox/`` — live steering and MCP server event inbox (``unread``, ``peers``,
-  ``wait``, ``<id>``, ``<id>/ack``, ``subscribe``, write to ``/rio/inbox`` to steer a peer)
-- ``/rio/docs/`` — built-in Rio Markdown documentation (read-only progressive disclosure)
+- ``/`` — root index of OAFS v1 namespaces
+- ``/fs/[dir]`` — list files and subdirectories inside ``cwd``
+- ``/dev/{null,time,random,pid,user,sysname,wd,osversion}`` — Plan 9 ``cons(3)`` devices
+- ``/env/[NAME]`` — read-only secret-scrubbed session environment (Plan 9 ``env(3)``)
+- ``/cmd/`` — submit, inspect, stream, await, or cancel async command jobs
+- ``/proc/<pid>/{status,args,cwd,fd,output,wait,ctl,note,notepg}`` — Plan 9 ``proc(3)``
+- ``/net/{cs,dns,tcp,udp,tls}`` — Plan 9 ``ip(3)`` / ``ndb(8)`` networking
+- ``/srv/{oafs,mcp/*,ext/*,vfs/*,peer/*}`` — Plan 9 ``srv(3)`` registry & OAFS manifest
+- ``/mnt/`` — Plan 9 mounted services:
+  - ``/mnt/mcp/<server>/<tool>`` (read / r+) — lazy discovery and MCP tool RPC
+  - ``/mnt/skills/<source>/<path>`` — local and SHA-256 verified remote ``ext-skills``
+  - ``/mnt/inbox/`` — live steering and MCP server event inbox
+  - ``/mnt/ext/<tool>`` — extension tools
+  - ``/mnt/<ns>/`` — custom extension VFS mounts
+- ``/doc/`` — built-in Markdown docs including OAFS v1 spec (``/doc/oafs``)
 """
 
 from __future__ import annotations
 
 import ast
+import getpass
 import json
+import os
+import platform
+import secrets
+import time
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from rio.cmd import PLAN9_STATES, CmdManager, parse_cmd_request
+from rio.cmd import (
+    MAX_CMD_OUTPUT_BYTES,
+    PLAN9_STATES,
+    CmdManager,
+    parse_cmd_request,
+)
 from rio.inbox import (
     DEFAULT_WAIT_TIMEOUT_S,
     EventInbox,
@@ -35,67 +47,81 @@ from rio.inbox import (
 )
 from rio.mcp_client import McpClient, McpClientError
 from rio.mcp_skills import SkillCatalog
-from rio.net import NET_PROTOS, NetManager, NetProto, parse_proto
+from rio.net import (
+    MAX_NET_CONNS,
+    MAX_NET_READ_BYTES,
+    MAX_NET_WRITE_BYTES,
+    NET_PROTOS,
+    NetManager,
+    NetProto,
+    parse_proto,
+)
+from rio.shellenv import filter_env
+from rio.version import current_version
 
 if TYPE_CHECKING:
     from rio.extensions.runtime import ExtensionRuntime
     from rio.extensions.types import ExtensionContext
 
+OAFS_VERSION = 1
+OAFS_ROOTS = ("fs", "dev", "env", "cmd", "proc", "net", "srv", "mnt", "doc")
 _IGNORED_FS = frozenset({".git", "__pycache__"})
+_DEV_FILES = ("null", "osversion", "pid", "random", "sysname", "time", "user", "wd")
 
 ROOT_INDEX = (
-    "/rio/fs/      list directory entries inside cwd (e.g. open('/rio/fs/').read())\n"
-    "/rio/cmd/     async command requests: open('/rio/cmd', 'r+'), write(cmd), read() -> job path;"
+    f"Open Agent File System (OAFS v{OAFS_VERSION}, Plan 9) —"
+    ' read open("/srv/oafs").read() for manifest\n'
+    "/fs/     workspace directory listings inside cwd (open('/fs/').read())\n"
+    "/dev/    Plan 9 cons(3) devices: null (rw), time, random, pid, user, sysname, wd, osversion\n"
+    "/env/    Plan 9 env(3) read-only secret-scrubbed session environment (open('/env/<NAME>'))\n"
+    "/cmd/    async commands: open('/cmd', 'r+'), write(cmd), read() -> /cmd/<id>;"
     " then read <job>/wait, <job>/status, <job>/output, or write 'kill' to <job>/ctl\n"
-    "/rio/proc/    Plan 9 process interface for session jobs: read /rio/proc/, /rio/proc/<pid>/,"
-    " status, args, cwd, fd, output, wait, note; write ctl, note, or notepg\n"
-    "/rio/net/     Plan 9 networking (tcp, udp, tls, cs, dns): open('/rio/net/tcp/clone').read(),"
-    " write 'connect host!port' to ctl, write/read data, 'hangup' to close\n"
-    "/rio/mcp/     configured MCP servers (read /rio/mcp/<server>/, /rio/mcp/<server>/<tool>;"
-    " open(..., 'r+'), write(repr(args)), eval(read()) to call)\n"
-    "/rio/skills/  available Agent Skills (read /rio/skills/<source>/<path>)\n"
-    "/rio/inbox/   human/peer steering & live MCP events (read /rio/inbox/, /rio/inbox/unread,"
-    " /rio/inbox/wait, /rio/inbox/peers; ack via /rio/inbox/<id>/ack; write to /rio/inbox to"
-    " steer a peer or /rio/inbox/subscribe to listen to an MCP server)\n"
-    "/rio/docs/    Rio runtime, VFS, CLI, config, and Extension API docs"
-    " (open('/rio/docs/').read(), open('/rio/docs/<topic>').read())\n"
+    "/proc/   Plan 9 proc(3) session processes: /proc/<pid>/"
+    "{status,args,cwd,fd,output,wait,ctl,note,notepg}\n"
+    "/net/    Plan 9 ip(3)/ndb(8) networking (tcp, udp, tls, cs, dns): clone, ctl, data, listen,"
+    " local, remote, status\n"
+    "/srv/    Plan 9 srv(3) service registry (/srv/oafs manifest, mcp/*, ext/*, vfs/*, peer/*)\n"
+    "/mnt/    Plan 9 mounted services: /mnt/mcp/, /mnt/skills/, /mnt/inbox/,"
+    " /mnt/ext/, /mnt/<custom>/\n"
+    "/doc/    bundled Markdown docs including OAFS spec (open('/doc/oafs').read())\n"
+    "/tmp/    ephemeral per-call scratch directory\n"
 )
 
 CMD_HELP = (
-    'submit: with open("/rio/cmd", "r+") as f: f.write("pytest -q"); job = f.read().strip()\n'
+    'submit: with open("/cmd", "r+") as f: f.write("pytest -q"); job = f.read().strip()\n'
     'await:  open(job + "/wait").read()\n'
     'check:  open(job + "/status").read()  |  open(job + "/output").read()\n'
     'cancel: with open(job + "/ctl", "w") as f: f.write("kill")\n'
 )
 
 PROC_HELP = (
-    'inspect: open("/rio/proc/<pid>/status").read()  |  args, cwd, fd, output, wait, note\n'
-    'ctl:     open("/rio/proc/<pid>/ctl", "w").write('
+    'inspect: open("/proc/<pid>/status").read()  |  args, cwd, fd, output, wait, note\n'
+    'ctl:     open("/proc/<pid>/ctl", "w").write('
     '"stop"|"start"|"waitstop"|"kill"|"killgrp"|"interrupt"|"terminate"|"hangup")\n'
-    'notes:   open("/rio/proc/<pid>/note", "w").write("interrupt"|"terminate"|"stop"|"cont"|"kill")'
+    'notes:   open("/proc/<pid>/note", "w").write("interrupt"|"terminate"|"stop"|"cont"|"kill")'
     "  |  notepg\n"
 )
 _PROC_FILES = ("args", "ctl", "cwd", "fd", "note", "notepg", "output", "status", "wait")
 
 NET_HELP = (
-    'dial:   cid = open("/rio/net/tcp/clone").read().strip(); '
-    'open(f"/rio/net/tcp/{cid}/ctl", "w").write("connect host!port")\n'
-    'io:     open(f"/rio/net/tcp/{cid}/data", "w").write(req); '
-    'resp = open(f"/rio/net/tcp/{cid}/data").read()\n'
-    'listen: open(f"/rio/net/tcp/{cid}/ctl", "w").write("announce 127.0.0.1!0"); '
-    'sid = open(f"/rio/net/tcp/{cid}/listen").read().strip()\n'
-    'lookup: open("/rio/net/cs", "r+") (write "tcp!host!port")  |  /rio/net/dns (write "host")\n'
+    'dial:   cid = open("/net/tcp/clone").read().strip(); '
+    'open(f"/net/tcp/{cid}/ctl", "w").write("connect host!port")\n'
+    'io:     open(f"/net/tcp/{cid}/data", "w").write(req); '
+    'resp = open(f"/net/tcp/{cid}/data").read()\n'
+    'listen: open(f"/net/tcp/{cid}/ctl", "w").write("announce 127.0.0.1!0"); '
+    'sid = open(f"/net/tcp/{cid}/listen").read().strip()\n'
+    'lookup: open("/net/cs", "r+") (write "tcp!host!port")  |  /net/dns (write "host")\n'
     "protos: tcp/, udp/, tls/, cs, dns\n"
 )
 _NET_CONN_FILES = ("ctl", "data", "listen", "local", "remote", "status")
 
 INBOX_HELP = (
-    'read:      open("/rio/inbox/unread").read()  |  open("/rio/inbox/<id>").read()\n'
-    'wait:      open("/rio/inbox/wait").read()  (or r+ write("10") for custom timeout_s)\n'
-    'ack:       open("/rio/inbox/<id>/ack", "w").write("ok")  |  /rio/inbox/ack\n'
-    'peers:     open("/rio/inbox/peers").read()\n'
-    'steer:     open("/rio/inbox", "w").write(repr({"to": "<run_id>", "body": "..."}))\n'
-    'subscribe: open("/rio/inbox/subscribe", "w").write(repr({"server": "<name>"}))\n'
+    'read:      open("/mnt/inbox/unread").read()  |  open("/mnt/inbox/<id>").read()\n'
+    'wait:      open("/mnt/inbox/wait").read()  (or r+ write("10") for custom timeout_s)\n'
+    'ack:       open("/mnt/inbox/<id>/ack", "w").write("ok")  |  /mnt/inbox/ack\n'
+    'peers:     open("/mnt/inbox/peers").read()\n'
+    'steer:     open("/mnt/inbox", "w").write(repr({"to": "<run_id>", "body": "..."}))\n'
+    'subscribe: open("/mnt/inbox/subscribe", "w").write(repr({"server": "<name>"}))\n'
 )
 
 
@@ -117,17 +143,17 @@ def parse_call_args(payload: str) -> dict[str, Any]:
     return parsed
 
 
-def _split_rio_path(path: str) -> tuple[list[str], bool]:
-    """Validate and split a ``/rio/...`` path into clean segments and trailing-slash flag."""
-    if "\x00" in path or not (path == "/rio" or path.startswith("/rio/")):
+def _split_oafs_path(path: str) -> tuple[list[str], bool]:
+    """Validate and split a Plan 9 OAFS virtual path into clean segments and trailing-slash flag."""
+    if "\x00" in path or not path.startswith("/"):
         raise PermissionError(f"Invalid virtual path: {path!r}")
     trailing_slash = path.endswith("/")
-    rel = path[4:].strip("/")
+    rel = path.strip("/")
     if not rel:
         return [], True
     parts = rel.split("/")
     if any(part in ("", ".", "..") for part in parts):
-        raise PermissionError(f"Path traversal not allowed in /rio/: {path!r}")
+        raise PermissionError(f"Path traversal not allowed in OAFS: {path!r}")
     return parts, trailing_slash
 
 
@@ -155,7 +181,7 @@ def _doc_title(path: Path) -> str:
 
 
 class RioVfs:
-    """Host backing store for ``open('/rio/...')`` inside Small Python."""
+    """Host backing store for Plan 9 OAFS v1 ``open('/...')`` inside Small Python."""
 
     def __init__(
         self,
@@ -180,83 +206,193 @@ class RioVfs:
         self.docs_root = docs_root.resolve() if docs_root is not None else find_docs_root()
 
     def _root_index(self) -> str:
-        text = ROOT_INDEX
+        return ROOT_INDEX
+
+    def _read_mnt_index(self) -> str:
+        lines = [
+            "/mnt/mcp/     external MCP servers (/mnt/mcp/<server>/<tool>; r+ write(repr(args)),"
+            " eval(read()) to call)\n",
+            "/mnt/skills/  Agent Skills (/mnt/skills/<source>/<path>)\n",
+            "/mnt/inbox/   steering & live MCP events (unread, wait, peers, <id>/ack, subscribe)\n",
+        ]
         if self.extensions is not None:
-            extras: list[str] = []
             if self.extensions.codemode_tools():
-                extras.append(
-                    "/rio/ext/     extension tools (read /rio/ext/, /rio/ext/<tool>; "
+                lines.append(
+                    "/mnt/ext/     extension tools (read /mnt/ext/, /mnt/ext/<tool>; "
                     "open(..., 'r+'), write(repr(args)), eval(read()) to call)\n"
                 )
             for mount in self.extensions.vfs_mounts():
                 pad = max(1, 13 - len(mount.namespace) - 6)
-                extras.append(f"/rio/{mount.namespace}/{' ' * pad}{mount.description}\n")
-            if extras:
-                text += "".join(extras)
-        return text
+                lines.append(f"/mnt/{mount.namespace}/{' ' * pad}{mount.description}\n")
+        return "".join(lines)
 
     def read(self, path: str) -> str:
-        """Handle read-only ``open('/rio/...', 'r').read()`` for progressive disclosure."""
-        parts, trailing_slash = _split_rio_path(path)
+        """Handle read-only ``open('/...', 'r').read()`` for Plan 9 OAFS v1."""
+        parts, trailing_slash = _split_oafs_path(path)
         if not parts:
             return self._root_index()
         namespace, rest = parts[0], parts[1:]
         if namespace == "fs":
             return self._read_fs(rest)
+        if namespace == "dev":
+            return self._read_dev(rest)
+        if namespace == "env":
+            return self._read_env(rest)
         if namespace == "cmd":
             return self._read_cmd(rest)
         if namespace == "proc":
             return self._read_proc(rest)
         if namespace == "net":
             return self._read_net(rest)
-        if namespace == "mcp":
-            return self._read_mcp(rest)
-        if namespace == "skills":
-            return self._read_skills(rest, trailing_slash=trailing_slash)
-        if namespace == "inbox":
-            return self._read_inbox(rest)
-        if namespace == "docs":
+        if namespace == "srv":
+            return self._read_srv(rest)
+        if namespace == "doc":
             return self._read_docs(rest)
-        if namespace == "ext":
-            return self._read_ext(rest)
-        if self.extensions is not None and self.ext_ctx is not None:
-            provider = self.extensions.get_vfs(namespace)
-            if provider is not None:
-                return provider.read(rest, trailing_slash, self.ext_ctx)
+        if namespace == "mnt":
+            return self._read_mnt(rest, trailing_slash=trailing_slash, path=path)
         raise FileNotFoundError(f"No such virtual path: {path}")
 
+    def _read_mnt(self, rest: list[str], *, trailing_slash: bool, path: str) -> str:
+        if not rest:
+            return self._read_mnt_index()
+        mount, sub = rest[0], rest[1:]
+        if mount == "mcp":
+            return self._read_mcp(sub)
+        if mount == "skills":
+            return self._read_skills(sub, trailing_slash=trailing_slash)
+        if mount == "inbox":
+            return self._read_inbox(sub)
+        if mount == "ext":
+            return self._read_ext(sub)
+        if self.extensions is not None and self.ext_ctx is not None:
+            provider = self.extensions.get_vfs(mount)
+            if provider is not None:
+                return provider.read(sub, trailing_slash, self.ext_ctx)
+        raise FileNotFoundError(f"No such mount path: {path}")
+
     def exec_write(self, path: str, payload: str) -> str:
-        """Handle writes to writable ``/rio/`` command, proc, MCP, inbox, and ext endpoints."""
-        parts, trailing_slash = _split_rio_path(path)
+        """Handle writes to writable OAFS command, proc, net, dev, and mounted endpoints."""
+        parts, trailing_slash = _split_oafs_path(path)
         if parts == ["cmd"] or (parts == ["cmd", "new"] and not trailing_slash):
             command, timeout_s = parse_cmd_request(payload)
             return self.cmd_manager.submit(command, timeout_s) + "\n"
         if parts and not trailing_slash:
             namespace, rest = parts[0], parts[1:]
+            if namespace == "dev" and rest == ["null"]:
+                return ""
             if namespace == "cmd":
                 return self._write_cmd(rest, payload, path)
             if namespace == "proc":
                 return self._write_proc(rest, payload, path)
             if namespace == "net":
                 return self._write_net(rest, payload, path)
-            if namespace == "mcp":
-                return self._write_mcp(rest, payload, path)
-            if namespace == "inbox":
-                return self._write_inbox(rest, payload)
-            if namespace == "ext" and len(rest) == 1:
-                return self._write_ext(rest[0], payload)
-            if self.extensions is not None and self.ext_ctx is not None:
-                provider = self.extensions.get_vfs(namespace)
-                if provider is not None:
-                    if provider.write is None:
-                        raise PermissionError(f"Virtual path is read-only: {path}")
-                    return provider.write(rest, payload, self.ext_ctx)
+            if namespace == "mnt" and rest:
+                mount, sub = rest[0], rest[1:]
+                if mount == "mcp":
+                    return self._write_mcp(sub, payload, path)
+                if mount == "inbox":
+                    return self._write_inbox(sub, payload)
+                if mount == "ext" and len(sub) == 1:
+                    return self._write_ext(sub[0], payload)
+                if self.extensions is not None and self.ext_ctx is not None:
+                    provider = self.extensions.get_vfs(mount)
+                    if provider is not None:
+                        if provider.write is None:
+                            raise PermissionError(f"Virtual path is read-only: {path}")
+                        return provider.write(sub, payload, self.ext_ctx)
         raise PermissionError(
-            "Virtual path is read-only (writable: /rio/cmd, /rio/cmd/<id>/ctl, "
-            "/rio/proc/<pid>/{ctl,note,notepg}, /rio/net/{cs,dns,<proto>/clone,"
-            "<proto>/<id>/{ctl,data}}, /rio/mcp/<server>/<tool>, /rio/inbox*, "
-            f"/rio/ext/<tool>): {path}"
+            "Virtual path is read-only (writable: /dev/null, /cmd, /cmd/<id>/ctl, "
+            "/proc/<pid>/{ctl,note,notepg}, /net/{cs,dns,<proto>/clone,"
+            "<proto>/<id>/{ctl,data}}, /mnt/mcp/<server>/<tool>, /mnt/inbox*, "
+            f"/mnt/ext/<tool>): {path}"
         )
+
+    def _read_dev(self, rest: list[str]) -> str:
+        if not rest:
+            return "\n".join(_DEV_FILES) + "\n"
+        if len(rest) == 1:
+            name = rest[0]
+            if name == "null":
+                return ""
+            if name == "time":
+                ns = time.time_ns()
+                sec = ns // 1_000_000_000
+                ms = ns // 1_000_000
+                iso = datetime.now(UTC).isoformat().replace("+00:00", "Z")
+                return f"{sec} {ms} {ns} {iso}\n"
+            if name == "random":
+                return secrets.token_hex(32) + "\n"
+            if name == "pid":
+                return f"{os.getpid()}\n"
+            if name == "user":
+                try:
+                    user = getpass.getuser() or "rio"
+                except (KeyError, OSError):
+                    user = "rio"
+                return f"{user}\n"
+            if name == "sysname":
+                return f"{platform.system().lower()} {platform.machine().lower()}\n"
+            if name == "wd":
+                return f"{self.cwd}\n"
+            if name == "osversion":
+                return f"OAFS/{OAFS_VERSION} rio/{current_version()}\n"
+        raise FileNotFoundError(f"No such device: /dev/{'/'.join(rest)}")
+
+    def _read_env(self, rest: list[str]) -> str:
+        safe = filter_env(os.environ, self.cmd_manager.env_policy)
+        if not rest:
+            names = sorted(safe)
+            return "\n".join(names) + ("\n" if names else "")
+        if len(rest) == 1 and rest[0] in safe:
+            return safe[rest[0]]
+        raise FileNotFoundError(f"No such environment variable: /env/{'/'.join(rest)}")
+
+    def _oafs_manifest(self) -> dict[str, Any]:
+        mounts = ["mcp", "skills", "inbox"]
+        if self.extensions is not None:
+            if self.extensions.codemode_tools():
+                mounts.append("ext")
+            mounts.extend(m.namespace for m in self.extensions.vfs_mounts())
+        return {
+            "protocol": "oafs",
+            "version": OAFS_VERSION,
+            "implementation": {"name": "rio", "version": current_version()},
+            "root": "/",
+            "profiles": ["core", "net", "mcp", "skills", "inbox", "doc", "extensions"],
+            "namespaces": list(OAFS_ROOTS),
+            "mounts": mounts,
+            "limits": {
+                "max_output_bytes": MAX_CMD_OUTPUT_BYTES,
+                "max_net_conns": MAX_NET_CONNS,
+                "max_net_read_bytes": MAX_NET_READ_BYTES,
+                "max_net_write_bytes": MAX_NET_WRITE_BYTES,
+            },
+        }
+
+    def _service_map(self) -> dict[str, str]:
+        services: dict[str, str] = {"oafs": "/srv/oafs"}
+        for name in sorted(self.mcp_client.servers):
+            services[f"mcp/{name}"] = f"/mnt/mcp/{name}/"
+        if self.extensions is not None:
+            for tool in self.extensions.codemode_tools():
+                services[f"ext/{tool.name}"] = f"/mnt/ext/{tool.name}"
+            for mount in self.extensions.vfs_mounts():
+                services[f"vfs/{mount.namespace}"] = f"/mnt/{mount.namespace}/"
+        if self.inbox is not None:
+            for peer in self.inbox.peers():
+                services[f"peer/{peer.run_id}"] = "/mnt/inbox"
+        return services
+
+    def _read_srv(self, rest: list[str]) -> str:
+        services = self._service_map()
+        if not rest:
+            return "\n".join(sorted(services)) + "\n"
+        if rest == ["oafs"]:
+            return json.dumps(self._oafs_manifest(), indent=2) + "\n"
+        key = "/".join(rest)
+        if key in services:
+            return f"service: {key}\nmount: {services[key]}\n"
+        raise FileNotFoundError(f"No such service: /srv/{key}")
 
     def _write_cmd(self, rest: list[str], payload: str, path: str) -> str:
         if len(rest) == 2 and rest[1] == "ctl":
@@ -279,10 +415,10 @@ class RioVfs:
 
     def _parse_pid(self, raw: str) -> int:
         if not raw.isascii() or not raw.isdigit():
-            raise FileNotFoundError(f"No such process: /rio/proc/{raw}")
+            raise FileNotFoundError(f"No such process: /proc/{raw}")
         pid = int(raw)
         if pid <= 0:
-            raise FileNotFoundError(f"No such process: /rio/proc/{raw}")
+            raise FileNotFoundError(f"No such process: /proc/{raw}")
         return pid
 
     def _read_proc(self, rest: list[str]) -> str:
@@ -316,8 +452,8 @@ class RioVfs:
             if sub == "note":
                 return self.cmd_manager.proc_notes(pid)
             if sub in ("ctl", "notepg"):
-                raise PermissionError(f"Virtual file is write-only: /rio/proc/{pid}/{sub}")
-        raise FileNotFoundError(f"No such proc path: /rio/proc/{'/'.join(rest)}")
+                raise PermissionError(f"Virtual file is write-only: /proc/{pid}/{sub}")
+        raise FileNotFoundError(f"No such proc path: /proc/{'/'.join(rest)}")
 
     def _write_proc(self, rest: list[str], payload: str, path: str) -> str:
         if len(rest) == 2:
@@ -335,7 +471,7 @@ class RioVfs:
         proto = parse_proto(raw)
         if proto is not None:
             return proto
-        raise FileNotFoundError(f"Unknown net protocol: /rio/net/{raw}")
+        raise FileNotFoundError(f"Unknown net protocol: /net/{raw}")
 
     def _read_net(self, rest: list[str]) -> str:
         if not rest:
@@ -347,9 +483,7 @@ class RioVfs:
             body = "\n".join(rows) + "\n" if rows else "(no active connections)\n"
             return NET_HELP + body
         if rest in (["cs"], ["dns"]):
-            raise PermissionError(
-                f"Write a query to /rio/net/{rest[0]} in 'r+' mode before reading"
-            )
+            raise PermissionError(f"Write a query to /net/{rest[0]} in 'r+' mode before reading")
         proto = self._parse_net_proto(rest[0])
         if len(rest) == 1:
             entries = [
@@ -381,8 +515,8 @@ class RioVfs:
             if sub == "listen":
                 return self.net_manager.listen(proto, conn_id)
             if sub == "ctl":
-                raise PermissionError(f"Virtual file is write-only: /rio/net/{proto}/{conn_id}/ctl")
-        raise FileNotFoundError(f"No such net path: /rio/net/{'/'.join(rest)}")
+                raise PermissionError(f"Virtual file is write-only: /net/{proto}/{conn_id}/ctl")
+        raise FileNotFoundError(f"No such net path: /net/{'/'.join(rest)}")
 
     def _write_net(self, rest: list[str], payload: str, path: str) -> str:
         if rest == ["cs"]:
@@ -422,10 +556,7 @@ class RioVfs:
         if not rest:
             files = self._iter_doc_files(self.docs_root)
             lines = [f"{p.relative_to(self.docs_root).as_posix()}\t{_doc_title(p)}" for p in files]
-            header = (
-                'read: open("/rio/docs/<path>").read()'
-                '  (shorthand: open("/rio/docs/extensions").read())\n'
-            )
+            header = 'read: open("/doc/<path>").read()  (shorthand: open("/doc/oafs").read())\n'
             return header + "\n".join(lines) + ("\n" if lines else "")
         candidate = self.docs_root.joinpath(*rest).resolve()
         try:
@@ -452,7 +583,7 @@ class RioVfs:
             matches = [p for p in self._iter_doc_files(self.docs_root) if p.stem.lower() == needle]
             if len(matches) == 1:
                 return matches[0].read_text(encoding="utf-8")
-        raise FileNotFoundError(f"No such documentation path: /rio/docs/{'/'.join(rest)}")
+        raise FileNotFoundError(f"No such documentation path: /doc/{'/'.join(rest)}")
 
     def _read_ext(self, rest: list[str]) -> str:
         if self.extensions is None:
@@ -475,11 +606,11 @@ class RioVfs:
                         f"extension: {info.extension}\n"
                         f"description: {info.description}\n"
                         f"input_schema: {info.input_schema!r}\n"
-                        f'call: with open("/rio/ext/{info.name}", "r+") as f: '
+                        f'call: with open("/mnt/ext/{info.name}", "r+") as f: '
                         "f.write(repr({...})); result = eval(f.read())\n"
                     )
             raise FileNotFoundError(f"Unknown extension tool: {name}")
-        raise FileNotFoundError(f"No such extension path: /rio/ext/{'/'.join(rest)}")
+        raise FileNotFoundError(f"No such extension path: /mnt/ext/{'/'.join(rest)}")
 
     def _write_ext(self, tool_name: str, payload: str) -> str:
         if self.extensions is None or self.ext_ctx is None:
@@ -535,7 +666,7 @@ class RioVfs:
                 f"body: {event.body}\n"
                 f"data: {event.data!r}\n"
             )
-        raise FileNotFoundError(f"No such inbox path: /rio/inbox/{'/'.join(rest)}")
+        raise FileNotFoundError(f"No such inbox path: /mnt/inbox/{'/'.join(rest)}")
 
     def _write_inbox(self, rest: list[str], payload: str) -> str:
         inbox = self._require_inbox()
@@ -602,7 +733,7 @@ class RioVfs:
             except McpClientError as exc:
                 raise OSError(str(exc)) from None
             return f"unsubscribed {server.strip()} {uri.strip()}\n"
-        raise PermissionError(f"Inbox path is read-only: /rio/inbox/{'/'.join(rest)}")
+        raise PermissionError(f"Inbox path is read-only: /mnt/inbox/{'/'.join(rest)}")
 
     def _read_cmd(self, rest: list[str]) -> str:
         if not rest:
@@ -622,7 +753,7 @@ class RioVfs:
                 return self.cmd_manager.output(job_id)
             if sub == "wait":
                 return self.cmd_manager.wait(job_id)
-        raise FileNotFoundError(f"No such command path: /rio/cmd/{'/'.join(rest)}")
+        raise FileNotFoundError(f"No such command path: /cmd/{'/'.join(rest)}")
 
     def _read_fs(self, rest: list[str]) -> str:
         target = (self.cwd.joinpath(*rest)).resolve() if rest else self.cwd
@@ -631,7 +762,7 @@ class RioVfs:
         except ValueError:
             raise PermissionError("Path escapes working directory") from None
         if not target.exists():
-            raise FileNotFoundError(f"No such directory: /rio/fs/{'/'.join(rest)}")
+            raise FileNotFoundError(f"No such directory: /fs/{'/'.join(rest)}")
         if not target.is_dir():
             raise NotADirectoryError(
                 f"Not a directory (use open({'/'.join(rest)!r}) directly to read files)"
@@ -683,11 +814,11 @@ class RioVfs:
                         f"tool: {server}.{tool_name}\n"
                         f"description: {desc}\n"
                         f"input_schema: {schema!r}\n"
-                        f'call: with open("/rio/mcp/{server}/{tool_name}", "r+") as f: '
+                        f'call: with open("/mnt/mcp/{server}/{tool_name}", "r+") as f: '
                         "f.write(repr({...})); result = eval(f.read())\n"
                     )
             raise FileNotFoundError(f"Unknown MCP tool: {server}.{tool_name}")
-        raise FileNotFoundError(f"No such MCP path: /rio/mcp/{'/'.join(rest)}")
+        raise FileNotFoundError(f"No such MCP path: /mnt/mcp/{'/'.join(rest)}")
 
     def _read_skills(self, rest: list[str], *, trailing_slash: bool) -> str:
         if not rest:
@@ -708,7 +839,7 @@ class RioVfs:
         source = rest[0]
         sub = "/".join(rest[1:])
         if not sub:
-            raise FileNotFoundError(f"Specify a skill file under /rio/skills/{source}/")
+            raise FileNotFoundError(f"Specify a skill file under /mnt/skills/{source}/")
         uri = f"skill://{sub}"
         if source == "local":
             if trailing_slash:

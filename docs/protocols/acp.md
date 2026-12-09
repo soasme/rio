@@ -56,7 +56,7 @@ Pass `-m MODEL` in `args` to select a specific model for the underlying agent CL
 | `session/set_mode` | Request | Switches the active agent CLI (`claude`, `codex`, `gemini`, `agy`), cascades incompatible model/thinking values to `default`, and emits `current_mode_update` + `config_option_update`. |
 | `session/prompt` | Request | Validates `sessionId` and content blocks (`text`, `resource_link`, text `resource`). Rejects concurrent prompts on the same session (`-32000`). Runs the agent CLI with `rio mcp`, streams `session/update` notifications (`tool_call`, `tool_call_update`, and `agent_message_chunk`), and returns `{"stopReason": "end_turn"}` or `{"stopReason": "cancelled"}`. |
 | `session/cancel` | Notification | Cancels the active prompt by terminating its subprocess group cleanly. |
-| `rio/steer`, `session/steer` | Request or Notification | Appends a human or peer steering message (`sessionId`, `body`/`message`, optional `sender`/`source`/`priority`) to the session's `0600` `inbox.jsonl` so the running agent picks it up on its next tool result or `/rio/inbox/wait` without cancelling the turn. |
+| `rio/steer`, `session/steer` | Request or Notification | Appends a human or peer steering message (`sessionId`, `body`/`message`, optional `sender`/`source`/`priority`) to the session's `0600` `inbox.jsonl` so the running agent picks it up on its next tool result or `/mnt/inbox/wait` without cancelling the turn. |
 
 ## Session Config Options (`agent`, `model`, `thought_level`, `snapshots`, `ext:*`)
 
@@ -72,10 +72,10 @@ Pass `-m MODEL` in `args` to select a specific model for the underlying agent CL
 
 ## Live Tool Updates, Extensions & Desktop `PATH` Fallback
 
-Every ACP session owns a private `0600` Unix domain socket inside a `0700` temporary directory (`--mcp-socket`), authenticated with a 32-byte random hex bearer token passed via `RIO_MCP_SOCKET_TOKEN` (verified with `hmac.compare_digest` and stripped from `/rio/cmd/` by `rio.shellenv`). Requests are capped at 256 KiB and support two actions:
+Every ACP session owns a private `0600` Unix domain socket inside a `0700` temporary directory (`--mcp-socket`), authenticated with a 32-byte random hex bearer token passed via `RIO_MCP_SOCKET_TOKEN` (verified with `hmac.compare_digest` and stripped from `/cmd/` by `rio.shellenv`). Requests are capped at 256 KiB and support two actions:
 
 - `{"token": "...", "action": "get_servers"}` — returns the session's literal `mcpServers` map in memory (never written to disk).
-- `{"token": "...", "action": "event", "event": {...}}` — accepts whitelisted ACP `tool_call` (`ToolCallStart`) and `tool_call_update` (`ToolCallProgress`) payloads from `rio mcp` (for `python` calls, `direct` extension tools, and `/rio/cmd/` jobs) and forwards them as `session/update` notifications **only while a prompt is active**.
+- `{"token": "...", "action": "event", "event": {...}}` — accepts whitelisted ACP `tool_call` (`ToolCallStart`) and `tool_call_update` (`ToolCallProgress`) payloads from `rio mcp` (for `python` calls, `direct` extension tools, and `/cmd/` jobs) and forwards them as `session/update` notifications **only while a prompt is active**.
 
 ```json
 {
@@ -127,7 +127,7 @@ Clients may pass `mcpServers` in `session/new` using either **stdio** (`name`, `
 - Duplicate names or collisions with `~/.rio/mcp.json` are rejected with `-32602` (`<cwd>/.mcp.json` is never loaded).
 - Duplicate `env` or `headers` keys, invalid RFC 7230 HTTP header names, `\r`/`\n`/NUL control bytes, and URLs with userinfo, fragments, or port `0` are rejected with `-32602`.
 - Values stay literal (never expanded from host environment variables).
-- Session server definitions stay in memory and are delivered to `rio mcp` over a private `0600` Unix domain socket authenticated by `RIO_MCP_SOCKET_TOKEN` (which `/rio/cmd/` strips by default); the socket is removed when `rio acp` closes.
+- Session server definitions stay in memory and are delivered to `rio mcp` over a private `0600` Unix domain socket authenticated by `RIO_MCP_SOCKET_TOKEN` (which `/cmd/` strips by default); the socket is removed when `rio acp` closes.
 
 ## Limits & Wire Hygiene
 

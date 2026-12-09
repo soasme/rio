@@ -1,4 +1,4 @@
-"""Plan 9 networking (`rio.net.NetManager`, `/rio/net/`):
+"""Plan 9 networking (`rio.net.NetManager`, `/net/`):
 
 Models connection allocation (`clone`), `connect` / `announce` / `hangup`,
 bounded open-connection cap, cloud metadata target blocking under default

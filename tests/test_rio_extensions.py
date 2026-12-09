@@ -85,7 +85,7 @@ def test_reserved_namespaces_and_core_python_tool_are_protected() -> None:
     def bad_vfs(rio: ExtensionAPI) -> None:
         rio.register_vfs("cmd", description="hijack", read=lambda *_: "")
 
-    with pytest.raises(ExtensionError, match="reserved /rio/cmd/"):
+    with pytest.raises(ExtensionError, match="reserved OAFS namespace"):
         rt.load_setup("bad_vfs", bad_vfs)
 
     def bad_tool(rio: ExtensionAPI) -> None:
@@ -123,7 +123,7 @@ def test_custom_vfs_and_codemode_vs_direct_tools_and_dynamic_exposure(tmp_path: 
 
         rio.register_vfs(
             "plan",
-            description="structured plan state (/rio/plan/current)",
+            description="structured plan state (/mnt/plan/current)",
             read=lambda rest, _slash, _ctx: plan_store.get("/".join(rest) or "current", ""),
             write=write_plan,
         )
@@ -169,18 +169,18 @@ def test_custom_vfs_and_codemode_vs_direct_tools_and_dynamic_exposure(tmp_path: 
         assert direct_res["result"]["isError"] is False
         assert direct_res["result"]["content"][0]["text"] == "answered:ok?"
 
-        # Codemode accesses /rio/plan/ and /rio/ext/double via pure builtin open().
+        # Codemode accesses /mnt/plan/ and /mnt/ext/double via pure builtin open().
         code = (
-            'root = open("/rio/").read()\n'
-            'assert "/rio/plan/" in root and "/rio/ext/" in root, root\n'
-            'assert "initial plan" in open("/rio/plan/current").read()\n'
-            'with open("/rio/plan/current", "r+") as f:\n'
+            'mnt = open("/mnt/").read()\n'
+            'assert "/mnt/plan/" in mnt and "/mnt/ext/" in mnt, mnt\n'
+            'assert "initial plan" in open("/mnt/plan/current").read()\n'
+            'with open("/mnt/plan/current", "r+") as f:\n'
             '    f.write("step 1: write tests\\n")\n'
             '    assert f.read().strip() == "saved"\n'
-            'assert "step 1: write tests" in open("/rio/plan/current").read()\n'
-            'assert "double" in open("/rio/ext/").read()\n'
-            'assert "Double an integer" in open("/rio/ext/double").read()\n'
-            'with open("/rio/ext/double", "r+") as f:\n'
+            'assert "step 1: write tests" in open("/mnt/plan/current").read()\n'
+            'assert "double" in open("/mnt/ext/").read()\n'
+            'assert "Double an integer" in open("/mnt/ext/double").read()\n'
+            'with open("/mnt/ext/double", "r+") as f:\n'
             '    f.write(repr({"n": 21}))\n'
             "    res = eval(f.read())\n"
             'assert res == {"doubled": 42}, res\n'
@@ -205,7 +205,7 @@ def test_custom_vfs_and_codemode_vs_direct_tools_and_dynamic_exposure(tmp_path: 
         assert len(entries) == 1
         assert entries[0].extension == "plan"
 
-        # Dynamically hiding a tool withdraws it from both /rio/ext/ and tools/list.
+        # Dynamically hiding a tool withdraws it from both /mnt/ext/ and tools/list.
         rt.set_tool_exposure("ask_check", "hidden")
         listed2 = server.handle({"jsonrpc": "2.0", "id": 4, "method": "tools/list", "params": {}})
         assert listed2 is not None
@@ -666,7 +666,7 @@ def test_mcp_server_custom_skills_dirs_visible_in_vfs(tmp_path: Path) -> None:
                 "params": {
                     "name": "python",
                     "arguments": {
-                        "code": 'print(open("/rio/skills/local/deploy/SKILL.md").read())'
+                        "code": 'print(open("/mnt/skills/local/deploy/SKILL.md").read())'
                     },
                 },
             }

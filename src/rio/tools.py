@@ -96,8 +96,20 @@ def __rio_make_open(_builtin_open, _read, _exec):
             self.close()
             return False
 
+    _VFS_PREFIXES = ("/fs", "/dev", "/env", "/cmd", "/proc", "/net", "/srv", "/mnt", "/doc")
+
+    def _is_vfs(path):
+        if not isinstance(path, str):
+            return False
+        if path == "/":
+            return True
+        for prefix in _VFS_PREFIXES:
+            if path == prefix or path.startswith(prefix + "/"):
+                return True
+        return False
+
     def open(path, mode="r", *args, **kwargs):
-        if isinstance(path, str) and (path == "/rio" or path.startswith("/rio/")):
+        if _is_vfs(path):
             return _RioFile(path, mode)
         return _builtin_open(path, mode, *args, **kwargs)
 
@@ -111,11 +123,11 @@ PYTHON = {
     "name": "python",
     "description": (
         "Run Python 3 code in Small Python (core Python 3 language features and builtins only; "
-        "no stdlib imports). open() accesses files in the working directory, a fresh per-call "
-        "/tmp, and virtual paths under /rio/ (read open('/rio/').read() to discover /rio/fs/, "
-        "/rio/cmd/, /rio/proc/, /rio/net/, /rio/mcp/, /rio/skills/, /rio/inbox/, and /rio/docs/). "
-        "Execution stops after timeout_s seconds (default 120). Long output shows its head and "
-        "tail with the path of the full output."
+        "no stdlib imports). Everything is a file via open(): files in cwd, per-call /tmp, and "
+        "a Plan 9-style Open Agent File System (OAFS v1) at / (read open('/').read() to "
+        "discover /fs, /dev, /env, /cmd, /proc, /net, /srv, /mnt, /doc). Execution stops after "
+        "timeout_s seconds (default 120). Long output shows its head and tail with the path of "
+        "the full output."
     ),
     "inputSchema": {
         "type": "object",

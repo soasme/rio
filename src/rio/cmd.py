@@ -1,7 +1,7 @@
-"""Asynchronous command jobs behind ``/rio/cmd/`` for Small Python's ``open()``.
+"""Asynchronous command jobs behind ``/cmd/`` for Small Python's ``open()``.
 
-Writing a command to ``/rio/cmd`` submits an async request and immediately
-returns a job path (``/rio/cmd/0001``). Each job runs in its own process group,
+Writing a command to ``/cmd`` submits an async request and immediately
+returns a job path (``/cmd/0001``). Each job runs in its own process group,
 streams combined stdout and stderr to ``<out>/cmd-NNNN.txt``, enforces its own
 timeout, and is cleaned up when the MCP server closes.
 """
@@ -165,7 +165,7 @@ def _summarize_title(command: str, limit: int = 60) -> str:
 
 
 class CmdManager:
-    """Lifecycle manager for asynchronous ``/rio/cmd/<id>`` background jobs."""
+    """Lifecycle manager for asynchronous ``/cmd/<id>`` background jobs."""
 
     def __init__(
         self,
@@ -198,7 +198,7 @@ class CmdManager:
                 self._on_event(event)
 
     def submit(self, command: str, timeout_s: int = DEFAULT_CMD_TIMEOUT_S) -> str:
-        """Start ``command`` asynchronously and return its virtual path ``/rio/cmd/<id>``."""
+        """Start ``command`` asynchronously and return its virtual path ``/cmd/<id>``."""
         if not isinstance(command, str) or not command.strip():
             raise ValueError("command must be a nonempty string")
         if (
@@ -307,7 +307,7 @@ class CmdManager:
                             {"type": "content", "content": {"type": "text", "text": out_text}}
                         ],
                         "rawOutput": {
-                            "job": f"/rio/cmd/{final_info.job_id}",
+                            "job": f"/cmd/{final_info.job_id}",
                             "status": final_info.status,
                             "returncode": final_info.returncode,
                         },
@@ -343,20 +343,20 @@ class CmdManager:
         thread = threading.Thread(target=_monitor, name=f"rio-cmd-{job_id}", daemon=True)
         running.thread = thread
         thread.start()
-        return f"/rio/cmd/{job_id}"
+        return f"/cmd/{job_id}"
 
     def _get(self, job_id: str) -> _RunningJob:
         with self._lock:
             job = self._jobs.get(job_id)
             if job is None:
-                raise FileNotFoundError(f"Unknown command job: /rio/cmd/{job_id}")
+                raise FileNotFoundError(f"Unknown command job: /cmd/{job_id}")
             return job
 
     def _get_by_pid(self, pid: int) -> _RunningJob:
         with self._lock:
             job = self._by_pid.get(pid)
             if job is None:
-                raise FileNotFoundError(f"Unknown process: /rio/proc/{pid}")
+                raise FileNotFoundError(f"Unknown process: /proc/{pid}")
             return job
 
     def list_jobs(self) -> list[CmdJobInfo]:
@@ -373,9 +373,9 @@ class CmdManager:
         with self._lock:
             info = job.info.model_copy()
         return (
-            f"job: /rio/cmd/{info.job_id}\n"
+            f"job: /cmd/{info.job_id}\n"
             f"pid: {info.pid}\n"
-            f"proc: /rio/proc/{info.pid}/\n"
+            f"proc: /proc/{info.pid}/\n"
             f"status: {info.status_line()}\n"
             f"command: {info.command}\n"
             f"output_file: {info.out_path}\n"
@@ -406,7 +406,7 @@ class CmdManager:
         return status + "\n"
 
     # -------------------------------------------------------------------------
-    # Plan 9 proc(3) interface (/rio/proc/<pid>/...)
+    # Plan 9 proc(3) interface (/proc/<pid>/...)
     # -------------------------------------------------------------------------
 
     def _elapsed_ms_locked(self, job: _RunningJob) -> int:

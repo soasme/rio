@@ -1,14 +1,14 @@
-"""Plan 9 ``ip(3)`` / ``ndb(8)`` networking behind ``/rio/net/`` for Small Python's ``open()``.
+"""Plan 9 ``ip(3)`` / ``ndb(8)`` networking behind ``/net/`` for Small Python's ``open()``.
 
 Exposes file-based TCP, UDP, and TLS connections plus connection-server (``cs``)
 and DNS (``dns``) resolution:
 
-- ``/rio/net/`` — index of protocols (``tcp/``, ``udp/``, ``tls/``) and ``cs`` / ``dns``
-- ``/rio/net/cs`` (``r+``) — translate Plan 9 dial string ``[proto!]host!port``
-- ``/rio/net/dns`` (``r+``) — resolve hostname to IP addresses
-- ``/rio/net/<proto>/clone`` (``r`` / ``r+``) — allocate a connection id (optionally
+- ``/net/`` — index of protocols (``tcp/``, ``udp/``, ``tls/``) and ``cs`` / ``dns``
+- ``/net/cs`` (``r+``) — translate Plan 9 dial string ``[proto!]host!port``
+- ``/net/dns`` (``r+``) — resolve hostname to IP addresses
+- ``/net/<proto>/clone`` (``r`` / ``r+``) — allocate a connection id (optionally
   running a control message such as ``connect host!port`` or ``announce 127.0.0.1!0``)
-- ``/rio/net/<proto>/<id>/{ctl,data,listen,local,remote,status}`` — control, exchange
+- ``/net/<proto>/<id>/{ctl,data,listen,local,remote,status}`` — control, exchange
   data, accept connections, and inspect endpoints
 
 Network access is bounded by connection/byte/timeout limits and user-owned
@@ -48,7 +48,7 @@ _LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 
 
 class NetPolicy(BaseModel):
-    """User-owned networking policy for ``/rio/net/``."""
+    """User-owned networking policy for ``/net/``."""
 
     model_config = ConfigDict(extra="ignore")
 
@@ -60,7 +60,7 @@ class NetPolicy(BaseModel):
 
 
 class NetConnInfo(BaseModel):
-    """Snapshot of one Plan 9 ``/rio/net/<proto>/<id>`` connection."""
+    """Snapshot of one Plan 9 ``/net/<proto>/<id>`` connection."""
 
     proto: NetProto
     conn_id: str
@@ -176,7 +176,7 @@ class _NetConn:
 
 
 class NetManager:
-    """Thread-safe lifecycle manager for Plan 9 ``/rio/net/`` connections."""
+    """Thread-safe lifecycle manager for Plan 9 ``/net/`` connections."""
 
     def __init__(self, policy: NetPolicy | None = None) -> None:
         self.policy = policy if policy is not None else load_net_policy()
@@ -197,7 +197,7 @@ class NetManager:
         with self._lock:
             conn = self._conns[proto].get(conn_id)
             if conn is None:
-                raise FileNotFoundError(f"Unknown net connection: /rio/net/{proto}/{conn_id}")
+                raise FileNotFoundError(f"Unknown net connection: /net/{proto}/{conn_id}")
             return conn
 
     def _resolve(
@@ -235,7 +235,7 @@ class NetManager:
         seen: list[str] = []
         for item in infos:
             ip = str(item[4][0])
-            line = f"/rio/net/{proto}/clone {ip}!{port}"
+            line = f"/net/{proto}/clone {ip}!{port}"
             if line not in seen:
                 seen.append(line)
         return "\n".join(seen) + ("\n" if seen else "")
@@ -277,7 +277,7 @@ class NetManager:
             ]
 
     def clone(self, proto: NetProto, initial_ctl: str | None = None) -> str:
-        """Allocate a new connection slot under ``/rio/net/<proto>/<id>``."""
+        """Allocate a new connection slot under ``/net/<proto>/<id>``."""
         if not self.policy.enabled:
             raise PermissionError("Network access is disabled by net_policy")
         with self._lock:
@@ -320,7 +320,7 @@ class NetManager:
             return (conn.info.remote + "\n") if conn.info.remote else ""
 
     def ctl(self, proto: NetProto, conn_id: str, command: str) -> str:
-        """Execute Plan 9 ``ip(3)`` control command(s) on ``/rio/net/<proto>/<id>/ctl``."""
+        """Execute Plan 9 ``ip(3)`` control command(s) on ``/net/<proto>/<id>/ctl``."""
         lines = [line.strip() for line in command.splitlines() if line.strip()]
         if not lines:
             raise ValueError("ctl command must not be empty")
@@ -430,7 +430,7 @@ class NetManager:
             conn.info.local = _fmt_sockaddr(bound.getsockname())
 
     def listen(self, proto: NetProto, conn_id: str) -> str:
-        """Plan 9 ``/rio/net/tcp/<id>/listen``: accept one incoming connection and return its id."""
+        """Plan 9 ``/net/tcp/<id>/listen``: accept one incoming connection and return its id."""
         if proto != "tcp":
             raise PermissionError(f"listen is only supported on tcp connections (got {proto})")
         conn = self._get(proto, conn_id)

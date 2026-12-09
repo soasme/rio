@@ -159,7 +159,7 @@ class ExtensionAPI:
         return self._runtime._register_handler(event, self._name, handler)
 
     def register_tool(self, tool: ToolDefinition) -> None:
-        """Register a custom tool (``codemode`` under ``/rio/ext/``, ``direct``, or ``hidden``)."""
+        """Register a custom tool (``codemode`` under ``/mnt/ext/``, ``direct``, or ``hidden``)."""
         self._runtime._register_tool(self._name, tool)
 
     def set_tool_exposure(self, name: str, exposure: ToolExposure) -> None:
@@ -177,7 +177,7 @@ class ExtensionAPI:
         read: Callable[[list[str], bool, ExtensionContext], str],
         write: Callable[[list[str], str, ExtensionContext], str] | None = None,
     ) -> None:
-        """Mount a custom virtual namespace under ``/rio/<namespace>/``."""
+        """Mount a custom virtual namespace under ``/mnt/<namespace>/``."""
         provider = VfsProvider(
             namespace=namespace,
             description=description,
@@ -402,12 +402,12 @@ class ExtensionRuntime:
         if not valid_name(ns):
             raise ExtensionError(f"Invalid VFS namespace: {ns!r}")
         if ns in RESERVED_VFS_NAMESPACES:
-            raise ExtensionError(f"Cannot override reserved /rio/{ns}/ namespace")
+            raise ExtensionError(f"Cannot override reserved OAFS namespace: {ns!r}")
         with self._lock:
             existing = self._vfs.get(ns)
             if existing is not None and existing.extension != extension:
                 raise ExtensionError(
-                    f"VFS namespace /rio/{ns}/ is already registered by {existing.extension!r}"
+                    f"VFS namespace /mnt/{ns}/ is already registered by {existing.extension!r}"
                 )
             self._vfs[ns] = provider
 

@@ -83,7 +83,7 @@ def test_cmd_subprocesses_do_not_inherit_secret_env_vars(
     proj = tmp_path / "proj"
     proj.mkdir()
     out = tools.run_code(
-        'with open("/rio/cmd", "r+") as f:\n'
+        'with open("/cmd", "r+") as f:\n'
         '    f.write("echo KEY=$ANTHROPIC_API_KEY TOK=$RIO_MCP_SOCKET_TOKEN SAFE=$RIO_SAFE_VAR")\n'
         "    job = f.read().strip()\n"
         'print(open(job + "/wait").read())\n',
@@ -203,7 +203,7 @@ def test_acp_mcp_socket_broker_holds_secrets_in_memory_and_requires_token(tmp_pa
             "Authorization": "Bearer super-secret-literal-${NO_EXPAND}"
         }
 
-        # End-to-end: `rio mcp --mcp-socket` reads the token from env and serves /rio/mcp/.
+        # End-to-end: `rio mcp --mcp-socket` reads the token from env and serves /mnt/mcp/.
         msgs = [
             {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}},
             {
@@ -212,7 +212,7 @@ def test_acp_mcp_socket_broker_holds_secrets_in_memory_and_requires_token(tmp_pa
                 "method": "tools/call",
                 "params": {
                     "name": "python",
-                    "arguments": {"code": 'print(open("/rio/mcp/").read().strip())'},
+                    "arguments": {"code": 'print(open("/mnt/mcp/").read().strip())'},
                 },
             },
         ]

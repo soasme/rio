@@ -72,7 +72,7 @@ def test_pre_cmd_hook_blocks_before_spawn_and_surfaces_stderr_in_small_python(
                     "name": "python",
                     "arguments": {
                         "code": (
-                            'with open("/rio/cmd", "r+") as f:\n'
+                            'with open("/cmd", "r+") as f:\n'
                             f'    f.write("touch {marker}")\n'
                             "    print(f.read())\n"
                         )
@@ -204,7 +204,7 @@ def test_pre_mcp_hook_blocks_before_connect_and_post_mcp_observes(tmp_path: Path
                     "name": "python",
                     "arguments": {
                         "code": (
-                            'with open("/rio/mcp/demo/ping", "r+") as f:\n'
+                            'with open("/mnt/mcp/demo/ping", "r+") as f:\n'
                             '    f.write(\'{"msg": "via-server"}\')\n'
                             "    print(f.read())\n"
                         )

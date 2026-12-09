@@ -1,7 +1,7 @@
-"""Async command jobs & Plan 9 proc(3) lifecycle (`rio.cmd.CmdManager`, `/rio/cmd/`, `/rio/proc/`).
+"""Async command jobs & Plan 9 proc(3) lifecycle (`rio.cmd.CmdManager`, `/cmd/`, `/proc/`).
 
-Models submitting a command request to `/rio/cmd`, pausing/resuming via
-`/rio/proc/<pid>/ctl` (`stop` / `start`), and running until exit, timeout kill,
+Models submitting a command request to `/cmd`, pausing/resuming via
+`/proc/<pid>/ctl` (`stop` / `start`), and running until exit, timeout kill,
 cancellation (`kill`/`killgrp`), or server shutdown. Proves no orphan process
 groups survive terminal states or close, and even stopped processes terminate.
 

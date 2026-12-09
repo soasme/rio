@@ -74,8 +74,17 @@ MD_PAGES: list[tuple[str, str, str, str, str, str, str | None]] = [
         "Configuration",
         "Manual",
         "manual",
-        "User-owned ~/.rio/mcp.json, /rio/cmd env_policy, hooks, snapshots, OAuth, and ACP broker.",
+        "User-owned ~/.rio/mcp.json, /cmd env_policy, hooks, snapshots, OAuth, and ACP broker.",
         "reference/configuration.md",
+        None,
+    ),
+    (
+        "protocols/oafs",
+        "Open Agent File System (OAFS v1)",
+        "Protocols",
+        "protocols",
+        "Plan 9-style Open Agent File System v1 specification: /dev, /env, /cmd, /proc, /net, /srv, and conformance.",
+        "protocols/oafs.md",
         None,
     ),
     (
@@ -110,7 +119,7 @@ MD_PAGES: list[tuple[str, str, str, str, str, str, str | None]] = [
         "Extensions API (v1)",
         "Protocols",
         "protocols",
-        "Build custom workflows, tools, /rio/ VFS namespaces, and hooks around Rio's bare ADE loop.",
+        "Build custom workflows, tools, / VFS namespaces, and hooks around Rio's bare ADE loop.",
         "protocols/extensions.md",
         None,
     ),
@@ -325,6 +334,7 @@ language features and builtins only.</p>
 
 <p class="quick-links">
   <a href="{{ROOT}}get-started/quickstart/">Quick Start &rarr;</a> &middot;
+  <a href="{{ROOT}}protocols/oafs/">OAFS v1 Spec</a> &middot;
   <a href="{{ROOT}}protocols/codemode/">Small Python Codemode</a> &middot;
   <a href="{{ROOT}}protocols/mcp-extensions/">MCP Extensions</a> &middot;
   <a href="{{ROOT}}protocols/acp/">ACP v1</a> &middot;
@@ -348,24 +358,24 @@ $ rio run --agent agy "Add tests for the parser."''',
             }
 <p>Every tool call executes inside a fresh Small Python worker (<code>std=False</code>) with only
 Python 3 builtins (zero custom globals): <code>open()</code> reaches <code>cwd</code>, per-call
-<code>/tmp</code>, and <code>/rio/</code> for progressive disclosure and MCP RPC:</p>
+<code>/tmp</code>, and <code>/</code> for progressive disclosure and MCP RPC:</p>
 {
                 _code(
                     "python",
                     '''# Executed by the model via rio's single MCP tool: python
-print(open("/rio/fs/").read())  # list cwd without os.listdir
+print(open("/fs/").read())  # list cwd without os.listdir
 src = open("calculator.py").read()
 open("calculator.py", "w").write(src.replace("a // b", "a / b"))
 
-# Submit an async command request to /rio/cmd and await its output
-with open("/rio/cmd", "r+") as f:
+# Submit an async command request to /cmd and await its output
+with open("/cmd", "r+") as f:
     f.write("pytest -q")
     job = f.read().strip()
 print(open(job + "/wait").read())
 
 # Progressive disclosure & RPC for external MCP servers via open()
-print(open("/rio/mcp/docs/").read())
-with open("/rio/mcp/docs/search", "r+") as f:
+print(open("/mnt/mcp/docs/").read())
+with open("/mnt/mcp/docs/search", "r+") as f:
     f.write(repr({"query": "tasks"}))
     result = eval(f.read())''',
                     title="codemode call",
@@ -393,9 +403,9 @@ with open("/rio/mcp/docs/search", "r+") as f:
   <tbody>
     <tr><td><strong>Headless runner</strong></td><td><code>rio run</code></td><td>Launches Claude, Codex, Gemini, or Antigravity with a lean prompt and <code>rio mcp</code>, restores launch files, reports OSC 7501 status</td></tr>
     <tr><td><strong>Codemode MCP server</strong></td><td><code>rio mcp</code></td><td>Serves <code>python</code> (Small Python), <code>io.modelcontextprotocol/tasks</code>, and <code>io.modelcontextprotocol/skills</code> over stdio JSON-RPC</td></tr>
-    <tr><td><strong>Virtual <code>/rio/</code> VFS</strong></td><td><code>open("/rio/...")</code></td><td>Progressive disclosure for <code>/rio/fs/</code>, async <code>/rio/cmd/</code> jobs, <code>/rio/mcp/</code> (<code>r+</code> RPC with OAuth &amp; Tasks), <code>/rio/skills/</code> (SHA-256 verified), <code>/rio/inbox/</code> (live steering &amp; MCP events), and <code>/rio/docs/</code></td></tr>
+    <tr><td><strong>OAFS v1 VFS</strong></td><td><code>open("/...")</code></td><td>Plan 9-style <a href="{{ROOT}}protocols/oafs/">Open Agent File System v1</a>: <code>/fs/</code>, <code>/dev/</code>, <code>/env/</code>, <code>/cmd/</code>, <code>/proc/</code>, <code>/net/</code>, <code>/srv/</code>, <code>/mnt/mcp/</code>, <code>/mnt/skills/</code>, <code>/mnt/inbox/</code>, and <code>/doc/</code></td></tr>
     <tr><td><strong>ACP v1 server</strong></td><td><code>rio acp</code></td><td>Exposes Rio to Zed, JetBrains, and other ACP clients with streaming updates, cancellation, and isolated per-session <code>mcpServers</code></td></tr>
-    <tr><td><strong>Extension API (v1)</strong></td><td><code>rio ext</code></td><td>Stable typed Python API for lifecycle hooks, custom <code>/rio/&lt;ns&gt;/</code> VFS mounts, tools, dynamic MCP servers, flags, and workflow loops across all CLIs</td></tr>
+    <tr><td><strong>Extension API (v1)</strong></td><td><code>rio ext</code></td><td>Stable typed Python API for lifecycle hooks, custom <code>/mnt/&lt;ns&gt;/</code> VFS mounts, tools, dynamic MCP servers, flags, and workflow loops across all CLIs</td></tr>
   </tbody>
 </table>
 
@@ -434,7 +444,7 @@ running in <a href="{SMALL_PYTHON}" target="_blank" rel="noopener">Small Python<
   <li><strong>Explicit filesystem boundary.</strong> Only <code>cwd</code> and a fresh per-call
   <code>/tmp</code> are mounted for <code>open()</code>; <code>/tmp</code> disappears when the
   call ends.</li>
-  <li><strong>Progressive disclosure via <code>open("/rio/...")</code>.</strong> External MCP
+  <li><strong>Progressive disclosure via <code>open("/...")</code>.</strong> External MCP
   servers, tool schemas, directory listings, and Agent Skills are read on demand through Python's
   builtin <code>open()</code>, with zero custom globals and zero schema bloat in the prompt.</li>
 </ul>
@@ -445,7 +455,7 @@ running in <a href="{SMALL_PYTHON}" target="_blank" rel="noopener">Small Python<
   <tbody>
     <tr><td>First-party CLIs</td><td>Many built-in tools + shell</td><td>Injected into prompt schemas</td><td>Unit tests</td></tr>
     <tr><td>Shell-only harnesses</td><td>Raw <code>bash</code></td><td>CLI wrapper via bash</td><td>Benchmarks &amp; tests</td></tr>
-    <tr><td><strong>Rio</strong></td><td>One Small Python <code>python</code> tool (builtins only)</td><td>Virtual <code>open("/rio/...")</code> (async <code>/rio/cmd/</code> + MCP + skills + <code>/rio/inbox/</code> + extensions)</td><td>20 Temporal Typing models + Lean 4 + Docker evals</td></tr>
+    <tr><td><strong>Rio</strong></td><td>One Small Python <code>python</code> tool (builtins only)</td><td>Virtual <code>open("/...")</code> (async <code>/cmd/</code> + MCP + skills + <code>/mnt/inbox/</code> + extensions)</td><td>20 Temporal Typing models + Lean 4 + Docker evals</td></tr>
   </tbody>
 </table>
 
@@ -472,6 +482,7 @@ running in <a href="{SMALL_PYTHON}" target="_blank" rel="noopener">Small Python<
         # =====================================================================
         # SECTION 3: PROTOCOLS
         # =====================================================================
+        md["protocols/oafs"],
         md["protocols/codemode"],
         md["protocols/mcp-extensions"],
         md["protocols/acp"],
