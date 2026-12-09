@@ -279,7 +279,7 @@ def test_snapshot_restore_rejects_symlink_escape_and_sets_private_perms(tmp_path
     store = SnapshotStore(cwd, root=tmp_path / "snaps")
     rec = store.create(label="before")
     assert stat.S_IMODE(store.store_dir.stat().st_mode) == 0o700
-    assert stat.S_IMODE(store.meta_path.stat().st_mode) == 0o600
+    assert stat.S_IMODE(store.repo_dir.stat().st_mode) == 0o700
 
     # Replace tracked directory with symlink to outside dir.
     (cwd / "sub" / "victim.txt").unlink()
