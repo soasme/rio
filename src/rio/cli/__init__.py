@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import signal
 import subprocess
 import sys
 import uuid
@@ -469,6 +470,13 @@ def _mcp(args: argparse.Namespace) -> None:
         if sock_path is not None:
             emit_session_event(sock_path, token, event)
 
+    def _exit(signum: int, _frame: Any) -> None:
+        raise SystemExit(128 + signum)
+
+    # SIGTERM/SIGHUP unwind serve() so running calls are cancelled and /cmd jobs,
+    # sockets, and external MCP servers are cleaned up.
+    signal.signal(signal.SIGTERM, _exit)
+    signal.signal(signal.SIGHUP, _exit)
     mcp.serve(
         mcp.Server(
             cwd,

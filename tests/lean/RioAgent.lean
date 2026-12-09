@@ -304,4 +304,33 @@ theorem every_agent_gets_rio (name : String) : (launchFor name).hasRioServer = t
 
 theorem agy_keeps_its_builtins : (launchFor "agy").builtinsOff = false := rfl
 
+
+/-! ## Codemode `open()` routing
+
+Paths are modelled as segment lists. A path under `cwd` always reaches the workspace,
+even when `cwd` itself sits under an OAFS root (WSL `/mnt/c/...`). -/
+
+def oafsRoots : List String := ["fs", "dev", "env", "cmd", "proc", "net", "srv", "mnt", "doc"]
+
+def routesToVfs (cwd path : List String) : Bool :=
+  if cwd ≠ [] ∧ cwd.isPrefixOf path then false
+  else match path with
+    | [] => true
+    | root :: _ => root ∈ oafsRoots
+
+theorem isPrefixOf_self_append (xs ys : List String) : xs.isPrefixOf (xs ++ ys) = true := by
+  induction xs with
+  | nil => rfl
+  | cons x xs ih => simp [ih]
+
+theorem workspace_wins_over_vfs (cwd rest : List String) (h : cwd ≠ []) :
+    routesToVfs cwd (cwd ++ rest) = false := by
+  simp [routesToVfs, h, isPrefixOf_self_append]
+
+theorem wsl_workspace_and_mnt :
+    routesToVfs ["mnt", "c", "proj"] ["mnt", "c", "proj", "x.py"] = false ∧
+    routesToVfs ["mnt", "c", "proj"] ["mnt", "mcp"] = true ∧
+    routesToVfs ["home", "u"] ["cmd"] = true := by
+  decide
+
 end RioAgent

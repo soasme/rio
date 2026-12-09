@@ -23,7 +23,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
-from rio._util import ensure_private_dir, kill_process_group
+from rio._util import CallScope, ensure_private_dir, kill_process_group, wait_event
 from rio.hooks import HookRunner
 from rio.shellenv import EnvPolicy, filter_env, load_env_policy
 from rio.tools import DEFAULT_TIMEOUT_S, MAX_OUTPUT_BYTES, MAX_TIMEOUT_S, truncate_middle
@@ -389,9 +389,9 @@ class CmdManager:
         shown = _truncate_output(info.out_path)
         return (shown.rstrip("\n") + "\n" if shown.strip() else "") + info.footer() + "\n"
 
-    def wait(self, job_id: str) -> str:
+    def wait(self, job_id: str, scope: CallScope | None = None) -> str:
         job = self._get(job_id)
-        job.done.wait()
+        wait_event(job.done, scope, f"/cmd/{job_id}/wait")
         return self.output(job_id)
 
     def cancel(self, job_id: str) -> str:
@@ -460,9 +460,9 @@ class CmdManager:
         with self._lock:
             return "\n".join(job.notes) + ("\n" if job.notes else "")
 
-    def proc_wait(self, pid: int) -> str:
+    def proc_wait(self, pid: int, scope: CallScope | None = None) -> str:
         job = self._get_by_pid(pid)
-        job.done.wait()
+        wait_event(job.done, scope, f"/proc/{pid}/wait")
         with self._lock:
             info = replace(job.info)
             elapsed_ms = self._elapsed_ms_locked(job)
@@ -476,7 +476,7 @@ class CmdManager:
             msg = "killed"
         return f"{info.pid} {elapsed_ms} '{msg}'\n"
 
-    def proc_ctl(self, pid: int, command: str) -> str:
+    def proc_ctl(self, pid: int, command: str, scope: CallScope | None = None) -> str:
         verb = command.strip().lower()
         if verb not in PROC_CTL_COMMANDS:
             valid = ", ".join(sorted(PROC_CTL_COMMANDS))
@@ -494,7 +494,7 @@ class CmdManager:
         if verb in ("interrupt", "terminate", "hangup"):
             return self.proc_note(pid, verb, group=True)
         if verb == "waitstop":
-            job.stopped.wait()
+            wait_event(job.stopped, scope, f"/proc/{pid}/ctl waitstop")
             with self._lock:
                 return PLAN9_STATES[job.info.status] + "\n"
         with self._lock:

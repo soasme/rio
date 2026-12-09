@@ -6,8 +6,11 @@ import json
 import os
 import signal
 import subprocess
+import threading
+import time
 from collections.abc import Generator, Mapping
 from contextlib import contextmanager, suppress
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -54,6 +57,64 @@ def kill_process_group(proc: subprocess.Popen[Any]) -> None:
     """Terminate ``proc`` and its entire POSIX process group."""
     with suppress(ProcessLookupError, OSError):
         os.killpg(proc.pid, signal.SIGKILL)
+
+
+TERMINATE_GRACE_S = 5.0
+
+
+def terminate_process_group(
+    proc: subprocess.Popen[Any], grace_s: float = TERMINATE_GRACE_S
+) -> None:
+    """Send ``SIGTERM`` to ``proc``'s process group now and ``SIGKILL`` after ``grace_s``.
+
+    Returns at once; a daemon thread escalates, so members (such as ``rio mcp``) can run
+    their cleanup before stragglers are killed.
+    """
+    with suppress(ProcessLookupError, OSError):
+        os.killpg(proc.pid, signal.SIGTERM)
+
+    def _escalate() -> None:
+        with suppress(subprocess.TimeoutExpired):
+            proc.wait(timeout=grace_s)
+        kill_process_group(proc)
+
+    threading.Thread(target=_escalate, name="rio-terminate", daemon=True).start()
+
+
+@dataclass
+class CallScope:
+    """Deadline and cancel signal of one codemode call, honoured by blocking OAFS reads."""
+
+    deadline: float
+    cancel: threading.Event = field(default_factory=threading.Event)
+
+    def remaining(self) -> float:
+        """Seconds left before the call's ``timeout_s`` (``time.monotonic`` based)."""
+        return max(0.0, self.deadline - time.monotonic())
+
+    def check(self, what: str) -> float:
+        """Return the remaining seconds, or raise ``TimeoutError`` if cancelled or expired."""
+        if self.cancel.is_set():
+            raise TimeoutError(f"{what}: call cancelled")
+        left = self.remaining()
+        if left <= 0:
+            raise TimeoutError(
+                f"{what}: still pending when the call's timeout_s ran out; read it again later"
+            )
+        return left
+
+    def wait(self, event: threading.Event, what: str) -> None:
+        """Block until ``event`` is set; raise ``TimeoutError`` at the deadline or on cancel."""
+        while not event.is_set():
+            event.wait(min(self.check(what), 0.1))
+
+
+def wait_event(event: threading.Event, scope: CallScope | None, what: str) -> None:
+    """Wait for ``event``, bounded by ``scope`` when given."""
+    if scope is None:
+        event.wait()
+    else:
+        scope.wait(event, what)
 
 
 def append_private_jsonl(path: Path, payload: dict[str, Any]) -> None:

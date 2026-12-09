@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import tempfile
+import threading
 import time
+from contextlib import suppress
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any
 
@@ -22,7 +24,7 @@ else:
 
         Ensures = Model = Requires = _ContractStub
 
-from rio._util import ensure_private_dir
+from rio._util import CallScope, ensure_private_dir
 
 if TYPE_CHECKING:
     from rio.cmd import CmdManager
@@ -42,7 +44,7 @@ IMPORT_HINT = (
 
 # Closure-wrapped `open()` bootstrap: leaves zero custom globals in the runtime.
 _OPEN_BOOTSTRAP = """
-def __rio_make_open(_builtin_open, _read, _exec):
+def __rio_make_open(_builtin_open, _read, _exec, _cwd):
     class _RioFile:
         def __init__(self, path, mode="r"):
             self._path = path
@@ -113,6 +115,9 @@ def __rio_make_open(_builtin_open, _read, _exec):
     def _is_vfs(path):
         if not isinstance(path, str):
             return False
+        # The workspace wins when cwd itself sits under an OAFS root (e.g. WSL /mnt/c/...).
+        if _cwd != "/" and (path == _cwd or path.startswith(_cwd + "/")):
+            return False
         if path == "/":
             return True
         for prefix in _VFS_PREFIXES:
@@ -127,8 +132,8 @@ def __rio_make_open(_builtin_open, _read, _exec):
 
     return open
 
-open = __rio_make_open(open, __rio_read__, __rio_exec__)
-del __rio_make_open, __rio_read__, __rio_exec__
+open = __rio_make_open(open, __rio_read__, __rio_exec__, __rio_cwd__)
+del __rio_make_open, __rio_read__, __rio_exec__, __rio_cwd__
 """
 
 PYTHON = {
@@ -167,6 +172,7 @@ def call(
     inbox: EventInbox | None = None,
     extensions: ExtensionRuntime | None = None,
     ext_ctx: ExtensionContext | None = None,
+    cancel: threading.Event | None = None,
 ) -> tuple[str, bool]:
     """Validate and run one codemode call; returns the result text and whether it is an error."""
     code = args.get("code")
@@ -187,6 +193,7 @@ def call(
             inbox=inbox,
             extensions=extensions,
             ext_ctx=ext_ctx,
+            cancel=cancel,
         ),
         False,
     )
@@ -204,9 +211,16 @@ def run_code(
     inbox: EventInbox | None = None,
     extensions: ExtensionRuntime | None = None,
     ext_ctx: ExtensionContext | None = None,
+    cancel: threading.Event | None = None,
 ) -> str:
-    """Execute ``code`` in a fresh Small Python runtime; full output stays in ``out``."""
+    """Execute ``code`` in a fresh Small Python runtime; full output stays in ``out``.
+
+    ``timeout`` also bounds blocking OAFS reads; setting ``cancel`` stops the call.
+    """
     started = time.monotonic()
+    scope = CallScope(started + timeout, cancel if cancel is not None else threading.Event())
+    finished = threading.Event()
+    stopped = threading.Event()
     exit_code = 0
     killed = False
     worker_error = False
@@ -248,20 +262,34 @@ def run_code(
 
             try:
                 with small_python.Runtime(std=False, timeout=timeout, output=_write) as runtime:
+                    rvfs = vfs
                     runtime.mount(str(cwd.resolve()))
                     runtime.mount(scratch, "/tmp")
-                    runtime.define("__rio_read__", vfs.read)
-                    runtime.define("__rio_exec__", vfs.exec_write)
+                    runtime.define("__rio_read__", lambda path: rvfs.read(path, scope))
+                    runtime.define(
+                        "__rio_exec__", lambda path, payload: rvfs.exec_write(path, payload, scope)
+                    )
+                    runtime["__rio_cwd__"] = str(cwd.resolve())
                     runtime.exec(_OPEN_BOOTSTRAP, "<rio-bootstrap>")
+                    watcher = threading.Thread(
+                        target=_watch_cancel,
+                        args=(runtime, scope.cancel, finished, stopped),
+                        name="rio-codemode-cancel",
+                        daemon=True,
+                    )
+                    watcher.start()
                     try:
                         runtime.exec(code, "<codemode>")
                     except small_python.Error as exc:
                         exit_code = _handle_engine_error(exc, _write)
+                    finally:
+                        finished.set()
             except small_python.Timeout:
                 killed = True
             except small_python.WorkerError as exc:
                 worker_error = True
-                _write(f"WorkerError: {exc}\n")
+                if not stopped.is_set():
+                    _write(f"WorkerError: {exc}\n")
     finally:
         if owned_net and nets is not None:
             nets.close()
@@ -269,7 +297,9 @@ def run_code(
             cmds.close()
 
     seconds = time.monotonic() - started
-    if killed:
+    if stopped.is_set():
+        status = f"[cancelled, {seconds:.1f}s]"
+    elif killed:
         status = f"[killed after {timeout}s timeout]"
     elif worker_error:
         status = f"[worker error, {seconds:.1f}s]"
@@ -277,6 +307,25 @@ def run_code(
         status = f"[exit {exit_code}, {seconds:.1f}s]"
     shown = truncate_middle(out, MAX_OUTPUT_BYTES)
     return (shown.rstrip("\n") + "\n" if shown.strip() else "") + status
+
+
+def _watch_cancel(
+    runtime: small_python.Runtime,
+    cancel: threading.Event,
+    finished: threading.Event,
+    stopped: threading.Event,
+) -> None:
+    """Kill the worker, and set ``stopped``, when ``cancel`` is set before the call finishes."""
+    while not finished.is_set():
+        if cancel.wait(0.1):
+            if not finished.is_set():
+                stopped.set()
+                # small_python has no public interrupt; killing the worker ends exec() at once.
+                process = getattr(runtime, "_process", None)
+                if process is not None:
+                    with suppress(OSError):
+                        process.kill()
+            return
 
 
 def _handle_engine_error(exc: small_python.Error, write: Any) -> int:

@@ -7,6 +7,7 @@ import sys
 import threading
 import uuid
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from dataclasses import replace
 from pathlib import Path
@@ -173,8 +174,13 @@ class Server:
         )
         return {"ok": True, "id": rec.id}
 
-    def handle(self, message: dict[str, Any]) -> dict[str, Any] | None:
-        """Return the response to one message, or ``None`` for a notification."""
+    def handle(
+        self, message: dict[str, Any], cancel: threading.Event | None = None
+    ) -> dict[str, Any] | None:
+        """Return the response to one message, or ``None`` for a notification.
+
+        Setting ``cancel`` stops a running ``tools/call``.
+        """
         if "id" not in message:
             if message.get("method") == "notifications/rio/steer":
                 params = message.get("params")
@@ -199,7 +205,7 @@ class Server:
             extra_tools = self.extensions.direct_mcp_tools() if self.extensions is not None else []
             result = {"tools": [tools.PYTHON, *extra_tools]}
         elif method == "tools/call":
-            result = self._call(params)
+            result = self._call(params, cancel)
         elif method == "tasks/get":
             task_id = _require_str(params, "taskId")
             if task_id is None:
@@ -310,7 +316,9 @@ class Server:
             error = True
         return self._finish_tool_call(tool_call_id, text, error)
 
-    def _run_tool(self, name: Any, args: Any) -> dict[str, Any]:
+    def _run_tool(
+        self, name: Any, args: Any, cancel: threading.Event | None = None
+    ) -> dict[str, Any]:
         if name != "python":
             if (
                 isinstance(name, str)
@@ -377,6 +385,7 @@ class Server:
                 self.cwd,
                 self.out / f"{call_num:04d}.txt",
                 vfs=self.vfs,
+                cancel=cancel,
             )
             if self.extensions is not None and self.ext_ctx is not None:
                 after = self.extensions.dispatch_after_python(
@@ -400,7 +409,7 @@ class Server:
                 text = f"{text}\n{notice}" if text else notice
         return self._finish_tool_call(tool_call_id, text, error)
 
-    def _call(self, params: dict[str, Any]) -> dict[str, Any]:
+    def _call(self, params: dict[str, Any], cancel: threading.Event | None) -> dict[str, Any]:
         name, args = params.get("name"), params.get("arguments") or {}
         if client_supports_tasks(params) and (self.async_tasks or bool(params.get("task"))):
             raw_task = params.get("task")
@@ -408,10 +417,10 @@ class Server:
             raw_ttl = task_opts.get("ttlMs", 300_000)
             ttl_ms = raw_ttl if isinstance(raw_ttl, int) or raw_ttl is None else 300_000
             return self.tasks.create(
-                lambda _cancel: self._run_tool(name, args),
+                lambda task_cancel: self._run_tool(name, args, task_cancel),
                 ttl_ms=ttl_ms,
             )
-        return self._run_tool(name, args)
+        return self._run_tool(name, args, cancel)
 
     def close(self) -> None:
         """Shut down extensions, stop active tasks, kill jobs, and close MCP clients and inbox."""
@@ -440,18 +449,41 @@ MAX_MCP_LINE_BYTES = 16 * 1024 * 1024
 
 
 def serve(server: Server, reader: TextIO = sys.stdin, writer: TextIO = sys.stdout) -> None:
-    """Serve newline-delimited JSON-RPC until the client closes stdin."""
+    """Serve newline-delimited JSON-RPC until the client closes stdin.
+
+    ``tools/call`` runs on one worker thread so ``ping`` and ``notifications/cancelled``
+    are still read while a call runs. A cancelled call is stopped and gets no response.
+    On EOF, running calls finish; on an exception (SIGTERM, Ctrl-C) they are cancelled.
+    """
+    write_lock = threading.Lock()
+    inflight: dict[str, threading.Event] = {}
+    calls = ThreadPoolExecutor(max_workers=1, thread_name_prefix="rio-mcp-call")
+
+    def send(response: dict[str, Any]) -> None:
+        with write_lock:
+            writer.write(json.dumps(response) + "\n")
+            writer.flush()
+
+    def run_call(message: dict[str, Any], key: str, cancel: threading.Event) -> None:
+        response: dict[str, Any] | None
+        try:
+            response = None if cancel.is_set() else server.handle(message, cancel)
+        except Exception as exc:
+            response = _error(message["id"], -32603, f"Internal error: {exc}")
+        finally:
+            inflight.pop(key, None)
+        if response is not None and not cancel.is_set():
+            send(response)
+
+    clean = False
     try:
         while True:
             line = reader.readline(MAX_MCP_LINE_BYTES + 1)
             if not line:
+                clean = True
                 break
             if len(line) > MAX_MCP_LINE_BYTES:
-                response: dict[str, Any] | None = _error(
-                    None, -32600, "MCP message exceeds 16 MiB."
-                )
-                writer.write(json.dumps(response) + "\n")
-                writer.flush()
+                send(_error(None, -32600, "MCP message exceeds 16 MiB."))
                 continue
             if not line.strip():
                 continue
@@ -460,11 +492,28 @@ def serve(server: Server, reader: TextIO = sys.stdin, writer: TextIO = sys.stdou
                 if not isinstance(message, dict):
                     raise ValueError("expected a JSON object")
             except ValueError as exc:
-                response = _error(None, -32700, f"Parse error: {exc}")
-            else:
-                response = server.handle(message)
+                send(_error(None, -32700, f"Parse error: {exc}"))
+                continue
+            method = message.get("method")
+            if method == "notifications/cancelled":
+                params = message.get("params")
+                if isinstance(params, dict) and "requestId" in params:
+                    event = inflight.get(json.dumps(params["requestId"]))
+                    if event is not None:
+                        event.set()
+                continue
+            if method == "tools/call" and "id" in message:
+                key = json.dumps(message["id"])
+                cancel = threading.Event()
+                inflight[key] = cancel
+                calls.submit(run_call, message, key, cancel)
+                continue
+            response = server.handle(message)
             if response is not None:
-                writer.write(json.dumps(response) + "\n")
-                writer.flush()
+                send(response)
     finally:
+        if not clean:
+            for event in list(inflight.values()):
+                event.set()
+        calls.shutdown(wait=True)
         server.close()
