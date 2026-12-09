@@ -495,7 +495,7 @@ running in <a href="{SMALL_PYTHON}" target="_blank" rel="noopener">Small Python<
   caller declared <code>io.modelcontextprotocol/tasks</code>, and never calls
   <code>resources/directory/read</code> unless the server declared
   <code>directoryRead: true</code>.</li>
-  <li><strong>Verified on every change.</strong> <code>ruff</code>, <code>mypy</code>,
+  <li><strong>Verified on every change.</strong> <code>ruff</code>, <code>ty</code>,
   <code>pytest</code>, <code>tanny check</code>, and <code>lake build</code> run together on every
   commit. See <a href="{{ROOT}}verification/formal/">Formal Verification</a>.</li>
 </ul>

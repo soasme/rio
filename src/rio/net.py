@@ -235,7 +235,7 @@ class NetManager:
             infos = socket.getaddrinfo(host, port, type=socktype)
         except OSError as exc:
             raise OSError(f"Cannot resolve {host!r}: {exc}") from None
-        ips = [str(item[4][0]) for item in infos if item[4]]
+        ips = [str(item[4][0]) for item in infos]
         check_net_policy(host, ips, self.policy)
         return infos
 

@@ -69,7 +69,7 @@ theorem interrupt_is_not_failure : reports .interrupted ≠ reports .missing := 
 
 /-- Release preparation verifies everything before it publishes. -/
 def releaseChecks (publish : Bool) : List String :=
-  ["lock", "ruff", "format", "mypy", "pytest", "tanny", "lean"] ++
+  ["lock", "ruff", "format", "ty", "pytest", "tanny", "lean"] ++
     (if publish then ["commit", "tag", "push"] else [])
 
 theorem release_verifies_before_publishing :

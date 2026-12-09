@@ -6,7 +6,7 @@ import json
 import os
 import signal
 import subprocess
-from collections.abc import Iterator, Mapping
+from collections.abc import Generator, Mapping
 from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import Any
@@ -96,7 +96,9 @@ def assert_no_symlink_escape(path: Path, root: Path, *, allow_leaf_symlink: bool
 
 
 @contextmanager
-def stage_launch_files(files: Mapping[Path, str], *, cwd: Path | None = None) -> Iterator[None]:
+def stage_launch_files(
+    files: Mapping[Path, str], *, cwd: Path | None = None
+) -> Generator[None, None, None]:
     """Write temporary launch files safely (no symlinks) and restore or remove them on exit."""
     resolved_cwd = cwd.resolve() if cwd is not None else None
     saved: dict[Path, bytes | None] = {}

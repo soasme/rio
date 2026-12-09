@@ -12,7 +12,7 @@ import threading
 from collections.abc import Callable, Sequence
 from dataclasses import replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, TypeVar
+from typing import TYPE_CHECKING, Any, Protocol, Self, TypeVar
 
 from rio._util import load_user_config
 from rio.extensions.types import (
@@ -66,6 +66,17 @@ _CURRENT_CONTEXT: contextvars.ContextVar[ExtensionContext | None] = contextvars.
     "rio_ext_context", default=None
 )
 
+
+class _FromDict(Protocol):
+    @classmethod
+    def from_dict(cls, data: Any) -> Self: ...
+
+
+class _GuardResult(_FromDict, Protocol):
+    block: bool
+    reason: str
+
+
 SetupFn = Callable[["ExtensionAPI"], None]
 EventHandler = Callable[[Any, ExtensionContext], Any]
 _EventT = TypeVar(
@@ -77,14 +88,8 @@ _EventT = TypeVar(
     BeforeMcpEvent,
     AfterMcpEvent,
 )
-_ResultT = TypeVar("_ResultT", AfterPythonResult, AfterMcpResult)
-_GuardResultT = TypeVar(
-    "_GuardResultT",
-    BeforeRunResult,
-    BeforePythonResult,
-    BeforeCmdResult,
-    BeforeMcpResult,
-)
+_ResultT = TypeVar("_ResultT", bound=_FromDict)
+_GuardResultT = TypeVar("_GuardResultT", bound=_GuardResult)
 
 
 def _resolve_ext_entry(path: Path) -> Path:

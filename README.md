@@ -92,7 +92,7 @@ See [examples/extensions/](examples/extensions/) and [examples/sdk/](examples/sd
 make check
 ```
 
-Runs `ruff check`, `ruff format --check`, `mypy`, `pytest`, `tanny check src/rio/tools.py specs`, `make build-docs`, and `lake build` in `tests/lean`. See [docs/verification.md](docs/verification.md) and [tests/lean/README.md](tests/lean/README.md) for verification scope.
+Runs `ruff check`, `ruff format --check`, `ty check`, `pytest`, `tanny check src/rio/tools.py specs`, `make build-docs`, and `lake build` in `tests/lean`. See [docs/verification.md](docs/verification.md) and [tests/lean/README.md](tests/lean/README.md) for verification scope.
 
 ### Modules
 

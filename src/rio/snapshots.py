@@ -8,6 +8,7 @@ untrusted repository settings cannot execute code.
 
 from __future__ import annotations
 
+import builtins
 import hashlib
 import json
 import os
@@ -167,7 +168,7 @@ class SnapshotStore:
 
     def _git(
         self,
-        args: list[str],
+        args: builtins.list[str],
         *,
         index_file: Path | None = None,
         input_bytes: bytes | None = None,
@@ -223,7 +224,7 @@ class SnapshotStore:
                 entries[path_bytes.decode("utf-8")] = (parts[0], parts[2])
         return entries
 
-    def _load_records(self) -> list[SnapshotRecord]:
+    def _load_records(self) -> builtins.list[SnapshotRecord]:
         if not self.meta_path.is_file():
             return []
         try:
@@ -234,7 +235,7 @@ class SnapshotStore:
             return []
         return [SnapshotRecord.from_dict(item) for item in raw if isinstance(item, dict)]
 
-    def _save_records(self, records: list[SnapshotRecord]) -> None:
+    def _save_records(self, records: builtins.list[SnapshotRecord]) -> None:
         ensure_private_dir(self.store_dir.parent)
         ensure_private_dir(self.store_dir)
         text = json.dumps([asdict(r) for r in records], indent=2) + "\n"
@@ -267,7 +268,7 @@ class SnapshotStore:
                 return record
         raise SnapshotError(f"Unknown snapshot: {snapshot_id}")
 
-    def list(self) -> list[SnapshotRecord]:
+    def list(self) -> builtins.list[SnapshotRecord]:
         """List snapshots recorded for this workspace (oldest first)."""
         return self._load_records()
 

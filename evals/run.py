@@ -304,7 +304,7 @@ def main() -> int:
         "agent": args.agent,
         "model": args.model,
     }
-    trials = [
+    trials: list[dict[str, Any]] = [
         {"case": name, "trial": trial, "status": "pending", "passed": False}
         for trial in range(1, (1 if args.validate else args.trials) + 1)
         for name in names
@@ -354,7 +354,7 @@ def main() -> int:
             except Exception as exc:
                 errors[case.name] = str(exc)
         for row in trials:
-            name = row["case"]
+            name = str(row["case"])
             output = args.output_dir / name / str(row["trial"])
             output.mkdir(parents=True)
             start = time.monotonic()
@@ -388,7 +388,7 @@ def main() -> int:
                 "results": trials,
                 "total": len(trials),
                 "finished": len(finished),
-                "passed": sum(r["passed"] for r in trials),
+                "passed": sum(1 for r in trials if r["passed"]),
                 "per_case": aggregate(finished),
                 "images": {n: image for n, (_, image) in prepared.items()},
             }
@@ -406,7 +406,7 @@ def main() -> int:
         ),
         finished_at=time.time(),
         inputs_unchanged=stable,
-        pass_rate=sum(r["passed"] for r in trials) / len(trials),
+        pass_rate=sum(1 for r in trials if r["passed"]) / len(trials),
     )
     save(args.output_dir / "summary.json", summary)
     if args.compare:
