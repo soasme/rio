@@ -44,7 +44,7 @@ Rio implements the Plan 9-style [Open Agent File System (OAFS v1)](oafs.md) at `
 | `/fs/` or `/fs/<dir>` | `"r"` | Sorted directory listing inside `cwd` (trailing `/` on subdirectories; `.git` and `__pycache__` skipped; traversal outside `cwd` raises `PermissionError`). |
 | `/dev/` | `"r"` | Plan 9 `cons(3)` devices: `null` (rw sink), `time`, `random`, `pid`, `user`, `sysname`, `wd`, `osversion`. All except `null` are read-only. |
 | `/env/` or `/env/<NAME>` | `"r"` | Plan 9 `env(3)` read-only secret-scrubbed session environment (filtered by the same `env_policy` as `/cmd/`). |
-| `/srv/` or `/srv/<key>` | `"r"` | Plan 9 `srv(3)` read-only service registry (`oafs` JSON capability manifest, `mcp/<server>`, `ext/<tool>`, `vfs/<ns>`, `peer/<run_id>`). |
+| `/srv/oafs` | `"r"` | JSON capability manifest (Plan 9 `srv(3)` location). |
 | `/cmd/` | `"r"` | Usage notes and list of submitted asynchronous command jobs (`id`, `status`, `command`). |
 | `/cmd` or `/cmd/new` | `"r+"` / `"w"` | Write a command string (or JSON / Python dict `{"command": ..., "timeout_s": ...}`, timeout `1..86400`, default `120`) to submit an async background request; `read()` immediately returns its job path (`/cmd/0001`). |
 | `/cmd/<id>` | `"r"` | Summary of one job (`job`, `pid`, `proc`, `status`, `command`, `output_file`, available sub-files). |

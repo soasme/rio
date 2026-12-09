@@ -164,16 +164,10 @@ def test_oafs_srv_registry_maps_all_active_services(tmp_path: Path) -> None:
         ext_ctx=ext_ctx,
     )
     try:
-        listing = vfs.read("/srv/").splitlines()
-        assert "oafs" in listing
-        assert "mcp/docs" in listing
-        assert "ext/ping" in listing
-        assert "vfs/memo" in listing
-        assert "peer/run-1" in listing
-        assert "mount: /mnt/mcp/docs/" in vfs.read("/srv/mcp/docs")
-        assert "mount: /mnt/ext/ping" in vfs.read("/srv/ext/ping")
-        assert "mount: /mnt/memo/" in vfs.read("/srv/vfs/memo")
-        assert "mount: /mnt/inbox" in vfs.read("/srv/peer/run-1")
+        assert vfs.read("/srv/") == "oafs\n"
+        with pytest.raises(FileNotFoundError):
+            vfs.read("/srv/mcp/docs")
+        assert "run-1" in vfs.read("/mnt/inbox/peers")
         manifest = json.loads(vfs.read("/srv/oafs"))
         assert "ext" in manifest["mounts"]
         assert "memo" in manifest["mounts"]

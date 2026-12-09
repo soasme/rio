@@ -22,7 +22,7 @@ OAFS is not tied to any specific agent harness, language runtime, or vendor. Any
 ├── cmd/                Inferno cmd(3) async commands: /cmd (submit) -> /cmd/<id>/{status,output,wait,ctl}
 ├── proc/               Plan 9 proc(3) session processes: /proc/<pid>/{status,args,cwd,fd,output,wait,ctl,note,notepg}
 ├── net/                Plan 9 ip(3)/ndb(8) networking: /net/{cs,dns,tcp,udp,tls}
-├── srv/                Plan 9 srv(3) service registry: /srv/oafs manifest + service descriptors
+├── srv/                Plan 9 srv(3) location of the /srv/oafs manifest
 ├── mnt/                Plan 9 mounted external & extension services
 │   ├── mcp/            External MCP servers (/mnt/mcp/<server>/<tool>)
 │   ├── skills/         Agent Skills (/mnt/skills/<source>/<path>)
@@ -186,13 +186,12 @@ Plan 9-compatible inspection and control strictly scoped to processes spawned by
 
 ### Service Registry — `/srv/` (`srv(3)`)
 
-Read-only directory of active capabilities and endpoints mounted in the session.
+Read-only. Holds the capability manifest; mounted services are listed under `/mnt/` and peers under `/mnt/inbox/peers`.
 
 | Path | Mode | Behavior |
 | --- | --- | --- |
-| `/srv/` | `"r"` | Sorted newline-separated service keys (always includes `oafs`, plus active `mcp/<server>`, `ext/<tool>`, `vfs/<ns>`, `peer/<run_id>`). |
+| `/srv/` | `"r"` | `oafs`. |
 | `/srv/oafs` | `"r"` | JSON capability manifest defined in [Capability Manifest](#capability-manifest-srvoafs). |
-| `/srv/<key>` | `"r"` | Descriptor lines: `service: <key>\nmount: <mount_path>\n`. |
 
 Strictly read-only (`PermissionError` on write).
 
@@ -272,7 +271,7 @@ An implementation is **OAFS v1 Core Conformant** if it satisfies every item belo
 - [ ] `/env/` is strictly read-only and hides scrubbed secret variables.
 - [ ] `/cmd` accepts `"r+"` submissions, returns `/cmd/<id>`, supports `status`, `output`, `wait`, and `ctl` (`kill`), and terminates remaining jobs on shutdown.
 - [ ] `/proc/` exposes only session-owned PIDs with `status`, `args`, `cwd`, `fd`, `output`, `wait`, `ctl`, `note`, `notepg`, and rejects foreign PIDs with `FileNotFoundError`.
-- [ ] `/srv/` is strictly read-only and maps every listed service key to its mount path.
+- [ ] `/srv/` is strictly read-only.
 - [ ] Custom extensions mount under `/mnt/<ns>/` and cannot override reserved namespaces (`fs`, `dev`, `env`, `cmd`, `proc`, `net`, `srv`, `mnt`, `doc`, `mcp`, `skills`, `inbox`, `ext`).
 
 In Rio, these invariants are verified continuously by `tests/test_rio_oafs.py`, `specs/rio_vfs.py`, `specs/cmd_jobs.py`, `specs/net_vfs.py`, `specs/extensions.py`, and `tests/lean/RioAgent.lean`.
