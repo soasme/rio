@@ -30,6 +30,8 @@ from rio._util import (
 
 MAX_SNAPSHOT_FILE_BYTES = 1_048_576  # 1 MiB
 MAX_SNAPSHOTS = 50  # newest snapshots kept per workspace
+# git's well-known empty tree, used as the attribute source so no .gitattributes apply.
+EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 # Dependency and cache dirs excluded even without a .gitignore; they can hold 100k+ files.
 DEFAULT_EXCLUDES = (
     ".venv",
@@ -142,6 +144,9 @@ class SnapshotStore:
             "GIT_CONFIG_GLOBAL": os.devnull,
             # Workspace file names are data: never expand globs or :(magic) pathspecs.
             "GIT_LITERAL_PATHSPECS": "1",
+            # Store bytes exactly: read .gitattributes from the empty tree, so no eol/text or
+            # filter attributes rewrite files (git >= 2.40; older git ignores this variable).
+            "GIT_ATTR_SOURCE": EMPTY_TREE,
             "GIT_AUTHOR_NAME": "rio",
             "GIT_AUTHOR_EMAIL": "rio@localhost",
             "GIT_COMMITTER_NAME": "rio",

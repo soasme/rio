@@ -472,3 +472,16 @@ def test_snapshot_cli_create_list_restore_and_acp_config(
     assert (work / "note.txt").read_text(encoding="utf-8") == "acp-edited\n"
     store.restore(snaps[-1].snapshot_id)
     assert (work / "note.txt").read_text(encoding="utf-8") == "before\n"
+
+
+def test_snapshot_restores_bytes_exactly_despite_gitattributes(tmp_path: Path) -> None:
+    work = tmp_path / "work"
+    work.mkdir()
+    (work / ".gitattributes").write_text("* text=auto\n")
+    (work / "a.txt").write_bytes(b"one\r\ntwo\r\n")
+    store = SnapshotStore(work, root=tmp_path / "snaps")
+    rec = store.create(label="crlf")
+    (work / "a.txt").write_bytes(b"changed\n")
+    store.finalize(rec.snapshot_id)
+    store.restore(rec.snapshot_id)
+    assert (work / "a.txt").read_bytes() == b"one\r\ntwo\r\n"
