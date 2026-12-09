@@ -45,7 +45,7 @@ from rio.agents import (
 )
 from rio.extensions.runtime import ExtensionRuntime, discover_extension_paths
 from rio.extensions.types import ExtensionBlockedError, ExtensionContext
-from rio.inbox import append_event, parse_steer_params
+from rio.inbox import deliver_event, parse_steer_params
 from rio.mcp_client import (
     McpServerConfig,
     load_servers,
@@ -799,15 +799,18 @@ class Server:
             payload = parse_steer_params(params)
         except ValueError as exc:
             raise RpcError(-32602, str(exc)) from None
-        append_event(
-            session.config.home / "inbox.jsonl",
-            source=payload.source,
-            kind=payload.kind,
-            sender=payload.sender,
-            body=payload.body,
-            priority=payload.priority,
-            data=payload.data,
-        )
+        try:
+            deliver_event(
+                session.config.home,
+                source=payload.source,
+                kind=payload.kind,
+                sender=payload.sender,
+                body=payload.body,
+                priority=payload.priority,
+                data=payload.data,
+            )
+        except ValueError as exc:
+            raise RpcError(-32602, str(exc)) from None
         return {"ok": True, "sessionId": sid}
 
     def _new_session(self, params: dict[str, Any]) -> dict[str, Any]:

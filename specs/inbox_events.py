@@ -7,6 +7,9 @@ peer-agent steering, and live MCP server notifications:
   (preventing duplicate delivery spam across turns).
 - Acknowledging an event marks it both delivered and acked.
 - Closing the MCP server unregisters the active run metadata (`run.json`).
+- Event phase lives on disk (Maildir `new/`, `cur/:2,`, `cur/:2,S`), so a
+  restarted inbox on the same run dir (one per ACP turn) keeps the phase and
+  never re-delivers an event.
 - Under weak fairness on `deliver_piggyback`, every queued event is eventually
   delivered to the agent.
 
@@ -99,6 +102,15 @@ class InboxEventsSpec(Protocol):
         None,
         Requires(lambda s: not s.closed),
         Action(lambda s: prime(s.closed) is True and prime(s.registered) is False),
+        Modifies("closed", "registered"),
+    ]: ...
+
+    def restart(
+        self,
+    ) -> Annotated[
+        None,
+        Requires(lambda s: s.closed),
+        Action(lambda s: prime(s.closed) is False and prime(s.registered) is True),
         Modifies("closed", "registered"),
     ]: ...
 

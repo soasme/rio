@@ -10,9 +10,12 @@ Unifies three asynchronous event sources into one ordered inbox per running
 3. **Peer agent steering** sent from another agent via ``/mnt/inbox`` or
    ``rio steer --source agent`` (``source="agent"``, ``kind="steer"``).
 
-Events written from external processes append NDJSON lines to a private
-``0600`` ``inbox.jsonl`` inside ``~/.rio/runs/<run_id>/``. Active runs register
-``run.json`` while alive and remove it on close.
+Every event is one JSON message file in a Maildir at ``<run_dir>/inbox/``
+(``tmp/``, ``new/``, ``cur/``; dirs ``0700``, files ``0600``). Writers create
+``tmp/<name>`` and rename it into ``new/``. Delivery moves ``new/<name>`` to
+``cur/<name>:2,``; acknowledgement adds the ``S`` flag. All state lives on disk,
+so a new ``EventInbox`` on the same run dir resumes where the last one stopped.
+Active runs register ``run.json`` while alive and remove it on close.
 """
 
 from __future__ import annotations
@@ -20,25 +23,22 @@ from __future__ import annotations
 import json
 import os
 import re
+import secrets
+import socket
 import threading
 import time
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal, get_args
 
-from rio._util import (
-    _O_NOFOLLOW,
-    append_private_jsonl,
-    ensure_private_dir,
-    load_user_config,
-    write_private_bytes,
-)
+from rio._util import _O_NOFOLLOW, ensure_private_dir, load_user_config, write_private_bytes
 
 PROTOCOL_VERSION = 1
 RUN_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 MAX_EVENT_BODY_CHARS = 16_384
-MAX_INBOX_READ_BYTES = 2 * 1024 * 1024
+# A full body fits even when every char is JSON-escaped (6 bytes); the rest is for ``data``.
+MAX_EVENT_BYTES = 8 * MAX_EVENT_BODY_CHARS
 MAX_INBOX_EVENTS = 2000
 DEFAULT_WAIT_TIMEOUT_S = 30
 MAX_WAIT_TIMEOUT_S = 300
@@ -151,7 +151,6 @@ class ActiveRun:
     pid: int
     cwd: str
     started_at: str
-    inbox_path: Path
 
 
 def valid_run_id(run_id: str) -> bool:
@@ -182,8 +181,84 @@ def _write_private_json(path: Path, payload: dict[str, Any]) -> None:
     write_private_bytes(path, (json.dumps(payload) + "\n").encode("utf-8"), mode=0o600)
 
 
-def append_event(
-    inbox_path: Path,
+_HOST = re.sub(r"[^A-Za-z0-9-]", "_", socket.gethostname())[:64] or "localhost"
+_name_lock = threading.Lock()
+_last_ns = 0
+
+
+def _unique_name() -> str:
+    """Return a Maildir ``time.unique.host`` name; time is strictly increasing per process."""
+    global _last_ns
+    with _name_lock:
+        _last_ns = max(time.time_ns(), _last_ns + 1)
+        now = _last_ns
+    return f"{now}.{secrets.token_hex(6)}.{_HOST}"
+
+
+def _event_id(name: str) -> str:
+    """Return the short event id (the unique part) of a Maildir file name."""
+    base = name.split(":", 1)[0]
+    parts = base.split(".")
+    return parts[1] if len(parts) >= 3 else base
+
+
+def _maildir(run_dir: Path) -> Path:
+    root = run_dir / "inbox"
+    for sub in (root, root / "tmp", root / "new", root / "cur"):
+        if sub.is_symlink():
+            raise OSError(f"Refusing to follow symlink: {sub}")
+        ensure_private_dir(sub)
+    return root
+
+
+def _parse_message(raw: bytes, name: str, *, delivered: bool, acked: bool) -> EventRecord | None:
+    try:
+        obj = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        return None
+    if not isinstance(obj, dict):
+        return None
+    body = obj.get("body")
+    if not isinstance(body, str) or not body.strip():
+        return None
+    raw_source = obj.get("source", "human")
+    source: EventSource = raw_source if raw_source in _VALID_SOURCES else "system"
+    raw_kind = obj.get("kind", "steer")
+    kind: EventKind = raw_kind if raw_kind in _VALID_KINDS else "notify"
+    raw_prio = obj.get("priority", "normal")
+    priority: EventPriority = raw_prio if raw_prio in _VALID_PRIORITIES else "normal"
+    sender = obj.get("sender")
+    ts = obj.get("ts")
+    raw_data = obj.get("data")
+    return EventRecord(
+        id=_event_id(name),
+        ts=ts if isinstance(ts, str) else "",
+        source=source,
+        kind=kind,
+        sender=_clean_sender(sender if isinstance(sender, str) else "", source),
+        priority=priority,
+        body=body.strip()[:MAX_EVENT_BODY_CHARS],
+        data=raw_data if isinstance(raw_data, dict) else {},
+        delivered=delivered,
+        acked=acked,
+    )
+
+
+def _read_message(path: Path, *, delivered: bool, acked: bool) -> EventRecord | None:
+    """Read one message file without following symlinks; ``None`` if missing or invalid."""
+    try:
+        fd = os.open(path, os.O_RDONLY | _O_NOFOLLOW)
+    except OSError:
+        return None
+    with os.fdopen(fd, "rb") as handle:
+        raw = handle.read(MAX_EVENT_BYTES + 1)
+    if len(raw) > MAX_EVENT_BYTES:
+        return None
+    return _parse_message(raw, path.name, delivered=delivered, acked=acked)
+
+
+def deliver_event(
+    run_dir: Path,
     *,
     source: EventSource,
     kind: EventKind,
@@ -191,14 +266,11 @@ def append_event(
     body: str,
     priority: EventPriority = "normal",
     data: dict[str, Any] | None = None,
-) -> dict[str, Any]:
-    """Append one Rio Event Protocol v1 line to a ``0600`` ``inbox.jsonl`` file."""
+) -> EventRecord:
+    """Deliver one Rio Event Protocol v1 message into ``run_dir``'s Maildir ``new/``."""
     clean_body = body.strip()
     if not clean_body:
         raise ValueError("Event body must not be empty")
-    if len(clean_body) > MAX_EVENT_BODY_CHARS:
-        clean_body = clean_body[:MAX_EVENT_BODY_CHARS]
-    clean_sender = sender.strip() or source
     if source not in _VALID_SOURCES:
         raise ValueError(f"Invalid event source: {source!r}")
     if kind not in _VALID_KINDS:
@@ -210,13 +282,26 @@ def append_event(
         "ts": datetime.now(UTC).isoformat(),
         "source": source,
         "kind": kind,
-        "sender": clean_sender[:128],
+        "sender": (sender.strip() or source)[:128],
         "priority": priority,
-        "body": clean_body,
+        "body": clean_body[:MAX_EVENT_BODY_CHARS],
         "data": data if isinstance(data, dict) else {},
     }
-    append_private_jsonl(inbox_path, wire)
-    return wire
+    raw = json.dumps(wire, ensure_ascii=False).encode("utf-8")
+    if len(raw) > MAX_EVENT_BYTES:
+        raise ValueError(f"Event exceeds {MAX_EVENT_BYTES} bytes")
+    root = _maildir(run_dir)
+    name = _unique_name()
+    tmp = root / "tmp" / name
+    try:
+        write_private_bytes(tmp, raw)
+        os.rename(tmp, root / "new" / name)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+    record = _parse_message(raw, name, delivered=False, acked=False)
+    assert record is not None
+    return record
 
 
 def list_active_runs(runs_root: Path) -> list[ActiveRun]:
@@ -255,7 +340,6 @@ def list_active_runs(runs_root: Path) -> list[ActiveRun]:
                 pid=pid,
                 cwd=cwd,
                 started_at=started_at,
-                inbox_path=entry / "inbox.jsonl",
             )
         )
     active.sort(key=lambda r: r.started_at)
@@ -279,7 +363,7 @@ def send_steering(
     sender: str = "human",
     priority: EventPriority = "high",
     data: dict[str, Any] | None = None,
-) -> Path:
+) -> None:
     """Deliver a steering or notification event to ``target_run_id`` under ``runs_root``."""
     if not valid_run_id(target_run_id):
         raise ValueError(f"Invalid run id: {target_run_id!r}")
@@ -290,9 +374,8 @@ def send_steering(
         raise ValueError(f"Invalid run id: {target_run_id!r}") from None
     if not target_dir.is_dir():
         raise FileNotFoundError(f"Unknown run id: {target_run_id}")
-    inbox_path = target_dir / "inbox.jsonl"
-    append_event(
-        inbox_path,
+    deliver_event(
+        target_dir,
         source=source,
         kind=kind,
         sender=sender,
@@ -300,7 +383,6 @@ def send_steering(
         priority=priority,
         data=data,
     )
-    return inbox_path
 
 
 def format_piggyback(events: list[EventRecord]) -> str:
@@ -322,7 +404,7 @@ def format_piggyback(events: list[EventRecord]) -> str:
 
 
 class EventInbox:
-    """Thread-safe event and steering inbox for one ``rio mcp`` server."""
+    """Event and steering inbox of one run dir, backed by a Maildir under ``<run_dir>/inbox``."""
 
     def __init__(
         self,
@@ -339,25 +421,16 @@ class EventInbox:
             self.run_id = "run"
         self.runs_root = (runs_root or self.run_dir.parent).resolve()
         self.cwd = cwd.resolve()
-        self.inbox_path = self.run_dir / "inbox.jsonl"
+        self.maildir = self.run_dir / "inbox"
         self.meta_path = self.run_dir / "run.json"
-        self._lock = threading.Lock()
-        self._cond = threading.Condition(self._lock)
-        self._events: list[EventRecord] = []
-        self._by_id: dict[str, EventRecord] = {}
-        self._next_seq = 0
-        self._offset = 0
+        self._cond = threading.Condition()
         self._closed = False
         self._registered = False
 
         if register:
             ensure_private_dir(self.run_dir.parent)
             ensure_private_dir(self.run_dir)
-            if not self.inbox_path.exists():
-                fd = os.open(
-                    self.inbox_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND | _O_NOFOLLOW, 0o600
-                )
-                os.close(fd)
+            _maildir(self.run_dir)
             _write_private_json(
                 self.meta_path,
                 {
@@ -369,89 +442,41 @@ class EventInbox:
             )
             self._registered = True
 
-    def _append_locked(
-        self,
-        *,
-        ts: str,
-        source: EventSource,
-        kind: EventKind,
-        sender: str,
-        priority: EventPriority,
-        body: str,
-        data: dict[str, Any],
-    ) -> EventRecord:
-        self._next_seq += 1
-        event_id = f"{self._next_seq:04d}"
-        record = EventRecord(
-            id=event_id,
-            ts=ts,
-            source=source,
-            kind=kind,
-            sender=_clean_sender(sender, source),
-            priority=priority,
-            body=body,
-            data=data,
-        )
-        self._events.append(record)
-        self._by_id[event_id] = record
-        while len(self._events) > MAX_INBOX_EVENTS:
-            dropped = self._events.pop(0)
-            self._by_id.pop(dropped.id, None)
-        return record
-
-    def _sync_file_locked(self) -> int:
-        if not self.inbox_path.is_file() or self.inbox_path.is_symlink():
-            return 0
+    def _names(self, sub: str) -> list[str]:
         try:
-            size = self.inbox_path.stat().st_size
-            if size <= self._offset:
-                return 0
-            with self.inbox_path.open("rb") as handle:
-                handle.seek(self._offset)
-                raw = handle.read(MAX_INBOX_READ_BYTES)
+            return sorted(n for n in os.listdir(self.maildir / sub) if not n.startswith("."))
         except OSError:
-            return 0
-        last_nl = raw.rfind(b"\n")
-        if last_nl < 0:
-            return 0
-        complete = raw[: last_nl + 1]
-        self._offset += len(complete)
-        added = 0
-        for line_bytes in complete.splitlines():
-            if not line_bytes.strip():
-                continue
-            try:
-                obj = json.loads(line_bytes.decode("utf-8"))
-            except (UnicodeDecodeError, ValueError):
-                continue
-            if not isinstance(obj, dict):
-                continue
-            body = obj.get("body")
-            if not isinstance(body, str) or not body.strip():
-                continue
-            raw_source = obj.get("source", "human")
-            source: EventSource = raw_source if raw_source in _VALID_SOURCES else "system"
-            raw_kind = obj.get("kind", "steer")
-            kind: EventKind = raw_kind if raw_kind in _VALID_KINDS else "notify"
-            raw_prio = obj.get("priority", "normal")
-            priority: EventPriority = raw_prio if raw_prio in _VALID_PRIORITIES else "normal"
-            sender = obj.get("sender")
-            sender_str = sender if isinstance(sender, str) and sender.strip() else source
-            ts = obj.get("ts")
-            ts_str = ts if isinstance(ts, str) and ts else datetime.now(UTC).isoformat()
-            raw_data = obj.get("data")
-            data: dict[str, Any] = raw_data if isinstance(raw_data, dict) else {}
-            self._append_locked(
-                ts=ts_str,
-                source=source,
-                kind=kind,
-                sender=sender_str[:128],
-                priority=priority,
-                body=body.strip()[:MAX_EVENT_BODY_CHARS],
-                data=data,
-            )
-            added += 1
-        return added
+            return []
+
+    def _entries(self) -> list[tuple[str, str]]:
+        """Return ``(subdir, name)`` for every message, oldest first."""
+        entries = [("new", n) for n in self._names("new")] + [
+            ("cur", n) for n in self._names("cur")
+        ]
+        entries.sort(key=lambda e: e[1].split(":", 1)[0])
+        return entries[-MAX_INBOX_EVENTS:]
+
+    def _load(self, sub: str, name: str) -> EventRecord | None:
+        flags = name.split(":2,", 1)[1] if sub == "cur" and ":2," in name else ""
+        return _read_message(self.maildir / sub / name, delivered=sub == "cur", acked="S" in flags)
+
+    def _find(self, event_id: str) -> tuple[str, str]:
+        for sub, name in self._entries():
+            if _event_id(name) == event_id:
+                return sub, name
+        raise FileNotFoundError(f"Unknown inbox event: /mnt/inbox/{event_id}")
+
+    def _mark_seen(self, sub: str, name: str) -> bool:
+        """Set the ``S`` flag; return False if already set or the file moved meanwhile."""
+        base, _, info = name.partition(":2,")
+        if "S" in info:
+            return False
+        flags = "".join(sorted({*info, "S"}))
+        try:
+            os.rename(self.maildir / sub / name, self.maildir / "cur" / f"{base}:2,{flags}")
+        except FileNotFoundError:
+            return False
+        return True
 
     def push(
         self,
@@ -463,23 +488,19 @@ class EventInbox:
         priority: EventPriority = "normal",
         data: dict[str, Any] | None = None,
     ) -> EventRecord:
-        """Push an in-process event (e.g. MCP server notification or stdio steer)."""
-        clean_body = body.strip()
-        if not clean_body:
-            raise ValueError("Event body must not be empty")
+        """Deliver an in-process event (e.g. MCP server notification or stdio steer)."""
+        record = deliver_event(
+            self.run_dir,
+            source=source,
+            kind=kind,
+            sender=sender,
+            body=body,
+            priority=priority,
+            data=data,
+        )
         with self._cond:
-            self._sync_file_locked()
-            record = self._append_locked(
-                ts=datetime.now(UTC).isoformat(),
-                source=source,
-                kind=kind,
-                sender=(sender.strip() or source)[:128],
-                priority=priority,
-                body=clean_body[:MAX_EVENT_BODY_CHARS],
-                data=data if isinstance(data, dict) else {},
-            )
             self._cond.notify_all()
-            return replace(record, data=dict(record.data))
+        return record
 
     def push_mcp_notification(self, server: str, method: str, params: dict[str, Any]) -> None:
         """Record a server-initiated MCP JSON-RPC notification in the inbox."""
@@ -519,61 +540,63 @@ class EventInbox:
         else:
             body = f"{method}: {json.dumps(params, ensure_ascii=False)}" if params else method
             priority = "normal"
-        self.push(
-            source="mcp",
-            kind="mcp_notification",
-            sender=f"mcp:{server}",
-            body=body,
-            priority=priority,
-            data={"server": server, "method": method, "params": params},
-        )
+        try:
+            self.push(
+                source="mcp",
+                kind="mcp_notification",
+                sender=f"mcp:{server}",
+                body=body,
+                priority=priority,
+                data={"server": server, "method": method, "params": params},
+            )
+        except ValueError:
+            # Oversized params: keep the (capped) body, drop the raw params.
+            self.push(
+                source="mcp",
+                kind="mcp_notification",
+                sender=f"mcp:{server}",
+                body=body,
+                priority=priority,
+                data={"server": server, "method": method},
+            )
 
     def drain_undelivered(self) -> list[EventRecord]:
-        """Return and mark as delivered all events not yet surfaced to the agent."""
-        with self._lock:
-            self._sync_file_locked()
-            fresh: list[EventRecord] = []
-            for event in self._events:
-                if not event.delivered:
-                    event.delivered = True
-                    fresh.append(replace(event, data=dict(event.data)))
-            return fresh
+        """Move every message in ``new/`` to ``cur/`` and return those this call moved."""
+        fresh: list[EventRecord] = []
+        for name in self._names("new"):
+            record = self._load("new", name)
+            if record is None:
+                continue
+            try:
+                os.rename(self.maildir / "new" / name, self.maildir / "cur" / f"{name}:2,")
+            except FileNotFoundError:
+                continue
+            record.delivered = True
+            fresh.append(record)
+        return fresh
 
     def list_events(self, *, unacked_only: bool = False) -> list[EventRecord]:
-        with self._lock:
-            self._sync_file_locked()
-            if unacked_only:
-                return [replace(e, data=dict(e.data)) for e in self._events if not e.acked]
-            return [replace(e, data=dict(e.data)) for e in self._events]
+        records = [r for sub, name in self._entries() if (r := self._load(sub, name))]
+        if unacked_only:
+            return [r for r in records if not r.acked]
+        return records
 
     def get(self, event_id: str) -> EventRecord:
-        with self._lock:
-            self._sync_file_locked()
-            found = self._by_id.get(event_id)
-            if found is None:
-                raise FileNotFoundError(f"Unknown inbox event: /mnt/inbox/{event_id}")
-            return replace(found, data=dict(found.data))
+        record = self._load(*self._find(event_id))
+        if record is None:
+            raise FileNotFoundError(f"Unknown inbox event: /mnt/inbox/{event_id}")
+        return record
 
     def ack(self, event_id: str) -> EventRecord:
-        with self._lock:
-            self._sync_file_locked()
-            found = self._by_id.get(event_id)
-            if found is None:
-                raise FileNotFoundError(f"Unknown inbox event: /mnt/inbox/{event_id}")
-            found.delivered = True
-            found.acked = True
-            return replace(found, data=dict(found.data))
+        # Retry once if a concurrent drain moved the file between find and rename.
+        for _ in range(2):
+            sub, name = self._find(event_id)
+            if "S" in name.partition(":2,")[2] or self._mark_seen(sub, name):
+                return self.get(event_id)
+        raise FileNotFoundError(f"Unknown inbox event: /mnt/inbox/{event_id}")
 
     def ack_all(self) -> int:
-        with self._lock:
-            self._sync_file_locked()
-            count = 0
-            for event in self._events:
-                if not event.acked:
-                    event.delivered = True
-                    event.acked = True
-                    count += 1
-            return count
+        return sum(self._mark_seen(sub, name) for sub, name in self._entries())
 
     def wait(self, timeout_s: int = DEFAULT_WAIT_TIMEOUT_S) -> list[EventRecord]:
         """Block until at least one undelivered event arrives, or until ``timeout_s``."""
@@ -586,12 +609,9 @@ class EventInbox:
         deadline = time.monotonic() + timeout_s
         with self._cond:
             while not self._closed:
-                self._sync_file_locked()
-                fresh = [e for e in self._events if not e.delivered]
+                fresh = self.drain_undelivered()
                 if fresh:
-                    for e in fresh:
-                        e.delivered = True
-                    return [replace(e, data=dict(e.data)) for e in fresh]
+                    return fresh
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     return []

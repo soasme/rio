@@ -216,6 +216,8 @@ def test_human_steer_cli_piggybacks_once_and_acks_via_vfs(
         assert "[rio inbox: 1 new event(s)]" in text1
         assert "Stop editing auth.py; fix parser.py" in text1
         assert text1.splitlines()[-1].startswith("[exit 0,")
+        (event,) = server.inbox.list_events()
+        eid = event.id
 
         # Subsequent call does NOT re-piggyback the already-delivered event,
         # while /mnt/inbox/unread still lists it until explicitly acked.
@@ -229,10 +231,10 @@ def test_human_steer_cli_piggybacks_once_and_acks_via_vfs(
                     "arguments": {
                         "code": (
                             'unread = open("/mnt/inbox/unread").read()\n'
-                            'assert "#0001" in unread\n'
-                            'detail = open("/mnt/inbox/0001").read()\n'
+                            f'assert "#{eid}" in unread\n'
+                            f'detail = open("/mnt/inbox/{eid}").read()\n'
                             'assert "sender: human" in detail\n'
-                            'with open("/mnt/inbox/0001/ack", "w") as f:\n'
+                            f'with open("/mnt/inbox/{eid}/ack", "w") as f:\n'
                             '    f.write("ok")\n'
                             'assert "(no unread events)" in open("/mnt/inbox/unread").read()\n'
                             'print("ACKED")\n'
@@ -338,7 +340,7 @@ def test_mcp_and_acp_steer_jsonrpc_methods(tmp_path: Path) -> None:
     finally:
         server.close()
 
-    # 2. ACP `rio/steer` request and `session/steer` notification write 0600 inbox.jsonl.
+    # 2. ACP `rio/steer` request and `session/steer` notification deliver 0600 Maildir messages.
     out: list[dict[str, Any]] = []
     acp_srv = acp.Server(out.append, runs_root=tmp_path / "acp_runs", rio_home=tmp_path / "home")
     try:
@@ -377,7 +379,7 @@ def test_mcp_and_acp_steer_jsonrpc_methods(tmp_path: Path) -> None:
         assert out[-1]["id"] == 3
         assert out[-1]["result"] == {"ok": True, "sessionId": sid}
 
-        # Notification variant produces no reply but still appends to inbox.jsonl.
+        # Notification variant produces no reply but still delivers to the Maildir.
         count_before = len(out)
         acp_srv.receive(
             json.dumps(
@@ -395,9 +397,12 @@ def test_mcp_and_acp_steer_jsonrpc_methods(tmp_path: Path) -> None:
         )
         assert len(out) == count_before
 
-        inbox_file = tmp_path / "acp_runs" / sid / "inbox.jsonl"
-        assert inbox_file.is_file()
-        assert (os.stat(inbox_file).st_mode & 0o777) == 0o600
+        maildir = tmp_path / "acp_runs" / sid / "inbox"
+        for sub in ("tmp", "new", "cur"):
+            assert (os.stat(maildir / sub).st_mode & 0o777) == 0o700
+        messages = list((maildir / "new").iterdir())
+        assert len(messages) == 2
+        assert all((os.stat(m).st_mode & 0o777) == 0o600 for m in messages)
         inbox = EventInbox(tmp_path / "acp_runs" / sid, tmp_path, register=False)
         items = inbox.list_events()
         assert [e.body for e in items] == ["switch to pytest", "also check edge case"]
@@ -420,3 +425,46 @@ def test_mcp_and_acp_steer_jsonrpc_methods(tmp_path: Path) -> None:
             send_steering(tmp_path / "acp_runs", "does-not-exist", "hi")
     finally:
         acp_srv.close()
+
+
+def test_new_inbox_on_same_run_dir_does_not_redeliver(tmp_path: Path) -> None:
+    """ACP reuses one run dir across turns; each turn opens a fresh inbox."""
+    run_dir = tmp_path / "runs" / "session"
+    first = EventInbox(run_dir, tmp_path)
+    send_steering(tmp_path / "runs", "session", "delivered once")
+    send_steering(tmp_path / "runs", "session", "acked once")
+    delivered = first.drain_undelivered()
+    assert [e.body for e in delivered] == ["delivered once", "acked once"]
+    first.ack(delivered[1].id)
+    first.close()
+
+    second = EventInbox(run_dir, tmp_path)
+    try:
+        assert second.drain_undelivered() == []
+        assert second.wait(1) == []
+        assert [(e.body, e.status_label()) for e in second.list_events()] == [
+            ("delivered once", "delivered"),
+            ("acked once", "acked"),
+        ]
+        assert [e.id for e in second.list_events()] == [e.id for e in delivered]
+        send_steering(tmp_path / "runs", "session", "new turn")
+        assert [e.body for e in second.drain_undelivered()] == ["new turn"]
+    finally:
+        second.close()
+
+
+def test_oversized_event_rejected_and_later_events_still_delivered(tmp_path: Path) -> None:
+    run_dir = tmp_path / "runs" / "big"
+    inbox = EventInbox(run_dir, tmp_path)
+    try:
+        with pytest.raises(ValueError, match="exceeds"):
+            send_steering(tmp_path / "runs", "big", "x", data={"blob": "y" * (3 * 1024 * 1024)})
+        send_steering(tmp_path / "runs", "big", "after the big one")
+        assert [e.body for e in inbox.drain_undelivered()] == ["after the big one"]
+        # Oversized MCP notification params are dropped; the capped body still arrives.
+        inbox.push_mcp_notification("ci", "custom/event", {"blob": "y" * (1024 * 1024)})
+        (event,) = inbox.drain_undelivered()
+        assert event.data == {"server": "ci", "method": "custom/event"}
+        assert event.body.startswith("custom/event: ")
+    finally:
+        inbox.close()

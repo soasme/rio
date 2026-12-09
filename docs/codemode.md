@@ -98,9 +98,9 @@ All `/` paths except `/dev/null`, `/cmd`, `/cmd/new`, `/cmd/<id>/ctl`, `/proc/<p
 
 ## Steering & Event Inbox Protocol (v1)
 
-Every running `rio mcp` server maintains a private `0600` append-only NDJSON file (`<run_dir>/inbox.jsonl`) and registers `<run_dir>/run.json` (`{run_id, pid, cwd, started_at}`, removed on close) so humans (`rio steer`), editors (ACP `rio/steer`), peer agents (`/mnt/inbox`), and external MCP servers (`McpClient` live notifications) all feed one ordered inbox.
+Every running `rio mcp` server reads a private Maildir (`<run_dir>/inbox/{tmp,new,cur}`, dirs `0700`, files `0600`) and registers `<run_dir>/run.json` (`{run_id, pid, cwd, started_at}`, removed on close) so humans (`rio steer`), editors (ACP `rio/steer`), peer agents (`/mnt/inbox`), and external MCP servers (`McpClient` live notifications) all feed one ordered inbox.
 
-Each line in `inbox.jsonl` follows the v1 schema:
+Each message file holds one JSON object in the v1 schema:
 
 ```json
 {
@@ -116,8 +116,8 @@ Each line in `inbox.jsonl` follows the v1 schema:
 ```
 
 - **Allowed enums**: `source` ∈ `{"human", "agent", "mcp", "system"}`; `kind` ∈ `{"steer", "notify", "mcp_notification"}`; `priority` ∈ `{"normal", "high", "interrupt"}`.
-- **Bounds & hygiene**: `run_id` must match `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$` (preventing path traversal); `body` is capped at 16,384 characters; stale `run.json` files from exited PIDs are ignored.
-- **Exactly-once piggybacking**: undelivered events (`unread`) are appended once to the next `python` tool result right above `[exit N, Ts]` and transition to `delivered`, remaining visible in `/mnt/inbox/unread` until explicitly acknowledged (`acked`) via `/mnt/inbox/<id>/ack`. Model-checked in `specs/inbox_events.py`.
+- **Bounds & hygiene**: `run_id` must match `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$` (preventing path traversal); `body` is capped at 16,384 characters and the whole message at 128 KiB (larger messages are rejected); stale `run.json` files from exited PIDs are ignored.
+- **Exactly-once piggybacking**: undelivered events (`unread`) are appended once to the next `python` tool result right above `[exit N, Ts]` and transition to `delivered` (moved to `cur/`), remaining visible in `/mnt/inbox/unread` until explicitly acknowledged (`acked`) via `/mnt/inbox/<id>/ack`. Model-checked in `specs/inbox_events.py`.
 
 Command jobs submitted to `/cmd` run asynchronously in their own process group on the `rio mcp` server with host secrets (`*KEY*`, `*SECRET*`, `*TOKEN*`) stripped by default (configurable in `~/.rio/config.json`). A job started in one `python` call can continue running across turns and be polled, awaited, or cancelled in later calls. When `rio mcp` closes, all remaining jobs are killed cleanly.
 
