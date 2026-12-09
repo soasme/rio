@@ -32,7 +32,7 @@ Paths are deduplicated by resolved path while preserving first-seen order. Untru
 | `events` | `EventBus` | Thread-safe inter-extension pub/sub: `events.on(channel, fn) -> unsubscribe` and `events.emit(channel, payload)`. |
 | `on` | `on(event, handler) -> Callable[[], None]` | Subscribes `handler(event, ctx)` in load + registration order. Returns an unsubscribe function. Unknown event names raise `ExtensionError`. |
 | `register_tool` | `register_tool(tool: ToolDefinition)` | Registers a callable tool. Cannot override `"python"` or a tool owned by another extension (same extension may re-register). |
-| `set_tool_exposure` | `set_tool_exposure(name, exposure)` | Dynamically changes a tool between `"codemode"`, `"direct"`, and `"hidden"`. |
+| `set_tool_exposure` | `set_tool_exposure(name, exposure)` | Changes a tool between `"codemode"`, `"direct"`, and `"hidden"`. Call it during setup: agent CLIs read the tool list once at launch (Claude Code's `--allowedTools` is fixed), so a change mid-session is not seen. |
 | `get_tools` | `get_tools() -> list[ToolInfo]` | Returns sorted metadata snapshots for all registered extension tools. |
 | `register_vfs` | `register_vfs(namespace, *, description, read, write=None)` | Mounts `/mnt/<namespace>/` in Small Python's `open()` and adds it to `/mnt/`. Cannot override reserved OAFS namespaces (`fs`, `dev`, `env`, `cmd`, `proc`, `net`, `srv`, `mnt`, `doc`, `mcp`, `skills`, `inbox`, `ext`) or another extension's mount. |
 | `register_mcp_server` | `register_mcp_server(name, config)` | Programmatically registers a stdio or Streamable HTTP `McpServerConfig` (or dict). Must specify exactly one of `command` or `url`. User `~/.rio/mcp.json` and ACP session servers take precedence on name collisions. |

@@ -37,7 +37,7 @@ flowchart LR
 | `rio.mcp_skills` | Local skill catalog (`skills/list`, `skills/get`, `resources/read`, `resources/directory/read`) and SHA-256 verification. |
 | `rio.acp` | Expose Rio over Agent Client Protocol v1 (`initialize`, `session/new`, `session/prompt`, `session/cancel`, streaming `tool_call` / `tool_call_update` and `agent_message_chunk`, per-session `mcpServers`). |
 | `rio.agents` | Build the headless command, lean system prompt, environment, desktop `PATH` fallback, and config files for each CLI. |
-| `rio.cli` | `rio run`, `rio mcp`, `rio acp`, `rio version`. |
+| `rio.cli` | `rio run`, `rio mcp`, `rio acp`, `rio ext`, `rio snapshot`, `rio steer`, `rio version`. |
 
 ## Per agent
 

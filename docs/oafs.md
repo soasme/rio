@@ -10,7 +10,7 @@ OAFS is not tied to any specific agent harness, language runtime, or vendor. Any
 2. **One capability primitive.** Agents interact with the host solely through `open(path, mode)` (`read`, `write`, `close`). Zero bespoke tool catalogs, zero custom host globals, and no standard library escape hatches (`os`, `subprocess`, `socket`).
 3. **Progressive disclosure by construction.** Prompts stay minimal. The agent reads `/` to discover namespaces, `/srv/oafs` for machine-readable capabilities, `/mnt/` for mounted services, and leaf files only on demand.
 4. **Harness-agnostic and portable.** Moving an agent between harnesses, models, or editors requires no prompt rewrite as long as the harness serves OAFS v1.
-5. **Fail-closed containment.** Read-only paths reject writes, traversal is rejected, secrets are scrubbed before entering `/env/` or `/cmd/`, and `/proc/` and `/net/` are strictly scoped to the session.
+5. **Fail-closed containment.** Read-only paths reject writes, traversal is rejected, secrets are scrubbed before entering `/env/` or `/cmd/`, and `/proc/` and `/net/` are strictly scoped to the session. OAFS policies (such as `/net/` host rules) bind only the paths they guard; a harness that offers `/cmd/` gives commands the host's own authority, so enforced isolation belongs to the OS (container, VM, sandbox).
 
 ## Namespace Layout (`/`)
 

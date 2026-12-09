@@ -82,7 +82,7 @@ Full site at [soasme.github.io/rio](https://soasme.github.io/rio/) and bundled i
 | [Settings](docs/settings.md) | `~/.rio/config.json`, `~/.rio/mcp.json`, `env_policy`, `net_policy`, hooks, and snapshots |
 | [Agent CLIs](docs/agents.md) | Claude Code, Codex, Gemini CLI, and Antigravity headless wiring |
 | [Architecture](docs/architecture.md) | Module boundaries, data flow, run directories, and safety model |
-| [Formal Verification](docs/verification.md) | 21 Temporal Typing (Tanny) models and Lean 4 behavior proofs |
+| [Formal Verification](docs/verification.md) | Temporal Typing (Tanny) models and Lean 4 behavior proofs |
 
 See [examples/extensions/](examples/extensions/) and [examples/sdk/](examples/sdk/) for runnable examples.
 
