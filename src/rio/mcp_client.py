@@ -299,7 +299,6 @@ class _Connection:
         self.process: subprocess.Popen[bytes] | None = None
         self.session_id: str | None = None
         self.bearer_token: str | None = None
-        self.authorized = False
         self.server_extensions: dict[str, Any] = {}
         if config.command:
             env = {**os.environ, **config.resolved_env()}
@@ -381,6 +380,8 @@ class _Connection:
                     continue
                 if "method" in msg and "id" not in msg:
                     self._dispatch_notification(msg)
+                elif "id" in msg and "method" in msg:
+                    self._answer_server_request(msg)
                 elif "id" in msg and "method" not in msg:
                     rid = msg["id"]
                     with self._pending_lock:
@@ -396,6 +397,25 @@ class _Connection:
                 self._stdio_eof = True
                 for ev, _ in self._pending.values():
                     ev.set()
+
+    def _answer_server_request(self, msg: dict[str, Any]) -> None:
+        """Reply to a server-to-client request so the server never waits forever."""
+        reply: dict[str, Any] = {"jsonrpc": "2.0", "id": msg["id"]}
+        if msg.get("method") == "ping":
+            reply["result"] = {}
+        else:
+            reply["error"] = {"code": -32601, "message": f"Method not found: {msg.get('method')}"}
+        with suppress(McpClientError):
+            self._send(reply, expect_reply=False)
+
+    @property
+    def dead(self) -> bool:
+        """Whether a stdio server exited or broke the protocol, so a reconnect is needed."""
+        if self.process is None:
+            return False
+        with self._pending_lock:
+            broken = self._stdio_eof or self._stdio_error is not None
+        return broken or self.process.poll() is not None
 
     def _notify(self, method: str, params: dict[str, Any] | None = None) -> None:
         msg: dict[str, Any] = {"jsonrpc": "2.0", "method": method}
@@ -502,8 +522,8 @@ class _Connection:
         assert self.config.url is not None
         status, resp_headers, body = self._post_http(payload)
         oauth = self.config.resolved_oauth()
-        if status == 401 and oauth is not None and not self.authorized:
-            self.authorized = True
+        if status == 401 and oauth is not None:
+            # Expired or missing token: fetch a fresh one and retry this request once.
             try:
                 self.bearer_token = client_credentials_token(
                     self.config.url, oauth, resp_headers.get("www-authenticate", "")
@@ -647,6 +667,10 @@ class McpClient:
             if self.closed:
                 raise McpClientError("MCP client is closed")
             existing = self.connections.get(name)
+            if existing is not None and existing.dead:
+                del self.connections[name]
+                existing.close()
+                existing = None
             if existing is not None:
                 return existing
             if name not in self.servers:

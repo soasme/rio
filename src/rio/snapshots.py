@@ -155,6 +155,8 @@ class SnapshotStore:
             **os.environ,
             "GIT_CONFIG_NOSYSTEM": "1",
             "GIT_CONFIG_GLOBAL": os.devnull,
+            # Workspace file names are data: never expand globs or :(magic) pathspecs.
+            "GIT_LITERAL_PATHSPECS": "1",
         }
         if not bare_init:
             env["GIT_DIR"] = str(self.repo_dir)

@@ -35,7 +35,9 @@ Allows Streamable HTTP MCP servers to authenticate headless without browser inte
    - **`private_key_jwt`** (RFC 7523): signed JWT assertion using RSA (`RS256`) or ECDSA (`ES256`, `ES384`, `ES512`) from `privateKeyFile`, optional `kid` from `keyId`.
    - **`client_secret_post`**: `client_id` and `client_secret` in form body.
    - **`client_secret_basic`**: HTTP Basic authentication header.
-6. Retries the original MCP request **at most once** with `Authorization: Bearer <token>`. A second `401` fails closed rather than looping (`specs/mcp_oauth.py`).
+6. Retries the original MCP request **at most once** with `Authorization: Bearer <token>`. A second `401` for the same request fails closed rather than looping (`specs/mcp_oauth.py`). A later `401` (for example after the token expires) fetches a fresh token the same way.
+
+A stdio server that exits or breaks the protocol is reconnected on the next call. Server-to-client `ping` gets `{}`; other server-to-client requests get `-32601`.
 
 ## Tasks (`ext-tasks`)
 

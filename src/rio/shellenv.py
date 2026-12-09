@@ -9,7 +9,7 @@ command output by default, while letting users customize rules in
 from __future__ import annotations
 
 import fnmatch
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
@@ -48,6 +48,19 @@ DEFAULT_ENV_EXCLUDES = (
     "REDIS_URL",
 )
 _ALWAYS_STRIP_ENV = frozenset({"RIO_MCP_SOCKET_TOKEN"})
+# Names the default secret patterns match by accident (*AUTH*, *PWD*) but which hold no secret.
+NOT_SECRET_ENV = frozenset(
+    {
+        "GIT_AUTHOR_NAME",
+        "GIT_AUTHOR_EMAIL",
+        "GIT_AUTHOR_DATE",
+        "GIT_COMMITTER_NAME",
+        "GIT_COMMITTER_EMAIL",
+        "GIT_COMMITTER_DATE",
+        "PWD",
+        "OLDPWD",
+    }
+)
 
 
 @dataclass
@@ -96,6 +109,11 @@ def load_env_policy(home: Path | None = None) -> EnvPolicy:
     return EnvPolicy.from_dict(section) if isinstance(section, dict) else EnvPolicy()
 
 
+def _matches(name: str, patterns: Sequence[str]) -> bool:
+    upper = name.upper()
+    return any(fnmatch.fnmatchcase(upper, pattern.upper()) for pattern in patterns)
+
+
 def filter_env(
     env: Mapping[str, str],
     policy: EnvPolicy | None = None,
@@ -109,15 +127,14 @@ def filter_env(
     else:
         out = dict(env)
 
-    excludes = list(DEFAULT_ENV_EXCLUDES) if active.drop_secrets else []
-    excludes.extend(active.exclude)
-    if excludes:
-        upper_excludes = [pattern.upper() for pattern in excludes]
+    if active.drop_secrets:
         out = {
             k: v
             for k, v in out.items()
-            if not any(fnmatch.fnmatchcase(k.upper(), pat) for pat in upper_excludes)
+            if k in NOT_SECRET_ENV or not _matches(k, DEFAULT_ENV_EXCLUDES)
         }
+    if active.exclude:
+        out = {k: v for k, v in out.items() if not _matches(k, active.exclude)}
 
     if active.include_only:
         upper_only = [pattern.upper() for pattern in active.include_only]
