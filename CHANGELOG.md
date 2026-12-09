@@ -1,3 +1,23 @@
+# 0.15.0
+
+* fix(evals): read run metrics from the XDG state dir ([#227](https://github.com/soasme/rio/pull/227))
+* docs: update examples and site content for the Plan 9 tree and XDG paths ([#226](https://github.com/soasme/rio/pull/226))
+* feat(config): follow XDG Base Directory layout ([#225](https://github.com/soasme/rio/pull/225))
+* refactor(oafs)!: align the tree with Plan 9 and Inferno, drop custom namespaces ([#224](https://github.com/soasme/rio/pull/224))
+* docs: state what net_policy covers, fix stale claims ([#214](https://github.com/soasme/rio/pull/214))
+* fix: codex MCP env, broker recursion, OAuth loopback aliases, exec decoding, duplicate extensions ([#223](https://github.com/soasme/rio/pull/223))
+* refactor(hooks): run shell hooks as the built-in shell_hooks extension ([#216](https://github.com/soasme/rio/pull/216))
+* fix(skills): per-skill limits, verbatim frontmatter, size checks, digest cache ([#213](https://github.com/soasme/rio/pull/213))
+* fix(mcp): discard the rest of an oversized stdin message ([#212](https://github.com/soasme/rio/pull/212))
+* refactor(snapshots): store snapshots as git refs, honour .gitignore, prune old ([#209](https://github.com/soasme/rio/pull/209))
+* fix(acp): session/close, idle eviction, boolean option gating, lock-based run liveness ([#211](https://github.com/soasme/rio/pull/211))
+* refactor(steer)!: one steering method per protocol ([#208](https://github.com/soasme/rio/pull/208))
+* refactor(inbox): store events in a Maildir under the run dir ([#207](https://github.com/soasme/rio/pull/207))
+* fix(mcp)!: client-only tasks, fail-fast polling, routing headers, call-scoped timeouts ([#218](https://github.com/soasme/rio/pull/218))
+* fix: ACP backpressure, safe launch-file staging, MCP HTTP sessions, version negotiation ([#206](https://github.com/soasme/rio/pull/206))
+* fix: literal snapshot pathspecs, OAuth re-auth, MCP reconnect, env filter false positives ([#205](https://github.com/soasme/rio/pull/205))
+* fix: bound blocking OAFS reads by timeout_s, honour MCP cancellation, terminate gracefully ([#204](https://github.com/soasme/rio/pull/204))
+
 # 0.14.0
 
 * fix(docs): wrap wide tables in scrollable container so they never overlap right TOC
