@@ -91,8 +91,10 @@ See [Extensions API (v1)](extensions.md) for the full Python API.
 ## `rio snapshot`
 
 Creates, lists, and restores git-safe out-of-repo workspace snapshots stored under
-`~/.rio/snapshots/`. Snapshots never modify the project's `.git/` directory and ignore
-`.git/`, `.venv/`, `node_modules/`, build caches, and files over 1 MiB.
+`~/.rio/snapshots/`. Snapshots never modify the project's `.git/` directory, skip files
+ignored by the workspace's `.gitignore` files, dependency and cache dirs such as `.venv/` and
+`node_modules/`, symlinks, and files over 1 MiB, and keep the
+newest 50 snapshots per workspace.
 
 ```text
 rio snapshot create [--cwd PATH] [--label TEXT]

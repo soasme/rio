@@ -1,7 +1,8 @@
 """Out-of-repo, git-safe workspace snapshots with conflict-checked rollback.
 
-Snapshots live in a bare git object store under ``~/.rio/snapshots/<hash>/``
-and never touch the project's ``.git/`` directory. Every git command runs with
+Snapshots live as refs in a bare git store under ``~/.rio/snapshots/<hash>/``
+and never touch the project's ``.git/`` directory. The workspace's ``.gitignore``
+files decide which files are captured. Every git command runs with
 ``core.fsmonitor=false``, ``core.hooksPath=/dev/null``, and isolated config so
 untrusted repository settings cannot execute code.
 """
@@ -9,17 +10,16 @@ untrusted repository settings cannot execute code.
 from __future__ import annotations
 
 import builtins
+import contextlib
 import hashlib
-import json
 import os
+import stat
 import subprocess
 import tempfile
 import uuid
-from collections.abc import Mapping
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
 
 from rio._util import (
     assert_no_symlink_escape,
@@ -28,24 +28,22 @@ from rio._util import (
     write_private_bytes,
 )
 
-IGNORED_DIRS = frozenset(
-    {
-        ".git",
-        ".venv",
-        "venv",
-        "node_modules",
-        "__pycache__",
-        ".mypy_cache",
-        ".pytest_cache",
-        ".ruff_cache",
-        ".obj",
-        ".worktrees",
-        ".tox",
-        "dist",
-        "build",
-    }
-)
 MAX_SNAPSHOT_FILE_BYTES = 1_048_576  # 1 MiB
+MAX_SNAPSHOTS = 50  # newest snapshots kept per workspace
+# git's well-known empty tree, used as the attribute source so no .gitattributes apply.
+EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+# Dependency and cache dirs excluded even without a .gitignore; they can hold 100k+ files.
+DEFAULT_EXCLUDES = (
+    ".venv",
+    "venv",
+    "node_modules",
+    "__pycache__",
+    ".mypy_cache",
+    ".pytest_cache",
+    ".ruff_cache",
+    ".tox",
+)
+_REF_PREFIX = "refs/rio/snapshots/"
 _GIT_SAFE_FLAGS = (
     "-c",
     "core.fsmonitor=false",
@@ -53,6 +51,10 @@ _GIT_SAFE_FLAGS = (
     "core.hooksPath=/dev/null",
     "-c",
     "core.autocrlf=false",
+    "-c",
+    "core.excludesFile=/dev/null",
+    "-c",
+    "gc.autoDetach=false",
 )
 
 
@@ -83,17 +85,6 @@ class SnapshotRecord:
     post_tree: str | None = None
     label: str = ""
 
-    @classmethod
-    def from_dict(cls, data: Mapping[str, Any]) -> SnapshotRecord:
-        return cls(
-            snapshot_id=str(data["snapshot_id"]),
-            tree=str(data["tree"]),
-            created_at=str(data["created_at"]),
-            cwd=str(data["cwd"]),
-            post_tree=data.get("post_tree"),
-            label=str(data.get("label", "")),
-        )
-
 
 @dataclass
 class RestoreResult:
@@ -102,6 +93,18 @@ class RestoreResult:
     snapshot_id: str
     restored: list[str] = field(default_factory=list)
     removed: list[str] = field(default_factory=list)
+
+
+@dataclass
+class _SnapshotRef:
+    """One ``refs/rio/snapshots/<id>`` ref as read by ``git for-each-ref``."""
+
+    snapshot_id: str
+    commit: str
+    parent: str
+    tree: str
+    author_date: str
+    label: str
 
 
 def load_snapshots_enabled(home: Path | None = None) -> bool:
@@ -114,42 +117,26 @@ def workspace_key(cwd: Path) -> str:
     return hashlib.sha256(str(cwd.resolve()).encode("utf-8")).hexdigest()[:16]
 
 
-def _eligible_files(cwd: Path) -> list[str]:
-    """Return sorted relative POSIX paths eligible for snapshotting."""
-    eligible: list[str] = []
-    for dirpath, dirnames, filenames in os.walk(cwd, followlinks=False):
-        current_dir = Path(dirpath)
-        dirnames[:] = [
-            d
-            for d in sorted(dirnames)
-            if d not in IGNORED_DIRS and not (current_dir / d).is_symlink()
-        ]
-        for filename in sorted(filenames):
-            full = current_dir / filename
-            if full.is_symlink():
-                continue
-            try:
-                stat = full.lstat()
-            except OSError:
-                continue
-            if not os.path.isfile(full) or stat.st_size > MAX_SNAPSHOT_FILE_BYTES:
-                continue
-            eligible.append(full.relative_to(cwd).as_posix())
-    return eligible
-
-
 class SnapshotStore:
-    """Out-of-repo bare-git snapshot store for one workspace directory."""
+    """Out-of-repo bare-git snapshot store for one workspace directory.
+
+    Each snapshot is a ref ``refs/rio/snapshots/<id>``. It points at a root commit of
+    the pre-run tree; ``finalize`` moves it to a child commit holding the post-run tree.
+    The commit subject is the label and the author date is the creation time.
+    """
 
     def __init__(self, cwd: Path, *, root: Path | None = None) -> None:
         self.cwd = cwd.resolve()
         base = (root or (Path.home() / ".rio" / "snapshots")).resolve()
         self.store_dir = base / workspace_key(self.cwd)
         self.repo_dir = self.store_dir / "repo.git"
-        self.meta_path = self.store_dir / "index.json"
 
     def _git_env(
-        self, index_file: Path | None = None, *, bare_init: bool = False
+        self,
+        index_file: Path | None = None,
+        *,
+        bare_init: bool = False,
+        author_date: str | None = None,
     ) -> dict[str, str]:
         env = {
             **os.environ,
@@ -157,6 +144,13 @@ class SnapshotStore:
             "GIT_CONFIG_GLOBAL": os.devnull,
             # Workspace file names are data: never expand globs or :(magic) pathspecs.
             "GIT_LITERAL_PATHSPECS": "1",
+            # Store bytes exactly: read .gitattributes from the empty tree, so no eol/text or
+            # filter attributes rewrite files (git >= 2.40; older git ignores this variable).
+            "GIT_ATTR_SOURCE": EMPTY_TREE,
+            "GIT_AUTHOR_NAME": "rio",
+            "GIT_AUTHOR_EMAIL": "rio@localhost",
+            "GIT_COMMITTER_NAME": "rio",
+            "GIT_COMMITTER_EMAIL": "rio@localhost",
         }
         if not bare_init:
             env["GIT_DIR"] = str(self.repo_dir)
@@ -166,6 +160,8 @@ class SnapshotStore:
             env.pop("GIT_WORK_TREE", None)
         if index_file is not None:
             env["GIT_INDEX_FILE"] = str(index_file)
+        if author_date is not None:
+            env["GIT_AUTHOR_DATE"] = author_date
         return env
 
     def _git(
@@ -175,12 +171,13 @@ class SnapshotStore:
         index_file: Path | None = None,
         input_bytes: bytes | None = None,
         bare_init: bool = False,
+        author_date: str | None = None,
     ) -> bytes:
         try:
             proc = subprocess.run(
                 ["git", *_GIT_SAFE_FLAGS, *args],
                 cwd=self.store_dir if bare_init else self.cwd,
-                env=self._git_env(index_file, bare_init=bare_init),
+                env=self._git_env(index_file, bare_init=bare_init, author_date=author_date),
                 input=input_bytes,
                 capture_output=True,
                 check=False,
@@ -196,14 +193,47 @@ class SnapshotStore:
         if not (self.repo_dir / "HEAD").is_file():
             ensure_private_dir(self.store_dir.parent)
             ensure_private_dir(self.store_dir)
-            self._git(["init", "--bare", "--quiet", str(self.repo_dir)], bare_init=True)
+            try:
+                self._git(["init", "--bare", "--quiet", str(self.repo_dir)], bare_init=True)
+            except SnapshotError:
+                # A concurrent store may have initialised the repo first.
+                if not (self.repo_dir / "HEAD").is_file():
+                    raise
             ensure_private_dir(self.repo_dir)
+
+    def _eligible_files(self, index_file: Path) -> builtins.list[str]:
+        """Workspace files not git-ignored or in ``DEFAULT_EXCLUDES``, minus symlinks and big files.
+
+        Git never lists ``.git`` itself, and lists nested repositories as ``dir/``.
+        """
+        raw = self._git(
+            [
+                "ls-files",
+                "-z",
+                "--others",
+                "--exclude-standard",
+                *(f"--exclude={d}/" for d in DEFAULT_EXCLUDES),
+            ],
+            index_file=index_file,
+        )
+        eligible: list[str] = []
+        for item in raw.split(b"\x00"):
+            if not item or item.endswith(b"/"):
+                continue
+            rel = item.decode("utf-8")
+            try:
+                st = (self.cwd / rel).lstat()
+            except OSError:
+                continue
+            if stat.S_ISREG(st.st_mode) and st.st_size <= MAX_SNAPSHOT_FILE_BYTES:
+                eligible.append(rel)
+        return eligible
 
     def _write_tree(self) -> str:
         self._ensure_repo()
-        files = _eligible_files(self.cwd)
         with tempfile.TemporaryDirectory(prefix="rio-snap-idx-") as tmp:
             index_file = Path(tmp) / "index"
+            files = self._eligible_files(index_file)
             if files:
                 payload = b"\x00".join(p.encode("utf-8") for p in files) + b"\x00"
                 self._git(
@@ -212,6 +242,11 @@ class SnapshotStore:
                     input_bytes=payload,
                 )
             return self._git(["write-tree"], index_file=index_file).decode("ascii").strip()
+
+    def _commit(self, tree: str, label: str, author_date: str, parent: str = "") -> str:
+        args = ["commit-tree", tree, *(["-p", parent] if parent else [])]
+        out = self._git(args, input_bytes=label.encode("utf-8"), author_date=author_date)
+        return out.decode("ascii").strip()
 
     def _ls_tree(self, tree: str) -> dict[str, tuple[str, str]]:
         """Return ``{rel_posix_path: (mode, blob_sha)}`` for ``tree``."""
@@ -226,60 +261,92 @@ class SnapshotStore:
                 entries[path_bytes.decode("utf-8")] = (parts[0], parts[2])
         return entries
 
-    def _load_records(self) -> builtins.list[SnapshotRecord]:
-        if not self.meta_path.is_file():
+    def _refs(self) -> builtins.list[_SnapshotRef]:
+        """Snapshot refs, oldest first (IDs start with a fixed-width timestamp)."""
+        if not (self.repo_dir / "HEAD").is_file():
             return []
-        try:
-            raw = json.loads(self.meta_path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return []
-        if not isinstance(raw, list):
-            return []
-        return [SnapshotRecord.from_dict(item) for item in raw if isinstance(item, dict)]
+        fmt = "%00".join(
+            [
+                "%(refname:lstrip=3)",
+                "%(objectname)",
+                "%(parent)",
+                "%(tree)",
+                "%(authordate:raw)",
+                "%(contents:subject)",
+            ]
+        )
+        raw = self._git(["for-each-ref", "--sort=refname", f"--format={fmt}", _REF_PREFIX])
+        return [
+            _SnapshotRef(*line.split("\x00")) for line in raw.decode("utf-8").split("\n") if line
+        ]
 
-    def _save_records(self, records: builtins.list[SnapshotRecord]) -> None:
-        ensure_private_dir(self.store_dir.parent)
-        ensure_private_dir(self.store_dir)
-        text = json.dumps([asdict(r) for r in records], indent=2) + "\n"
-        write_private_bytes(self.meta_path, text.encode("utf-8"), mode=0o600)
+    def _prune(self) -> None:
+        """Delete refs beyond the newest ``MAX_SNAPSHOTS`` and let git gc drop their objects."""
+        stale = self._refs()[:-MAX_SNAPSHOTS]
+        if not stale:
+            return
+        payload = "".join(f"delete {_REF_PREFIX}{r.snapshot_id} {r.commit}\n" for r in stale)
+        # Best effort: a concurrent pruner may already have deleted some of these refs.
+        with contextlib.suppress(SnapshotError):
+            self._git(["update-ref", "--stdin"], input_bytes=payload.encode("utf-8"))
+            self._git(["gc", "--auto", "--quiet"])
 
     def create(self, *, label: str = "") -> SnapshotRecord:
         """Capture current eligible workspace files as a new snapshot."""
         tree = self._write_tree()
         now = datetime.now(UTC)
-        snap_id = f"{now.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:6]}"
-        record = SnapshotRecord(
+        snap_id = f"{now.strftime('%Y%m%d-%H%M%S-%f')}-{uuid.uuid4().hex[:6]}"
+        label = " ".join(label.split())
+        commit = self._commit(tree, label, f"{int(now.timestamp())} +0000")
+        # Empty old value: fail rather than overwrite an existing ref.
+        self._git(["update-ref", _REF_PREFIX + snap_id, commit, ""])
+        self._prune()
+        return SnapshotRecord(
             snapshot_id=snap_id,
             tree=tree,
-            created_at=now.isoformat(),
+            created_at=now.replace(microsecond=0).isoformat(),
             label=label,
             cwd=str(self.cwd),
         )
-        records = self._load_records()
-        records.append(record)
-        self._save_records(records)
-        return record
 
-    def finalize(self, snapshot_id: str) -> SnapshotRecord:
+    def finalize(self, snapshot_id: str) -> None:
         """Record the post-run workspace tree so later rollbacks detect user edits."""
-        records = self._load_records()
-        for record in records:
-            if record.snapshot_id == snapshot_id:
-                record.post_tree = self._write_tree()
-                self._save_records(records)
-                return record
-        raise SnapshotError(f"Unknown snapshot: {snapshot_id}")
+        ref = next((r for r in self._refs() if r.snapshot_id == snapshot_id), None)
+        if ref is None:
+            raise SnapshotError(f"Unknown snapshot: {snapshot_id}")
+        pre = ref.parent or ref.commit
+        post = self._commit(self._write_tree(), ref.label, ref.author_date, parent=pre)
+        # Old value: fail if another writer moved the ref since we read it.
+        self._git(["update-ref", _REF_PREFIX + snapshot_id, post, ref.commit])
 
     def list(self) -> builtins.list[SnapshotRecord]:
         """List snapshots recorded for this workspace (oldest first)."""
-        return self._load_records()
+        refs = self._refs()
+        finalized = [r for r in refs if r.parent]
+        pre_trees: dict[str, str] = {}
+        if finalized:
+            query = "".join(f"{r.parent}^{{tree}}\n" for r in finalized)
+            out = self._git(
+                ["cat-file", "--batch-check=%(objectname)"], input_bytes=query.encode("ascii")
+            )
+            pre_trees = dict(
+                zip((r.parent for r in finalized), out.decode("ascii").split(), strict=True)
+            )
+        return [
+            SnapshotRecord(
+                snapshot_id=r.snapshot_id,
+                tree=pre_trees[r.parent] if r.parent else r.tree,
+                post_tree=r.tree if r.parent else None,
+                created_at=datetime.fromtimestamp(int(r.author_date.split()[0]), UTC).isoformat(),
+                label=r.label,
+                cwd=str(self.cwd),
+            )
+            for r in refs
+        ]
 
     def get(self, snapshot_id: str) -> SnapshotRecord | None:
         """Look up one snapshot by ID."""
-        for record in self._load_records():
-            if record.snapshot_id == snapshot_id:
-                return record
-        return None
+        return next((r for r in self.list() if r.snapshot_id == snapshot_id), None)
 
     def restore(self, snapshot_id: str, *, force: bool = False) -> RestoreResult:
         """Restore workspace files to ``snapshot_id`` with post-run conflict detection."""

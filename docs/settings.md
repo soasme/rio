@@ -88,7 +88,7 @@ Define user-owned lifecycle hooks under `"hooks"` in `~/.rio/config.json` (never
 
 Set `"snapshots": true` in `~/.rio/config.json` (or pass `--snapshot` to `rio run`) to automatically capture an out-of-repo git snapshot before every `rio run` or `rio acp` turn and record the post-turn baseline on completion.
 
-Snapshots live under `~/.rio/snapshots/<workspace-hash>/repo.git`, run git with `core.fsmonitor=false`, `core.hooksPath=/dev/null`, and isolated config (`GIT_CONFIG_NOSYSTEM=1`, `GIT_CONFIG_GLOBAL=/dev/null`), skip `.git/`, `.venv/`, `venv/`, `node_modules/`, `__pycache__/`, `.mypy_cache/`, `.pytest_cache/`, `.ruff_cache/`, `.obj/`, `.worktrees/`, `.tox/`, `dist/`, `build/`, symlinks, and files larger than 1 MiB, and refuse to overwrite post-run local edits during `rio snapshot restore` unless `--force` is passed.
+Snapshots live under `~/.rio/snapshots/<workspace-hash>/repo.git`, run git with `core.fsmonitor=false`, `core.hooksPath=/dev/null`, and isolated config (`GIT_CONFIG_NOSYSTEM=1`, `GIT_CONFIG_GLOBAL=/dev/null`), skip files ignored by the workspace's `.gitignore` files, `.venv/`, `venv/`, `node_modules/`, `__pycache__/`, `.mypy_cache/`, `.pytest_cache/`, `.ruff_cache/`, `.tox/`, `.git/`, nested git repositories, symlinks, and files larger than 1 MiB, keep the newest 50 snapshots per workspace, and refuse to overwrite post-run local edits during `rio snapshot restore` unless `--force` is passed.
 
 ## Extensions (`~/.rio/config.json` & `~/.rio/extensions/`)
 
@@ -149,7 +149,7 @@ Override the model dropdown options shown in `rio acp` for any agent CLI under `
 | `~/.rio/runs/<run_id>/inbox/` | `0700` dirs, `0600` files | Maildir steering and event inbox (Rio Event Protocol v1). |
 | `~/.rio/runs/<run_id>/run.json` | `0600` | Active run registration (`run_id`, `pid`, `cwd`, `started_at`); removed on close. |
 | `~/.rio/runs/<run_id>/entries.jsonl` | `0600` | Durable non-context entries written by extensions (`append_entry()`). |
-| `~/.rio/snapshots/<hash>/` | user | Out-of-repo bare git store (`repo.git`) and snapshot index (`index.json`). |
+| `~/.rio/snapshots/<hash>/` | user | Out-of-repo bare git store (`repo.git`); each snapshot is a ref under `refs/rio/snapshots/`. |
 
 ## OAuth Client Credentials
 

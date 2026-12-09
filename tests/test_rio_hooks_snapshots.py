@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 
-from rio import acp, mcp
+from rio import acp, mcp, snapshots
 from rio.agents import Launch, Run
 from rio.cli import app
 from rio.cmd import CmdManager
@@ -233,7 +233,8 @@ def test_snapshot_create_restore_ignores_large_and_ignored_files(tmp_path: Path)
     (work / "sub").mkdir()
     (work / "sub" / "b.txt").write_text("keep\n", encoding="utf-8")
 
-    # Ignored dir and >1 MiB file must be excluded from snapshot and untouched on restore.
+    # Git-ignored dir and >1 MiB file must be excluded from snapshot and untouched on restore.
+    (work / ".gitignore").write_text(".venv/\n", encoding="utf-8")
     venv_file = work / ".venv" / "marker.txt"
     venv_file.parent.mkdir()
     venv_file.write_text("venv-state", encoding="utf-8")
@@ -259,6 +260,83 @@ def test_snapshot_create_restore_ignores_large_and_ignored_files(tmp_path: Path)
     assert big_file.stat().st_size == MAX_SNAPSHOT_FILE_BYTES + 10
     assert set(res.restored) == {"a.txt", "sub/b.txt"}
     assert res.removed == ["extra.txt"]
+
+
+def test_concurrent_snapshot_stores_lose_no_records(tmp_path: Path) -> None:
+    work = tmp_path / "work"
+    work.mkdir()
+    (work / "a.txt").write_text("a\n", encoding="utf-8")
+    root = tmp_path / "snaps"
+    SnapshotStore(work, root=root).create(label="init")
+    barrier = threading.Barrier(8)
+    ids: list[str] = []
+
+    def worker() -> None:
+        store = SnapshotStore(work, root=root)
+        barrier.wait()
+        for _ in range(3):
+            rec = store.create(label="t")
+            store.finalize(rec.snapshot_id)
+            ids.append(rec.snapshot_id)
+
+    threads = [threading.Thread(target=worker) for _ in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    records = SnapshotStore(work, root=root).list()
+    assert len(ids) == 24
+    assert set(ids) <= {r.snapshot_id for r in records}
+    assert all(r.post_tree is not None for r in records if r.snapshot_id in ids)
+
+
+def test_snapshot_follows_workspace_gitignore(tmp_path: Path) -> None:
+    work = tmp_path / "work"
+    (work / "build").mkdir(parents=True)
+    (work / "logs").mkdir()
+    (work / ".gitignore").write_text("*.log\n", encoding="utf-8")
+    (work / "logs" / ".gitignore").write_text("secret.txt\n", encoding="utf-8")
+    (work / "build" / "gen.py").write_text("v1\n", encoding="utf-8")
+    (work / "debug.log").write_text("log1\n", encoding="utf-8")
+    (work / "logs" / "secret.txt").write_text("s1\n", encoding="utf-8")
+
+    store = SnapshotStore(work, root=tmp_path / "snaps")
+    rec = store.create()
+    (work / "build" / "gen.py").write_text("v2\n", encoding="utf-8")
+    (work / "debug.log").write_text("log2\n", encoding="utf-8")
+    (work / "logs" / "secret.txt").write_text("s2\n", encoding="utf-8")
+    store.finalize(rec.snapshot_id)
+
+    res = store.restore(rec.snapshot_id)
+    assert res.restored == ["build/gen.py"]
+    assert (work / "build" / "gen.py").read_text(encoding="utf-8") == "v1\n"
+    assert (work / "debug.log").read_text(encoding="utf-8") == "log2\n"
+    assert (work / "logs" / "secret.txt").read_text(encoding="utf-8") == "s2\n"
+
+
+def test_snapshot_skips_dependency_dirs_without_gitignore(tmp_path: Path) -> None:
+    work = tmp_path / "work"
+    (work / "node_modules").mkdir(parents=True)
+    (work / ".venv").mkdir()
+    (work / "node_modules" / "x.js").write_text("x\n", encoding="utf-8")
+    (work / ".venv" / "y").write_text("y\n", encoding="utf-8")
+    (work / "app.py").write_text("a\n", encoding="utf-8")
+    store = SnapshotStore(work, root=tmp_path / "snaps")
+    rec = store.create()
+    assert sorted(store._ls_tree(rec.tree)) == ["app.py"]
+
+
+def test_snapshot_prune_keeps_newest(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(snapshots, "MAX_SNAPSHOTS", 3)
+    work = tmp_path / "work"
+    work.mkdir()
+    store = SnapshotStore(work, root=tmp_path / "snaps")
+    ids: list[str] = []
+    for i in range(5):
+        (work / "f.txt").write_text(f"{i}\n", encoding="utf-8")
+        ids.append(store.create(label=str(i)).snapshot_id)
+    assert [r.snapshot_id for r in store.list()] == ids[-3:]
+    assert store.get(ids[0]) is None
 
 
 def test_snapshot_restore_detects_post_run_conflicts_and_allows_force(tmp_path: Path) -> None:
@@ -394,3 +472,16 @@ def test_snapshot_cli_create_list_restore_and_acp_config(
     assert (work / "note.txt").read_text(encoding="utf-8") == "acp-edited\n"
     store.restore(snaps[-1].snapshot_id)
     assert (work / "note.txt").read_text(encoding="utf-8") == "before\n"
+
+
+def test_snapshot_restores_bytes_exactly_despite_gitattributes(tmp_path: Path) -> None:
+    work = tmp_path / "work"
+    work.mkdir()
+    (work / ".gitattributes").write_text("* text=auto\n")
+    (work / "a.txt").write_bytes(b"one\r\ntwo\r\n")
+    store = SnapshotStore(work, root=tmp_path / "snaps")
+    rec = store.create(label="crlf")
+    (work / "a.txt").write_bytes(b"changed\n")
+    store.finalize(rec.snapshot_id)
+    store.restore(rec.snapshot_id)
+    assert (work / "a.txt").read_bytes() == b"one\r\ntwo\r\n"
