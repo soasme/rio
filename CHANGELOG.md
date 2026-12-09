@@ -1,3 +1,7 @@
+# 0.13.1
+
+* fix(evals): include docs/ in eval Docker build context for wheel force-include
+
 # 0.13.0
 
 * chore(verify): tighten models, formal specs, static analysis, invariants, and unified make check gate
