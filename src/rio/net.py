@@ -43,7 +43,8 @@ MAX_NET_WRITE_BYTES = 1024 * 1024  # 1 MiB
 DEFAULT_NET_TIMEOUT_S = 15.0
 MIN_NET_TIMEOUT_S = 0.1
 MAX_NET_TIMEOUT_S = 60.0
-_METADATA_HOSTS = frozenset({"169.254.169.254", "metadata.google.internal"})
+# fd00:ec2::254 is AWS IMDS over IPv6 (unique-local, so not caught by is_link_local).
+_METADATA_HOSTS = frozenset({"169.254.169.254", "fd00:ec2::254", "metadata.google.internal"})
 _LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 
 
@@ -112,7 +113,7 @@ def _is_metadata_target(host: str) -> bool:
         addr = ipaddress.ip_address(low)
     except ValueError:
         return False
-    return addr.is_link_local
+    return addr.is_link_local or str(addr) in _METADATA_HOSTS
 
 
 def _is_loopback_host(host: str) -> bool:

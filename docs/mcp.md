@@ -33,11 +33,11 @@ Allows Streamable HTTP MCP servers to authenticate headless without browser inte
 1. On HTTP `401` with `oauth` configured, Rio parses the `WWW-Authenticate: Bearer ...` challenge.
 2. Fetches **RFC 9728** Protected Resource Metadata (`resource_metadata` hint, path-scoped well-known URI, or root `/.well-known/oauth-protected-resource`) and verifies that `resource` matches the server URL.
 3. Fetches **RFC 8414** or **OpenID Connect** Authorization Server Metadata and verifies that `issuer` matches.
-4. Enforces `https://` for all discovery and token URLs (loopback `localhost`, `127.0.0.1`, `::1` allowed for local testing).
+4. Enforces `https://` for all discovery and token URLs. Plain `http://` loopback is allowed only when the MCP server itself is on loopback (local testing); a remote server can never point discovery or token URLs at loopback or unspecified hosts (`127.0.0.0/8`, `::1`, `0.0.0.0`, `*.localhost`, IPv4-mapped and integer forms).
 5. Requests a token with `grant_type=client_credentials` and RFC 8707 `resource`, authenticating via:
    - **`private_key_jwt`** (RFC 7523): signed JWT assertion using RSA (`RS256`) or ECDSA (`ES256`, `ES384`, `ES512`) from `privateKeyFile`, optional `kid` from `keyId`.
-   - **`client_secret_post`**: `client_id` and `client_secret` in form body.
-   - **`client_secret_basic`**: HTTP Basic authentication header.
+   - **`client_secret_basic`**: HTTP Basic authentication header (preferred, RFC 6749 2.3.1).
+   - **`client_secret_post`**: `client_id` and `client_secret` in form body, only when Basic is not offered.
 6. Retries the original MCP request **at most once** with `Authorization: Bearer <token>`. A second `401` for the same request fails closed rather than looping (`specs/mcp_oauth.py`). A later `401` (for example after the token expires) fetches a fresh token the same way.
 
 A stdio server that exits or breaks the protocol is reconnected on the next call. Server-to-client `ping` gets `{}`; other server-to-client requests get `-32601`.

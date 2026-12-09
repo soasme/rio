@@ -18,7 +18,7 @@ Rio discovers extensions in deterministic order strictly from user-owned sources
 2. Paths listed under `"extensions": [...]` in `~/.rio/config.json`.
 3. Explicit `-e` / `--extension PATH` CLI flags (repeatable on `rio run`, `rio mcp`, `rio acp`, `rio ext`).
 
-Paths are deduplicated by resolved path while preserving first-seen order. Untrusted repository paths (such as `<cwd>/.rio/extensions/`) are **never** auto-loaded.
+Paths are deduplicated by resolved path while preserving first-seen order. Untrusted repository paths (such as `<cwd>/.rio/extensions/`) are **never** auto-loaded. Two extensions with the same name fail to load (`Extension 'foo' is already loaded`) instead of silently replacing each other's tools, mounts, servers, or commands.
 
 > [!IMPORTANT]
 > Do not spawn long-lived subprocesses, sockets, or background threads inside `setup(rio)`. Some commands (such as `rio ext list`) load extensions without starting a session. Start session resources in `session_start` and release them in an idempotent `session_shutdown` handler.

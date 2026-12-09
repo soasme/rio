@@ -166,7 +166,7 @@ class McpSocketBroker:
                             break
                         raw += chunk
                     msg = json.loads(raw.decode("utf-8"))
-                except (OSError, UnicodeDecodeError, ValueError):
+                except (OSError, UnicodeDecodeError, ValueError, RecursionError):
                     msg = None
                 reply = self._handle_request(msg)
                 with contextlib.suppress(OSError):
