@@ -30,7 +30,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from rio._util import ensure_private_dir, kill_process_group, stage_launch_files
+from rio._util import ensure_private_dir, stage_launch_files, terminate_process_group
 from rio.acp_broker import McpSocketBroker as _McpSocketBroker
 from rio.agents import (
     AGENT_SPECS,
@@ -238,7 +238,7 @@ class _ProcessHandle:
         with self._lock:
             self._proc = proc
             if self._cancelled:
-                kill_process_group(proc)
+                terminate_process_group(proc)
                 return False
             return True
 
@@ -246,7 +246,7 @@ class _ProcessHandle:
         with self._lock:
             self._cancelled = True
             if self._proc is not None and self._proc.poll() is None:
-                kill_process_group(self._proc)
+                terminate_process_group(self._proc)
 
     @property
     def cancelled(self) -> bool:

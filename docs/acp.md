@@ -55,7 +55,7 @@ Pass `-m MODEL` in `args` to select a specific model for the underlying agent CL
 | `session/set_config_option` | Request | Updates `agent`, `model`, `thought_level`, `snapshots`, or `ext:<flag>` on an open session (`-32602` on invalid `configId` or unsupported value), emits `config_option_update` (and `current_mode_update` when switching `agent`), and returns `{"configOptions": [...]}`. |
 | `session/set_mode` | Request | Switches the active agent CLI (`claude`, `codex`, `gemini`, `agy`), cascades incompatible model/thinking values to `default`, and emits `current_mode_update` + `config_option_update`. |
 | `session/prompt` | Request | Validates `sessionId` and content blocks (`text`, `resource_link`, text `resource`). Rejects concurrent prompts on the same session (`-32000`). Runs the agent CLI with `rio mcp`, streams `session/update` notifications (`tool_call`, `tool_call_update`, and `agent_message_chunk`), and returns `{"stopReason": "end_turn"}` or `{"stopReason": "cancelled"}`. |
-| `session/cancel` | Notification | Cancels the active prompt by terminating its subprocess group cleanly. |
+| `session/cancel` | Notification | Cancels the active prompt: sends `SIGTERM` to its subprocess group so `rio mcp` can stop `/cmd/` jobs, sockets, and external MCP servers, then `SIGKILL` after 5 seconds. |
 | `rio/steer`, `session/steer` | Request or Notification | Appends a human or peer steering message (`sessionId`, `body`/`message`, optional `sender`/`source`/`priority`) to the session's `0600` `inbox.jsonl` so the running agent picks it up on its next tool result or `/mnt/inbox/wait` without cancelling the turn. |
 
 ## Session Config Options (`agent`, `model`, `thought_level`, `snapshots`, `ext:*`)

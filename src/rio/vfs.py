@@ -34,6 +34,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from rio._util import CallScope
 from rio.cmd import (
     MAX_CMD_OUTPUT_BYTES,
     PLAN9_STATES,
@@ -43,6 +44,7 @@ from rio.cmd import (
 from rio.inbox import (
     DEFAULT_WAIT_TIMEOUT_S,
     EventInbox,
+    EventRecord,
     parse_steer_params,
 )
 from rio.mcp_client import McpClient, McpClientError
@@ -226,8 +228,11 @@ class RioVfs:
                 lines.append(f"/mnt/{mount.namespace}/{' ' * pad}{mount.description}\n")
         return "".join(lines)
 
-    def read(self, path: str) -> str:
-        """Handle read-only ``open('/...', 'r').read()`` for Plan 9 OAFS v1."""
+    def read(self, path: str, scope: CallScope | None = None) -> str:
+        """Handle read-only ``open('/...', 'r').read()`` for Plan 9 OAFS v1.
+
+        Blocking reads (``wait``, ``listen``, ``data``) end at ``scope``'s deadline or cancel.
+        """
         parts, trailing_slash = _split_oafs_path(path)
         if not parts:
             return self._root_index()
@@ -239,20 +244,22 @@ class RioVfs:
         if namespace == "env":
             return self._read_env(rest)
         if namespace == "cmd":
-            return self._read_cmd(rest)
+            return self._read_cmd(rest, scope)
         if namespace == "proc":
-            return self._read_proc(rest)
+            return self._read_proc(rest, scope)
         if namespace == "net":
-            return self._read_net(rest)
+            return self._read_net(rest, scope)
         if namespace == "srv":
             return self._read_srv(rest)
         if namespace == "doc":
             return self._read_docs(rest)
         if namespace == "mnt":
-            return self._read_mnt(rest, trailing_slash=trailing_slash, path=path)
+            return self._read_mnt(rest, trailing_slash=trailing_slash, path=path, scope=scope)
         raise FileNotFoundError(f"No such virtual path: {path}")
 
-    def _read_mnt(self, rest: list[str], *, trailing_slash: bool, path: str) -> str:
+    def _read_mnt(
+        self, rest: list[str], *, trailing_slash: bool, path: str, scope: CallScope | None
+    ) -> str:
         if not rest:
             return self._read_mnt_index()
         mount, sub = rest[0], rest[1:]
@@ -261,7 +268,7 @@ class RioVfs:
         if mount == "skills":
             return self._read_skills(sub, trailing_slash=trailing_slash)
         if mount == "inbox":
-            return self._read_inbox(sub)
+            return self._read_inbox(sub, scope)
         if mount == "ext":
             return self._read_ext(sub)
         if self.extensions is not None and self.ext_ctx is not None:
@@ -270,7 +277,7 @@ class RioVfs:
                 return provider.read(sub, trailing_slash, self.ext_ctx)
         raise FileNotFoundError(f"No such mount path: {path}")
 
-    def exec_write(self, path: str, payload: str) -> str:
+    def exec_write(self, path: str, payload: str, scope: CallScope | None = None) -> str:
         """Handle writes to writable OAFS command, proc, net, dev, and mounted endpoints."""
         parts, trailing_slash = _split_oafs_path(path)
         if parts == ["cmd"] or (parts == ["cmd", "new"] and not trailing_slash):
@@ -283,7 +290,7 @@ class RioVfs:
             if namespace == "cmd":
                 return self._write_cmd(rest, payload, path)
             if namespace == "proc":
-                return self._write_proc(rest, payload, path)
+                return self._write_proc(rest, payload, path, scope)
             if namespace == "net":
                 return self._write_net(rest, payload, path)
             if namespace == "mnt" and rest:
@@ -291,7 +298,7 @@ class RioVfs:
                 if mount == "mcp":
                     return self._write_mcp(sub, payload, path)
                 if mount == "inbox":
-                    return self._write_inbox(sub, payload)
+                    return self._write_inbox(sub, payload, scope)
                 if mount == "ext" and len(sub) == 1:
                     return self._write_ext(sub[0], payload)
                 if self.extensions is not None and self.ext_ctx is not None:
@@ -421,7 +428,7 @@ class RioVfs:
             raise FileNotFoundError(f"No such process: /proc/{raw}")
         return pid
 
-    def _read_proc(self, rest: list[str]) -> str:
+    def _read_proc(self, rest: list[str], scope: CallScope | None = None) -> str:
         if not rest:
             procs = self.cmd_manager.proc_list()
             if not procs:
@@ -448,19 +455,21 @@ class RioVfs:
             if sub == "output":
                 return self.cmd_manager.proc_output(pid)
             if sub == "wait":
-                return self.cmd_manager.proc_wait(pid)
+                return self.cmd_manager.proc_wait(pid, scope)
             if sub == "note":
                 return self.cmd_manager.proc_notes(pid)
             if sub in ("ctl", "notepg"):
                 raise PermissionError(f"Virtual file is write-only: /proc/{pid}/{sub}")
         raise FileNotFoundError(f"No such proc path: /proc/{'/'.join(rest)}")
 
-    def _write_proc(self, rest: list[str], payload: str, path: str) -> str:
+    def _write_proc(
+        self, rest: list[str], payload: str, path: str, scope: CallScope | None = None
+    ) -> str:
         if len(rest) == 2:
             pid = self._parse_pid(rest[0])
             sub = rest[1]
             if sub == "ctl":
-                return self.cmd_manager.proc_ctl(pid, payload)
+                return self.cmd_manager.proc_ctl(pid, payload, scope)
             if sub == "note":
                 return self.cmd_manager.proc_note(pid, payload, group=False)
             if sub == "notepg":
@@ -473,7 +482,7 @@ class RioVfs:
             return proto
         raise FileNotFoundError(f"Unknown net protocol: /net/{raw}")
 
-    def _read_net(self, rest: list[str]) -> str:
+    def _read_net(self, rest: list[str], scope: CallScope | None = None) -> str:
         if not rest:
             rows: list[str] = []
             for proto in NET_PROTOS:
@@ -511,9 +520,9 @@ class RioVfs:
             if sub == "remote":
                 return self.net_manager.remote(proto, conn_id)
             if sub == "data":
-                return self.net_manager.read_data(proto, conn_id)
+                return self.net_manager.read_data(proto, conn_id, _max_wait(scope, _net_path(rest)))
             if sub == "listen":
-                return self.net_manager.listen(proto, conn_id)
+                return self.net_manager.listen(proto, conn_id, _max_wait(scope, _net_path(rest)))
             if sub == "ctl":
                 raise PermissionError(f"Virtual file is write-only: /net/{proto}/{conn_id}/ctl")
         raise FileNotFoundError(f"No such net path: /net/{'/'.join(rest)}")
@@ -627,7 +636,7 @@ class RioVfs:
             raise OSError("Event inbox is not enabled for this runtime")
         return self.inbox
 
-    def _read_inbox(self, rest: list[str]) -> str:
+    def _read_inbox(self, rest: list[str], scope: CallScope | None = None) -> str:
         inbox = self._require_inbox()
         if not rest:
             events = inbox.list_events()
@@ -649,7 +658,7 @@ class RioVfs:
                 lines.append(f"{p.run_id}{tag}\tpid={p.pid}\t{p.cwd}")
             return "\n".join(lines) + "\n"
         if rest == ["wait"]:
-            arrived = inbox.wait(DEFAULT_WAIT_TIMEOUT_S)
+            arrived = self._inbox_wait(inbox, DEFAULT_WAIT_TIMEOUT_S, scope)
             if not arrived:
                 return "(timeout: no new events)\n"
             return "\n".join(e.summary_line() for e in arrived) + "\n"
@@ -668,7 +677,16 @@ class RioVfs:
             )
         raise FileNotFoundError(f"No such inbox path: /mnt/inbox/{'/'.join(rest)}")
 
-    def _write_inbox(self, rest: list[str], payload: str) -> str:
+    def _inbox_wait(
+        self, inbox: EventInbox, timeout_s: int, scope: CallScope | None
+    ) -> list[EventRecord]:
+        if scope is not None:
+            timeout_s = min(timeout_s, int(scope.check("/mnt/inbox/wait")))
+            if timeout_s < 1:
+                return []
+        return inbox.wait(timeout_s)
+
+    def _write_inbox(self, rest: list[str], payload: str, scope: CallScope | None = None) -> str:
         inbox = self._require_inbox()
         if not rest or rest == ["send"]:
             args = parse_call_args(payload)
@@ -696,7 +714,7 @@ class RioVfs:
                     if not isinstance(raw_timeout, int) or isinstance(raw_timeout, bool):
                         raise ValueError("timeout_s must be an integer")
                     timeout_s = raw_timeout
-            arrived = inbox.wait(timeout_s)
+            arrived = self._inbox_wait(inbox, timeout_s, scope)
             if not arrived:
                 return "(timeout: no new events)\n"
             return "\n".join(e.summary_line() for e in arrived) + "\n"
@@ -735,7 +753,7 @@ class RioVfs:
             return f"unsubscribed {server.strip()} {uri.strip()}\n"
         raise PermissionError(f"Inbox path is read-only: /mnt/inbox/{'/'.join(rest)}")
 
-    def _read_cmd(self, rest: list[str]) -> str:
+    def _read_cmd(self, rest: list[str], scope: CallScope | None = None) -> str:
         if not rest:
             jobs = self.cmd_manager.list_jobs()
             if not jobs:
@@ -752,7 +770,7 @@ class RioVfs:
             if sub == "output":
                 return self.cmd_manager.output(job_id)
             if sub == "wait":
-                return self.cmd_manager.wait(job_id)
+                return self.cmd_manager.wait(job_id, scope)
         raise FileNotFoundError(f"No such command path: /cmd/{'/'.join(rest)}")
 
     def _read_fs(self, rest: list[str]) -> str:
@@ -864,6 +882,14 @@ class RioVfs:
             return self.mcp_client.read_skill(source, uri)
         except McpClientError as exc:
             raise OSError(str(exc)) from None
+
+
+def _net_path(rest: list[str]) -> str:
+    return "/net/" + "/".join(rest)
+
+
+def _max_wait(scope: CallScope | None, what: str) -> float | None:
+    return None if scope is None else scope.check(what)
 
 
 def _format_dir_resources(resources: list[dict[str, Any]]) -> str:

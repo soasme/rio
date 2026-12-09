@@ -47,7 +47,7 @@ Enables server-directed asynchronous task handles for long-running `tools/call` 
 - **Server methods**:
   - `tools/call` (task-augmented): returns `{"resultType": "task", "taskId": ..., "status": "working", "createdAt": ..., "lastUpdatedAt": ..., "ttlMs": ..., "pollIntervalMs": ...}` immediately while Small Python executes in a background thread.
   - `tasks/get`: returns `{"resultType": "complete", ...DetailedTask}` including `result` when `completed` or `error` when `failed`. Unknown `taskId` returns `-32602`.
-  - `tasks/cancel`: cooperatively cancels a working task and transitions it to `cancelled`; terminal states (`completed`, `failed`, `cancelled`) remain immutable.
+  - `tasks/cancel`: stops a working task's Python call and transitions it to `cancelled`; terminal states (`completed`, `failed`, `cancelled`) remain immutable.
   - `tasks/update`: rejects requests when a task is not in `input_required` (`-32602`).
 - **Client support**: `McpClient` advertises `io.modelcontextprotocol/tasks` on `initialize` and per-request `_meta`. When a remote server returns `resultType: "task"`, calling `/mnt/mcp/<server>/<tool>` automatically polls `tasks/get` (honoring `pollIntervalMs`) until completion, failure, or cancellation. `task_get()` and `task_cancel()` are also exposed on `McpClient`.
 

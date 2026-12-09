@@ -18,6 +18,7 @@ metadata link-local addresses are blocked by default.
 
 from __future__ import annotations
 
+import codecs
 import fnmatch
 import ipaddress
 import select
@@ -189,10 +190,16 @@ def _fmt_sockaddr(addr: tuple[object, ...] | None) -> str:
     return f"{host}!{port}"
 
 
+def _bounded(timeout_s: float, max_wait_s: float | None) -> float:
+    return timeout_s if max_wait_s is None else max(0.001, min(timeout_s, max_wait_s))
+
+
 class _NetConn:
     def __init__(self, proto: NetProto, conn_id: str) -> None:
         self.info = NetConnInfo(proto=proto, conn_id=conn_id)
         self.sock: socket.socket | None = None
+        # Streams keep a decoder so a UTF-8 character split across reads is not mangled.
+        self.decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
 
     def close_sock(self) -> None:
         if self.sock is not None:
@@ -456,7 +463,7 @@ class NetManager:
             conn.info.state = "Announced"
             conn.info.local = _fmt_sockaddr(bound.getsockname())
 
-    def listen(self, proto: NetProto, conn_id: str) -> str:
+    def listen(self, proto: NetProto, conn_id: str, max_wait_s: float | None = None) -> str:
         """Plan 9 ``/net/tcp/<id>/listen``: accept one incoming connection and return its id."""
         if proto != "tcp":
             raise PermissionError(f"listen is only supported on tcp connections (got {proto})")
@@ -466,7 +473,7 @@ class NetManager:
                 raise OSError(f"Connection {conn_id} is not announced for listening")
             listener = conn.sock
             timeout_s = conn.info.timeout_s
-        listener.settimeout(timeout_s)
+        listener.settimeout(_bounded(timeout_s, max_wait_s))
         accepted, peer = listener.accept()
         with self._lock:
             if self._closed or self._active_count_locked() >= MAX_NET_CONNS:
@@ -504,7 +511,7 @@ class NetManager:
             sent = len(raw)
         return f"{sent}\n"
 
-    def read_data(self, proto: NetProto, conn_id: str) -> str:
+    def read_data(self, proto: NetProto, conn_id: str, max_wait_s: float | None = None) -> str:
         """Read available UTF-8 bytes (up to 1 MiB) from a connected or bound socket."""
         conn = self._get(proto, conn_id)
         with self._lock:
@@ -513,8 +520,9 @@ class NetManager:
             timeout_s = conn.info.timeout_s
         if sock is None or state not in ("Established", "Announced"):
             raise OSError(f"Connection {conn_id} is not open for data (state: {state})")
+        wait_s = _bounded(timeout_s, max_wait_s)
         if proto == "udp":
-            sock.settimeout(timeout_s)
+            sock.settimeout(wait_s)
             data, peer = sock.recvfrom(min(65536, MAX_NET_READ_BYTES))
             if state == "Announced" and peer:
                 with self._lock:
@@ -522,10 +530,10 @@ class NetManager:
             return data.decode("utf-8", errors="replace")
         if state != "Established":
             raise OSError(f"TCP/TLS connection {conn_id} is not established (state: {state})")
-        sock.settimeout(timeout_s)
+        sock.settimeout(wait_s)
         first = sock.recv(min(65536, MAX_NET_READ_BYTES))
         if not first:
-            return ""
+            return conn.decoder.decode(b"", final=True)
         chunks = [first]
         total = len(first)
         while total < MAX_NET_READ_BYTES:
@@ -542,7 +550,7 @@ class NetManager:
             chunks.append(more)
             total += len(more)
         sock.settimeout(timeout_s)
-        return b"".join(chunks).decode("utf-8", errors="replace")
+        return conn.decoder.decode(b"".join(chunks))
 
     def close(self) -> None:
         """Close all open sockets and reject new allocations."""

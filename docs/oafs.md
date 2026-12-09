@@ -33,7 +33,7 @@ OAFS is not tied to any specific agent harness, language runtime, or vendor. Any
 └── tmp/                Per-call ephemeral scratch directory
 ```
 
-Workspace files inside `cwd` are accessed directly via relative `open("path", mode)` calls.
+Workspace files inside `cwd` are accessed directly via relative `open("path", mode)` calls. Absolute paths under `cwd` always reach the workspace, even when `cwd` itself sits under an OAFS root (for example WSL's `/mnt/c/...`).
 
 ## Path Rules & I/O Semantics
 
@@ -43,6 +43,7 @@ Workspace files inside `cwd` are accessed directly via relative `open("path", mo
 - Implementations MUST reject paths containing NUL bytes (`\x00`), empty interior segments (`//`), `.`, or `..` with `PermissionError`.
 - Paths escaping the workspace or referencing symlinks outside `cwd` MUST raise `PermissionError`.
 - Trailing `/` MAY be used on directory paths; implementations MUST treat `/dev` and `/dev/` identically for reads.
+- Blocking reads (`wait`, `listen`, `data`) MUST end by the calling runtime's deadline or cancellation with `TimeoutError`; the underlying job or connection stays open.
 
 ### Open Modes
 
