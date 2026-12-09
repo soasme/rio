@@ -285,6 +285,12 @@ SYSTEM_BIN_DIRS: tuple[Path, ...] = (
 )
 
 
+def _node_version(path: Path) -> tuple[int, ...]:
+    """``v20.11.0`` -> ``(20, 11, 0)``; unparsable names sort first."""
+    parts = path.name.removeprefix("v").split(".")
+    return tuple(int(x) for x in parts) if all(x.isdigit() for x in parts) else ()
+
+
 def _user_bin_dirs(home: Path) -> list[Path]:
     dirs = [
         home / ".local" / "bin",
@@ -295,7 +301,7 @@ def _user_bin_dirs(home: Path) -> list[Path]:
     ]
     nvm_nodes = home / ".nvm" / "versions" / "node"
     if nvm_nodes.is_dir():
-        for version_dir in sorted(nvm_nodes.iterdir(), key=lambda p: p.name, reverse=True):
+        for version_dir in sorted(nvm_nodes.iterdir(), key=_node_version, reverse=True):
             bin_dir = version_dir / "bin"
             if bin_dir.is_dir():
                 dirs.append(bin_dir)

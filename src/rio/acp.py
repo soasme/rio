@@ -23,7 +23,6 @@ import signal
 import subprocess
 import sys
 import threading
-import time
 import uuid
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
@@ -887,26 +886,31 @@ class Server:
 
 
 class _StdioWire:
-    """Bounded async stdout writer so a stalled client cannot block cancellation."""
+    """Async stdout writer with backpressure: producers wait for a slow client.
 
-    def __init__(self) -> None:
-        self.queue: queue.Queue[bytes] = queue.Queue(maxsize=128)
+    Only a broken pipe or write error stops the wire; a client that is merely slow
+    to read makes ``send`` wait instead of ending the server.
+    """
+
+    def __init__(self, write_fd: int | None = None) -> None:
+        self.queue: queue.Queue[bytes] = queue.Queue(maxsize=1024)
         self.stopped = threading.Event()
         self.done = threading.Event()
+        self._fd = sys.stdout.fileno() if write_fd is None else write_fd
         self.thread = threading.Thread(target=self._loop, name="rio-acp-stdout", daemon=True)
         self.thread.start()
 
     def send(self, msg: dict[str, Any]) -> None:
-        if self.stopped.is_set():
-            return
-        try:
-            self.queue.put_nowait((json.dumps(msg, ensure_ascii=False) + "\n").encode("utf-8"))
-        except queue.Full:
-            self.stopped.set()
+        data = (json.dumps(msg, ensure_ascii=False) + "\n").encode("utf-8")
+        while not self.stopped.is_set():
+            try:
+                self.queue.put(data, timeout=0.1)
+                return
+            except queue.Full:
+                continue
 
     def _loop(self) -> None:
-        fd = sys.stdout.fileno()
-        os.set_blocking(fd, False)
+        fd = self._fd
         try:
             while not self.stopped.is_set():
                 try:
@@ -915,16 +919,8 @@ class _StdioWire:
                     if self.done.is_set():
                         return
                     continue
-                deadline = time.monotonic() + 5
-                while data and not self.stopped.is_set():
-                    if time.monotonic() > deadline:
-                        self.stopped.set()
-                        break
-                    if select.select([], [fd], [], 0.1)[1]:
-                        try:
-                            data = data[os.write(fd, data) :]
-                        except BlockingIOError:
-                            continue
+                while data:
+                    data = data[os.write(fd, data) :]
         except OSError:
             self.stopped.set()
 

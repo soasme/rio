@@ -135,7 +135,7 @@ Clients may pass `mcpServers` in `session/new` using either **stdio** (`name`, `
 - **Max open sessions**: 64 per `rio acp` process.
 - **Max client MCP servers**: 64 per session.
 - **Duplicate request IDs**: a second request reusing an active outstanding `id` is rejected with `-32600`.
-- **Bounded stdout writer**: a stalled client cannot block cancellation or exhaust memory.
+- **Backpressured stdout writer**: a slow client makes output wait (at most 1024 queued messages) instead of ending the server; only a closed pipe stops it.
 - **Sanitized errors**: unexpected exceptions return generic JSON-RPC errors without leaking headers, URLs, or environment variables.
 
 The `initialize`-first, single-active-prompt, cancellation, and cleanup invariants are model-checked in `specs/acp_server.py`.
