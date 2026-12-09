@@ -24,7 +24,7 @@ arguments are joined.
 | `-m`, `--model MODEL` | Model name, passed to the agent CLI. |
 | `-t`, `--thinking low\|medium\|high\|xhigh\|max` | Reasoning effort level (`--effort` on `claude`/`agy`; `-c model_reasoning_effort=...` on `codex`). |
 | `--cwd PATH` | Project directory; defaults to the current directory. |
-| `--snapshot` | Capture a git-safe out-of-repo workspace snapshot before running (also enabled via `"snapshots": true` in `~/.rio/config.json`). |
+| `--snapshot` | Capture a git-safe out-of-repo workspace snapshot before running (also enabled via `"snapshots": true` in `~/.config/rio/config.json`). |
 | `-e`, `--extension PATH` | Load a Rio extension file or package directory (repeatable; custom extension flags registered via `rio.register_flag()` are accepted directly on `rio run`). |
 
 The agent CLI writes to the terminal directly. Rio then prints `Run: DIR` on
@@ -44,7 +44,7 @@ Serves the `python` codemode tool over stdio MCP until stdin closes.
 | Option | Description |
 | --- | --- |
 | `--cwd PATH` | Working directory mounted for `open()`; defaults to the current directory. |
-| `--out PATH` | Directory for full call output; defaults to a new `~/.rio/runs/RUN_ID/out`. |
+| `--out PATH` | Directory for full call output; defaults to a new `~/.local/state/rio/runs/RUN_ID/out`. |
 | `--mcp-socket PATH` | Optional `0600` Unix domain socket serving per-session MCP servers and relaying ACP tool updates (authenticated with `RIO_MCP_SOCKET_TOKEN`). |
 | `-e`, `--extension PATH` | Load a Rio extension file or package directory (repeatable). |
 
@@ -77,7 +77,7 @@ newline-delimited JSON-RPC 2.0 on stdin/stdout (`initialize`, `session/new`,
 
 ## `rio ext`
 
-Inspects loaded extensions (`~/.rio/extensions/`, `~/.rio/config.json`, `-e PATH`) or runs
+Inspects loaded extensions (`~/.config/rio/extensions/`, `~/.config/rio/config.json`, `-e PATH`) or runs
 an extension-registered workflow command with `ExtensionContext` (including `ctx.run_agent`).
 
 ```text
@@ -90,7 +90,7 @@ See [Extensions API (v1)](extensions.md) for the full Python API.
 ## `rio snapshot`
 
 Creates, lists, and restores git-safe out-of-repo workspace snapshots stored under
-`~/.rio/snapshots/`. Snapshots never modify the project's `.git/` directory, skip files
+`~/.local/state/rio/snapshots/`. Snapshots never modify the project's `.git/` directory, skip files
 ignored by the workspace's `.gitignore` files, dependency and cache dirs such as `.venv/` and
 `node_modules/`, symlinks, and files over 1 MiB, and keep the
 newest 50 snapshots per workspace.
@@ -107,7 +107,7 @@ rio snapshot restore SNAPSHOT_ID [--cwd PATH] [--force]
 ## `rio steer`
 
 Sends human steering messages to a running Rio agent's inbox
-(the `~/.rio/runs/<run_id>/inbox/` Maildir). The running agent receives the message automatically
+(the `~/.local/state/rio/runs/<run_id>/inbox/` Maildir). The running agent receives the message automatically
 on its next `python` tool result, or by reading `/mnt/inbox`.
 
 ```text
@@ -124,7 +124,7 @@ turn; `rio steer` says so instead of `Steered`.
 | Option | Description |
 | --- | --- |
 | `--list` | List active Rio runs (`run_id`, `pid`, `cwd`, `started_at`). |
-| `--run RUN_ID` | Target a specific run ID under `~/.rio/runs/`. |
+| `--run RUN_ID` | Target a specific run ID under `~/.local/state/rio/runs/`. |
 | `--cwd PATH` | Match the most recent active run in `PATH` (default: current directory). |
 | `--from SENDER` | Sender label (default: `human`). |
 | `--source human\|agent\|system` | Event source (default: `human`). |

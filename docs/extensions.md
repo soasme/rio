@@ -14,8 +14,8 @@ Rio treats coding agent CLIs (Claude Code, Codex, Gemini CLI, Antigravity) as ba
 
 Rio discovers extensions in deterministic order strictly from user-owned sources:
 
-1. `~/.rio/extensions/*.py` (excluding names starting with `_` or `.`) and `~/.rio/extensions/<pkg>/__init__.py`, sorted lexicographically.
-2. Paths listed under `"extensions": [...]` in `~/.rio/config.json`.
+1. `~/.config/rio/extensions/*.py` (excluding names starting with `_` or `.`) and `~/.config/rio/extensions/<pkg>/__init__.py`, sorted lexicographically.
+2. Paths listed under `"extensions": [...]` in `~/.config/rio/config.json`.
 3. Explicit `-e` / `--extension PATH` CLI flags (repeatable on `rio run`, `rio mcp`, `rio acp`, `rio ext`).
 
 Paths are deduplicated by resolved path while preserving first-seen order. Untrusted repository paths (such as `<cwd>/.rio/extensions/`) are **never** auto-loaded. Two extensions with the same name fail to load (`Extension 'foo' is already loaded`) instead of silently replacing each other's tools, mounts, servers, or commands.
@@ -35,7 +35,7 @@ Paths are deduplicated by resolved path while preserving first-seen order. Untru
 | `set_tool_exposure` | `set_tool_exposure(name, exposure)` | Changes a tool between `"codemode"`, `"direct"`, and `"hidden"`. Call it during setup: agent CLIs read the tool list once at launch (Claude Code's `--allowedTools` is fixed), so a change mid-session is not seen. |
 | `get_tools` | `get_tools() -> list[ToolInfo]` | Returns sorted metadata snapshots for all registered extension tools. |
 | `register_vfs` | `register_vfs(namespace, *, description, read, write=None)` | Mounts `/mnt/<namespace>/` in Small Python's `open()` and adds it to `/mnt/`. Cannot override reserved OAFS namespaces (`fs`, `dev`, `env`, `cmd`, `proc`, `net`, `srv`, `mnt`, `doc`, `mcp`, `skills`, `inbox`, `ext`) or another extension's mount. |
-| `register_mcp_server` | `register_mcp_server(name, config)` | Programmatically registers a stdio or Streamable HTTP `McpServerConfig` (or dict). Must specify exactly one of `command` or `url`. User `~/.rio/mcp.json` and ACP session servers take precedence on name collisions. |
+| `register_mcp_server` | `register_mcp_server(name, config)` | Programmatically registers a stdio or Streamable HTTP `McpServerConfig` (or dict). Must specify exactly one of `command` or `url`. User `~/.config/rio/mcp.json` and ACP session servers take precedence on name collisions. |
 | `unregister_mcp_server` | `unregister_mcp_server(name)` | Removes an MCP server registered by the same extension. |
 | `register_command` | `register_command(name, handler, *, description="")` | Registers a workflow command `handler(argv: list[str], ctx: ExtensionContext) -> int \| None`, invoked via `rio ext run <name>`. |
 | `register_flag` | `register_flag(name, *, flag_type="bool", default=False, description="")` | Registers `--<name>` (`flag_type` is `"bool"` or `"str"`). Parsed on `rio run` and `rio ext run`, and forwarded into `rio mcp` via `RIO_EXT_FLAGS`. |
@@ -95,7 +95,7 @@ Every event handler, tool `execute()`, VFS callback, and workflow command receiv
 | Member | Type / Signature | Behavior |
 | --- | --- | --- |
 | `ctx.cwd` | `Path` | Resolved project working directory. |
-| `ctx.run_dir` | `Path` | Current run or session directory (`~/.rio/runs/<run_id>/`). |
+| `ctx.run_dir` | `Path` | Current run or session directory (`~/.local/state/rio/runs/<run_id>/`). |
 | `ctx.run_id` | `str` | Identifier of the current run or ACP session. |
 | `ctx.mode` | `Literal["run", "mcp", "acp", "command"]` | Execution surface invoking the extension. |
 | `ctx.get_flag(name)` | `bool \| str \| None` | Read a registered CLI flag value. |

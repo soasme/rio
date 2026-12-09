@@ -257,7 +257,7 @@ def test_thinking_flag_is_forwarded_to_supported_agents(tmp_path: Path) -> None:
     ag = AGENTS["agy"](Run(task="t", cwd=tmp_path, home=tmp_path / "r", thinking="high"))
     assert ag.argv[ag.argv.index("--effort") + 1] == "high"
 
-    # Custom per-agent model catalog in ~/.rio/config.json.
+    # Custom per-agent model catalog in ~/.config/rio/config.json.
     rio_home = tmp_path / "rio-home"
     rio_home.mkdir()
     (rio_home / "config.json").write_text(

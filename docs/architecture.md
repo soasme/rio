@@ -25,9 +25,9 @@ flowchart LR
 | --- | --- |
 | `rio.tools` | Run one Small Python codemode call: `std=False` (builtins only), closure-wrapped `open()`, model-chosen timeout, bounded output. |
 | `rio.cmd` | Run asynchronous `/cmd/<id>` background command jobs in isolated process groups with filtered environments and timeout/cancel cleanup. |
-| `rio.shellenv` | Filter host secrets (`*KEY*`, `*SECRET*`, `*TOKEN*`) out of `/cmd/` subprocess environments using `~/.rio/config.json`. |
-| `rio.hooks` | Install user-only `pre_cmd` / `post_cmd` / `pre_mcp` / `post_mcp` shell hooks from `~/.rio/config.json` as the built-in `shell_hooks` extension. |
-| `rio.snapshots` | Out-of-repo bare-git workspace snapshots under `~/.rio/snapshots/` with conflict-checked rollback. |
+| `rio.shellenv` | Filter host secrets (`*KEY*`, `*SECRET*`, `*TOKEN*`) out of `/cmd/` subprocess environments using `~/.config/rio/config.json`. |
+| `rio.hooks` | Install user-only `pre_cmd` / `post_cmd` / `pre_mcp` / `post_mcp` shell hooks from `~/.config/rio/config.json` as the built-in `shell_hooks` extension. |
+| `rio.snapshots` | Out-of-repo bare-git workspace snapshots under `~/.local/state/rio/snapshots/` with conflict-checked rollback. |
 | `rio.inbox` | Human steering (`rio steer`, ACP `_rio/steer`) and live MCP event inbox (`/mnt/inbox`). |
 | `rio.extensions` | Stable Python Extension API (v1): typed lifecycle guards/transforms, custom `/mnt/<ns>/` VFS mounts, `codemode`/`direct` tools, dynamic MCP servers, workflow commands, and CLI flags. |
 | `rio.vfs` | Plan 9-style [OAFS v1](oafs.md) virtual `/` filesystem (`/dev/`, `/env/`, `/cmd/`, `/net/`, `/mnt/`) and directory reads. |
@@ -59,14 +59,14 @@ file replaces any admin system settings for that run.
 
 ## External MCP servers and extensions
 
-External MCP servers are configured strictly in user-owned `~/.rio/mcp.json` using
+External MCP servers are configured strictly in user-owned `~/.config/rio/mcp.json` using
 the standard `mcpServers` object (`${VAR}` expands from the host environment; repository
 `<cwd>/.mcp.json` files are never auto-loaded). HTTP servers may include an `oauth` object
 (`clientId` plus `clientSecret` or `privateKeyFile`) for the MCP OAuth Client
 Credentials extension. Over `rio acp`, clients may also supply per-session stdio
 or Streamable HTTP servers in `session/new` (`mcpServers`); their environment values
 and HTTP headers stay literal, pass RFC 7230 / URL validation, cannot collide with
-`~/.rio/mcp.json`, and are delivered over an in-memory `0600` Unix domain socket
+`~/.config/rio/mcp.json`, and are delivered over an in-memory `0600` Unix domain socket
 authenticated by `RIO_MCP_SOCKET_TOKEN` rather than written to disk.
 Connections open lazily on first use; stdio servers run in their own process group
 and are terminated cleanly when `rio mcp` exits.
@@ -87,13 +87,13 @@ applicable:
 
 ## Runs
 
-Each run or ACP session gets `~/.rio/runs/RUN_ID/`. `out/` holds the full output of
+Each run or ACP session gets `~/.local/state/rio/runs/RUN_ID/`. `out/` holds the full output of
 each codemode call (`0001.txt`, ...) and `/cmd` job (`cmd-0001.txt`, ...); generated
 settings and prompt files sit beside it, along with the `inbox/` Maildir (steering and
 MCP events), `0600` `run.json` (active run registration, removed on close) with `run.lock` (held by a live run via `flock`, so liveness survives PID reuse), and `0600`
 `entries.jsonl` (durable extension entries). ACP session MCP credentials stay in memory
 behind a `0600` Unix socket that is removed when the ACP server closes. Optional
-out-of-repo snapshots live under `~/.rio/snapshots/<workspace-hash>/`. Conversation
+out-of-repo snapshots live under `~/.local/state/rio/snapshots/<workspace-hash>/`. Conversation
 history, resume and usage belong to the agent CLI.
 
 ## Safety
@@ -103,7 +103,7 @@ only `cwd`, a fresh per-call `/tmp`, and `/` (no shell/bash tool). Untrusted
 repository files (`<cwd>/.mcp.json`, `<cwd>/.rio/extensions/`, `<cwd>/.git/config`)
 are never auto-loaded or executed by Rio's loader or snapshot store; `/cmd/`
 subprocesses drop `*KEY*`, `*SECRET*`, and `*TOKEN*` environment variables by default
-(configurable only via `~/.rio/config.json`); and extension `before_*` guards fail
+(configurable only via `~/.config/rio/config.json`); and extension `before_*` guards fail
 closed on block or error. However, approvals are turned off on the agent CLI,
 codemode can write files inside `cwd` and submit commands via `/cmd`, and
 user-configured external stdio MCP servers and extensions run with your user

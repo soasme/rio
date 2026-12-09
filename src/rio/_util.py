@@ -21,9 +21,27 @@ from typing import Any
 _O_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
 
 
+def _xdg_dir(env: str, default: str) -> Path:
+    """``$env/rio`` (XDG Base Directory), or legacy ``~/.rio`` while only that exists."""
+    base = os.environ.get(env, "")
+    path = (Path(base) if os.path.isabs(base) else Path.home() / default) / "rio"
+    legacy = Path.home() / ".rio"
+    return legacy if legacy.is_dir() and not path.exists() else path
+
+
+def config_dir() -> Path:
+    """User config: ``$XDG_CONFIG_HOME/rio``, default ``~/.config/rio``."""
+    return _xdg_dir("XDG_CONFIG_HOME", ".config")
+
+
+def state_dir() -> Path:
+    """Runs and snapshots: ``$XDG_STATE_HOME/rio``, default ``~/.local/state/rio``."""
+    return _xdg_dir("XDG_STATE_HOME", ".local/state")
+
+
 def load_user_config(home: Path | None = None) -> dict[str, Any]:
-    """Read user-owned ``~/.rio/config.json`` as a dict; never reads from a repo."""
-    rio_home = home or (Path.home() / ".rio")
+    """Read user-owned ``config.json`` from the config dir; never reads from a repo."""
+    rio_home = home or config_dir()
     path = rio_home / "config.json"
     if not path.is_file():
         return {}

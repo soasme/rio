@@ -7,7 +7,7 @@ Supports:
 - ``io.modelcontextprotocol/skills`` (``skills/list``, ``skills/get``, digest-verified reads,
   and gated ``resources/directory/read``)
 
-Configured servers come strictly from the user's own ``~/.rio/mcp.json`` (never
+Configured servers come strictly from the user's own ``~/.config/rio/mcp.json`` (never
 automatically from a repository). Per-session servers from ACP travel over a
 private token-authenticated Unix domain socket with literal values (no env
 expansion) and cannot collide with configured server names.
@@ -32,7 +32,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
-from rio._util import CallScope, kill_process_group
+from rio._util import CallScope, config_dir, kill_process_group
 from rio.mcp_oauth import (
     _NO_REDIRECT_OPENER,
     McpAuthError,
@@ -259,12 +259,12 @@ def load_servers(
     *,
     session_servers: dict[str, McpServerConfig] | None = None,
 ) -> dict[str, McpServerConfig]:
-    """Load user-configured MCP servers from ``~/.rio/mcp.json`` and optional ACP session servers.
+    """Load MCP servers from ``~/.config/rio/mcp.json`` and optional ACP session servers.
 
     Never auto-loads ``<cwd>/.mcp.json`` from an untrusted repository.
     Session servers use literal values and cannot collide with user server names.
     """
-    rio_home = home or (Path.home() / ".rio")
+    rio_home = home or config_dir()
     servers: dict[str, McpServerConfig] = {}
     user_config = rio_home / "mcp.json"
     if user_config.is_file():

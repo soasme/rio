@@ -1,6 +1,6 @@
 """Out-of-repo, git-safe workspace snapshots with conflict-checked rollback.
 
-Snapshots live as refs in a bare git store under ``~/.rio/snapshots/<hash>/``
+Snapshots live as refs in a bare git store under ``<state dir>/snapshots/<hash>/``
 and never touch the project's ``.git/`` directory. The workspace's ``.gitignore``
 files decide which files are captured. Every git command runs with
 ``core.fsmonitor=false``, ``core.hooksPath=/dev/null``, and isolated config so
@@ -25,6 +25,7 @@ from rio._util import (
     assert_no_symlink_escape,
     ensure_private_dir,
     load_user_config,
+    state_dir,
     write_private_bytes,
 )
 
@@ -108,7 +109,7 @@ class _SnapshotRef:
 
 
 def load_snapshots_enabled(home: Path | None = None) -> bool:
-    """Read optional ``snapshots`` boolean from ``~/.rio/config.json``; never from a repo."""
+    """Read optional ``snapshots`` boolean from ``~/.config/rio/config.json``; never from a repo."""
     return load_user_config(home).get("snapshots") is True
 
 
@@ -127,7 +128,7 @@ class SnapshotStore:
 
     def __init__(self, cwd: Path, *, root: Path | None = None) -> None:
         self.cwd = cwd.resolve()
-        base = (root or (Path.home() / ".rio" / "snapshots")).resolve()
+        base = (root or (state_dir() / "snapshots")).resolve()
         self.store_dir = base / workspace_key(self.cwd)
         self.repo_dir = self.store_dir / "repo.git"
 

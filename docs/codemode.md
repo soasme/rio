@@ -77,7 +77,7 @@ Small Python provides core Python 3 language features and builtins only (no stdl
 
 ## Output Formatting & Truncation
 
-Every call streams its printed output to `~/.rio/runs/<RUN_ID>/out/NNNN.txt` (`0001.txt`, `0002.txt`, ...).
+Every call streams its printed output to `~/.local/state/rio/runs/<RUN_ID>/out/NNNN.txt` (`0001.txt`, `0002.txt`, ...).
 
 - Output up to **40,000 bytes** is returned verbatim.
 - Output over **40,000 bytes** shows the first 20,000 bytes and last 20,000 bytes separated by `[N bytes omitted; full output: /path/to/0001.txt]`.

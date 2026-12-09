@@ -3,7 +3,7 @@
 Small Python itself (``std=False``) cannot read ``os.environ``. Filtering the
 environment passed to ``/cmd/`` and ``/env/`` keeps API keys, tokens, and secrets out of
 command output by default, while letting users customize rules in
-``~/.rio/config.json`` (never from a repository).
+``~/.config/rio/config.json`` (never from a repository).
 """
 
 from __future__ import annotations
@@ -104,7 +104,7 @@ class EnvPolicy:
 
 
 def load_env_policy(home: Path | None = None) -> EnvPolicy:
-    """Read optional ``env_policy`` from ``~/.rio/config.json``; never from a repo."""
+    """Read optional ``env_policy`` from ``~/.config/rio/config.json``; never from a repo."""
     section = load_user_config(home).get("env_policy")
     return EnvPolicy.from_dict(section) if isinstance(section, dict) else EnvPolicy()
 

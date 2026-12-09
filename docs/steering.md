@@ -23,7 +23,7 @@ This delivery state machine is model-checked in `specs/inbox_events.py` and prov
 
 ## Storage (Maildir)
 
-Each run stores events in a [Maildir](https://cr.yp.to/proto/maildir.html) at `~/.rio/runs/<run_id>/inbox/` (dirs `0700`, files `0600`, symlinks refused) and publishes active discovery metadata in `0600` `run.json` (removed cleanly on shutdown).
+Each run stores events in a [Maildir](https://cr.yp.to/proto/maildir.html) at `~/.local/state/rio/runs/<run_id>/inbox/` (dirs `0700`, files `0600`, symlinks refused) and publishes active discovery metadata in `0600` `run.json` (removed cleanly on shutdown).
 
 | State | File |
 | --- | --- |

@@ -51,7 +51,7 @@ Pass `-m MODEL` in `args` to select a specific model for the underlying agent CL
 | Method | Kind | Behavior |
 | --- | --- | --- |
 | `initialize` | Request | Negotiates `protocolVersion: 1`, returns `agentCapabilities` (`mcpCapabilities: {"http": true, "sse": false}`, `promptCapabilities: {"embeddedContext": true}`) and `agentInfo`. Duplicate `initialize` returns `-32600`. |
-| `session/new` | Request | Requires `initialize` first (`-32002` otherwise). Validates `cwd` (existing absolute directory), optional `mcpServers`, and optional initial `configOptions`. Creates `~/.rio/runs/<sessionId>/` and returns `{"sessionId": "...", "configOptions": [...], "modes": {...}}`. |
+| `session/new` | Request | Requires `initialize` first (`-32002` otherwise). Validates `cwd` (existing absolute directory), optional `mcpServers`, and optional initial `configOptions`. Creates `~/.local/state/rio/runs/<sessionId>/` and returns `{"sessionId": "...", "configOptions": [...], "modes": {...}}`. |
 | `session/set_config_option` | Request | Updates `agent`, `model`, `thought_level`, `snapshots`, or `ext:<flag>` on an open session (`-32602` on invalid `configId` or unsupported value), emits `config_option_update` (and `current_mode_update` when switching `agent`), and returns `{"configOptions": [...]}`. |
 | `session/set_mode` | Request | Switches the active agent CLI (`claude`, `codex`, `gemini`, `agy`), cascades incompatible model/thinking values to `default`, and emits `current_mode_update` + `config_option_update`. |
 | `session/prompt` | Request | Validates `sessionId` and content blocks (`text`, `resource_link`, text `resource`). Rejects concurrent prompts on the same session (`-32000`). Runs the agent CLI with `rio mcp`, streams `session/update` notifications (`tool_call`, `tool_call_update`, and `agent_message_chunk`), and returns `{"stopReason": "end_turn"}` or `{"stopReason": "cancelled"}`. |
@@ -66,7 +66,7 @@ Pass `-m MODEL` in `args` to select a specific model for the underlying agent CL
 | `configId` | Type | Category | Values & Behavior |
 | --- | --- | --- | --- |
 | `agent` | `select` | `mode` | `claude`, `codex`, `gemini`, `agy` (also exposed via `modes` / `session/set_mode`; descriptions note whether each binary is found via `PATH` fallback). Switching `agent` refreshes `model` and `thought_level` options and resets incompatible values to `default`. |
-| `model` | `select` | `model` | `default` plus per-agent model list (overridable via `~/.rio/config.json` `"models"`). Also accepts any valid non-whitespace custom model identifier (`<= 128` chars). |
+| `model` | `select` | `model` | `default` plus per-agent model list (overridable via `~/.config/rio/config.json` `"models"`). Also accepts any valid non-whitespace custom model identifier (`<= 128` chars). |
 | `thought_level` | `select` | `thought_level` | Shown for CLIs supporting reasoning effort: `claude` & `agy` (`default`, `low`, `medium`, `high`, `xhigh`, `max` via `--effort`); `codex` (`default`, `low`, `medium`, `high`, `xhigh` via `-c model_reasoning_effort=...`). Omitted (and rejected with `-32602`) for `gemini`. |
 | `snapshots` | `boolean` | `model_config` | Toggle per-turn git-safe workspace snapshots live in the session. |
 | `ext:<flag>` | `boolean` | `model_config` | Automatically exposed for every boolean flag registered by loaded Rio extensions (`rio.register_flag(..., flag_type="bool")`). |
@@ -96,7 +96,7 @@ Every ACP session owns a private `0600` Unix domain socket inside a `0700` tempo
 }
 ```
 
-- **Extensions & snapshots**: `rio acp` loads extensions from `~/.rio/extensions/`, `~/.rio/config.json`, and `-e` / `--extension` flags, honoring `before_run`, `run_start`, and bounded `run_end` continuations, and automatically creates/finalizes workspace snapshots per turn when `"snapshots": true` is set in `~/.rio/config.json`.
+- **Extensions & snapshots**: `rio acp` loads extensions from `~/.config/rio/extensions/`, `~/.config/rio/config.json`, and `-e` / `--extension` flags, honoring `before_run`, `run_start`, and bounded `run_end` continuations, and automatically creates/finalizes workspace snapshots per turn when `"snapshots": true` is set in `~/.config/rio/config.json`.
 - **Desktop `PATH` fallback**: GUI editors launched from macOS Finder or Dock often pass a minimal `PATH` (`/usr/bin:/bin`). Before spawning `claude`, `codex`, `gemini`, or `agy`, Rio appends `Path(sys.executable).parent`, `~/.local/bin`, `~/.npm-global/bin`, `~/.bun/bin`, `~/.volta/bin`, `~/.cargo/bin`, latest `~/.nvm/versions/node/*/bin`, `/opt/homebrew/bin`, `/opt/homebrew/sbin`, and `/usr/local/bin` without shadowing explicit `PATH` entries.
 
 ## Live Steering (`_rio/steer`)
@@ -119,13 +119,13 @@ ACP reserves un-prefixed method names, so Rio's extension method starts with `_`
 }
 ```
 
-`body` (or alias `message`) must be a nonempty string without NUL bytes; `source` ∈ `{"human", "agent", "system"}`, `kind` ∈ `{"steer", "notify"}`, `priority` ∈ `{"normal", "high", "interrupt"}`. Invalid parameters or unknown `sessionId` return `-32602`. Valid messages are delivered to the `~/.rio/runs/<sessionId>/inbox/` Maildir; a message over 128 KiB returns `-32602`.
+`body` (or alias `message`) must be a nonempty string without NUL bytes; `source` ∈ `{"human", "agent", "system"}`, `kind` ∈ `{"steer", "notify"}`, `priority` ∈ `{"normal", "high", "interrupt"}`. Invalid parameters or unknown `sessionId` return `-32602`. Valid messages are delivered to the `~/.local/state/rio/runs/<sessionId>/inbox/` Maildir; a message over 128 KiB returns `-32602`.
 
 ## Session MCP Servers
 
 Clients may pass `mcpServers` in `session/new` using either **stdio** (`name`, `command`, `args`, `env`) or **Streamable HTTP** (`type: "http"`, `name`, `url`, `headers`), where `env` and `headers` are arrays of `{"name": "...", "value": "..."}` pairs.
 
-- Duplicate names or collisions with `~/.rio/mcp.json` are rejected with `-32602` (`<cwd>/.mcp.json` is never loaded).
+- Duplicate names or collisions with `~/.config/rio/mcp.json` are rejected with `-32602` (`<cwd>/.mcp.json` is never loaded).
 - Duplicate `env` or `headers` keys, invalid RFC 7230 HTTP header names, `\r`/`\n`/NUL control bytes, and URLs with userinfo, fragments, or port `0` are rejected with `-32602`.
 - Values stay literal (never expanded from host environment variables).
 - Session server definitions stay in memory and are delivered to `rio mcp` over a private `0600` Unix domain socket authenticated by `RIO_MCP_SOCKET_TOKEN` (which `/cmd/` strips by default); the socket is removed when `rio acp` closes.

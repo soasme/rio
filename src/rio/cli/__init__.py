@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any, NoReturn, get_args
 
 from rio import acp, mcp
-from rio._util import ensure_private_dir, stage_launch_files
+from rio._util import ensure_private_dir, stage_launch_files, state_dir
 from rio.acp_broker import emit_session_event, fetch_session_servers
 from rio.agents import AGENTS, THINKING_LABELS, Launch, Run, resolve_launch, validate_agent_thinking
 from rio.cli import status
@@ -426,7 +426,7 @@ def _run(args: argparse.Namespace) -> None:
 
 def runs_dir() -> Path:
     """Where each run keeps its command output and generated agent configuration."""
-    return Path.home() / ".rio" / "runs"
+    return state_dir() / "runs"
 
 
 @contextmanager
