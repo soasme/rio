@@ -1,8 +1,10 @@
-"""User-configured lifecycle hooks for ``/cmd/`` and external MCP calls.
+"""User-configured shell hooks for ``/cmd/`` and external MCP calls.
 
 Hooks are loaded strictly from user-owned ``~/.rio/config.json`` under
-``"hooks"`` (never from an untrusted repository). Each hook receives a single
-JSON object on stdin and runs with a bounded timeout in its own process group:
+``"hooks"`` (never from an untrusted repository) and run as the built-in
+``shell_hooks`` extension on ``before_cmd``/``after_cmd``/``before_mcp``/``after_mcp``.
+Each hook receives a single JSON object on stdin and runs with a bounded timeout in
+its own process group:
 
 - ``pre_cmd`` / ``pre_mcp``: a nonzero exit code or timeout blocks the command
   or MCP call and returns stderr/stdout to the model as a ``PermissionError``.
@@ -20,17 +22,22 @@ from pathlib import Path
 from typing import Any, Literal
 
 from rio._util import kill_process_group, load_user_config
+from rio.extensions.runtime import ExtensionAPI, ExtensionRuntime
+from rio.extensions.types import (
+    AfterCmdEvent,
+    AfterMcpEvent,
+    BeforeCmdEvent,
+    BeforeCmdResult,
+    BeforeMcpEvent,
+    BeforeMcpResult,
+    ExtensionContext,
+)
 
 HookEvent = Literal["pre_cmd", "post_cmd", "pre_mcp", "post_mcp"]
-PreHookEvent = Literal["pre_cmd", "pre_mcp"]
 
 DEFAULT_HOOK_TIMEOUT_S = 30
 MAX_HOOK_TIMEOUT_S = 300
 MAX_REASON_CHARS = 500
-
-
-class HookBlockedError(PermissionError):
-    """Raised when a ``pre_cmd`` or ``pre_mcp`` hook rejects an operation."""
 
 
 @dataclass
@@ -82,6 +89,10 @@ class HookConfig:
         self.post_cmd = _normalize_hook_commands(self.post_cmd)
         self.pre_mcp = _normalize_hook_commands(self.pre_mcp)
         self.post_mcp = _normalize_hook_commands(self.post_mcp)
+
+    @property
+    def enabled(self) -> bool:
+        return bool(self.pre_cmd or self.post_cmd or self.pre_mcp or self.post_mcp)
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> HookConfig:
@@ -172,14 +183,43 @@ class HookRunner:
                 )
         return HookOutcome(allowed=True)
 
-    def check(
-        self,
-        event: PreHookEvent,
-        payload: dict[str, Any],
-        *,
-        cwd: Path | None = None,
-    ) -> None:
-        """Run ``pre_*`` hooks and raise :class:`HookBlockedError` if rejected."""
-        outcome = self.run(event, payload, cwd=cwd)
-        if not outcome.allowed:
-            raise HookBlockedError(f"Hook {event} blocked: {outcome.reason}")
+
+def install_hooks(runtime: ExtensionRuntime, config: HookConfig, cwd: Path) -> None:
+    """Register ``config``'s shell hooks as the ``shell_hooks`` extension, after any others."""
+    loaded = {info.name for info in runtime.loaded_extensions()}
+    if not config.enabled or "shell_hooks" in loaded:
+        return
+    runner = HookRunner(config, cwd=cwd)
+
+    def block(event: HookEvent, payload: dict[str, Any]) -> str | None:
+        outcome = runner.run(event, payload)
+        return None if outcome.allowed else f"{event} hook: {outcome.reason}"
+
+    def before_cmd(ev: BeforeCmdEvent, ctx: ExtensionContext) -> BeforeCmdResult | None:
+        reason = block("pre_cmd", {"command": ev.command, "timeout_s": ev.timeout_s})
+        return None if reason is None else BeforeCmdResult(block=True, reason=reason)
+
+    def after_cmd(ev: AfterCmdEvent, ctx: ExtensionContext) -> None:
+        payload = {"job_id": ev.job_id, "command": ev.command}
+        runner.run("post_cmd", {**payload, "status": ev.status, "returncode": ev.returncode})
+
+    def before_mcp(ev: BeforeMcpEvent, ctx: ExtensionContext) -> BeforeMcpResult | None:
+        payload = {"server": ev.server, "tool": ev.tool, "arguments": ev.arguments}
+        reason = block("pre_mcp", payload)
+        return None if reason is None else BeforeMcpResult(block=True, reason=reason)
+
+    def after_mcp(ev: AfterMcpEvent, ctx: ExtensionContext) -> None:
+        payload = {"server": ev.server, "tool": ev.tool, "arguments": ev.arguments}
+        runner.run("post_mcp", {**payload, "is_error": ev.is_error})
+
+    def setup(rio: ExtensionAPI) -> None:
+        if config.pre_cmd:
+            rio.on("before_cmd", before_cmd)
+        if config.post_cmd:
+            rio.on("after_cmd", after_cmd)
+        if config.pre_mcp:
+            rio.on("before_mcp", before_mcp)
+        if config.post_mcp:
+            rio.on("after_mcp", after_mcp)
+
+    runtime.load_setup("shell_hooks", setup, source="~/.rio/config.json")

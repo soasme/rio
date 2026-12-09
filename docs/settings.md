@@ -66,7 +66,7 @@ By default (`inherit: "all"`), Rio drops any variable matching `*KEY*`, `*SECRET
 
 ## Lifecycle Hooks (`~/.rio/config.json`)
 
-Define user-owned lifecycle hooks under `"hooks"` in `~/.rio/config.json` (never loaded from a repository). Because hooks execute inside `rio mcp`, they apply uniformly across all supported agent CLIs (`claude`, `codex`, `gemini`, `agy`):
+Define user-owned shell hooks under `"hooks"` in `~/.rio/config.json` (never loaded from a repository). They are the language-agnostic form of the [extension](extensions.md) `before_cmd`/`after_cmd`/`before_mcp`/`after_mcp` events: `rio mcp` installs them as a built-in `shell_hooks` extension that runs after any loaded extensions, so they apply uniformly across all agent CLIs (`claude`, `codex`, `gemini`, `agy`):
 
 ```json
 {
@@ -81,7 +81,7 @@ Define user-owned lifecycle hooks under `"hooks"` in `~/.rio/config.json` (never
 ```
 
 - Each hook receives one JSON line on stdin (`event`, `cwd`, plus `command`/`timeout_s` for `cmd` hooks or `server`/`tool`/`arguments` for `mcp` hooks) and runs in its own process group with a strict timeout (`1` to `300` seconds, default `30`).
-- A nonzero exit code or timeout from `pre_cmd` or `pre_mcp` blocks the operation before it starts and returns the hook's stderr/stdout message to the model as a `PermissionError`.
+- A nonzero exit code or timeout from `pre_cmd` or `pre_mcp` blocks the operation before it starts and returns the hook's stderr/stdout message to the model as a `PermissionError` (`Extension before_cmd blocked: pre_cmd hook: <message>`).
 - `post_cmd` and `post_mcp` run after completion on a best-effort basis.
 
 ## Workspace Snapshots (`~/.rio/config.json`)

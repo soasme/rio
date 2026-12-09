@@ -15,7 +15,9 @@ from rio import acp, mcp, snapshots
 from rio.agents import Launch, Run
 from rio.cli import app
 from rio.cmd import CmdManager
-from rio.hooks import HookBlockedError, HookConfig, HookRunner, load_hooks
+from rio.extensions import ExtensionRuntime
+from rio.extensions.types import ExtensionBlockedError, ExtensionContext
+from rio.hooks import HookConfig, install_hooks, load_hooks
 from rio.mcp_client import McpClient, McpServerConfig
 from rio.snapshots import (
     MAX_SNAPSHOT_FILE_BYTES,
@@ -23,6 +25,16 @@ from rio.snapshots import (
     SnapshotStore,
     load_snapshots_enabled,
 )
+
+
+def _hooked(tmp_path: Path, config: HookConfig) -> dict[str, Any]:
+    """Shell hooks installed as the ``shell_hooks`` extension, as ``rio mcp`` does."""
+    runtime = ExtensionRuntime()
+    install_hooks(runtime, config, tmp_path)
+    ctx = ExtensionContext(
+        cwd=tmp_path, run_dir=tmp_path, run_id="test", mode="mcp", runtime=runtime
+    )
+    return {"extensions": runtime, "ext_ctx": ctx}
 
 
 def test_load_hooks_reads_user_config_only_and_normalizes(tmp_path: Path) -> None:
@@ -57,10 +69,7 @@ def test_pre_cmd_hook_blocks_before_spawn_and_surfaces_stderr_in_small_python(
     tmp_path: Path,
 ) -> None:
     marker = tmp_path / "should_not_exist"
-    hooks = HookRunner(
-        HookConfig(pre_cmd=["echo 'rm is forbidden' >&2; exit 2"]),
-        cwd=tmp_path,
-    )
+    hooks = HookConfig(pre_cmd=["echo 'rm is forbidden' >&2; exit 2"])
     server = mcp.Server(tmp_path, tmp_path / "out", hooks=hooks)
     try:
         reply = server.handle(
@@ -82,7 +91,7 @@ def test_pre_cmd_hook_blocks_before_spawn_and_surfaces_stderr_in_small_python(
         )
         assert reply is not None
         text = reply["result"]["content"][0]["text"]
-        assert "Hook pre_cmd blocked: rm is forbidden" in text
+        assert "Extension before_cmd blocked: pre_cmd hook: rm is forbidden" in text
         assert not marker.exists()
         assert server.cmd_manager.list_jobs() == []
     finally:
@@ -96,15 +105,12 @@ def test_pre_cmd_and_post_cmd_hooks_receive_json_payload(tmp_path: Path) -> None
         f'"import json, sys; d = json.load(sys.stdin); '
         f"open({str(log)!r}, 'a').write(json.dumps(d) + '\\n')\""
     )
-    hooks = HookRunner(
-        HookConfig(
-            pre_cmd=[record_script],
-            # Post hook failing must not break the job.
-            post_cmd=[record_script, "exit 7"],
-        ),
-        cwd=tmp_path,
+    hooks = HookConfig(
+        pre_cmd=[record_script],
+        # Post hook failing must not break the job.
+        post_cmd=[record_script, "exit 7"],
     )
-    mgr = CmdManager(tmp_path, tmp_path / "out", hooks=hooks)
+    mgr = CmdManager(tmp_path, tmp_path / "out", **_hooked(tmp_path, hooks))
     try:
         job_path = mgr.submit("echo hook-ran")
         out = mgr.wait(job_path.rsplit("/", 1)[-1])
@@ -120,10 +126,10 @@ def test_pre_cmd_and_post_cmd_hooks_receive_json_payload(tmp_path: Path) -> None
 
 
 def test_pre_cmd_hook_timeout_blocks_execution(tmp_path: Path) -> None:
-    hooks = HookRunner(HookConfig(timeout_s=1, pre_cmd=["sleep 10"]), cwd=tmp_path)
-    mgr = CmdManager(tmp_path, tmp_path / "out", hooks=hooks)
+    hooks = HookConfig(timeout_s=1, pre_cmd=["sleep 10"])
+    mgr = CmdManager(tmp_path, tmp_path / "out", **_hooked(tmp_path, hooks))
     try:
-        with pytest.raises(HookBlockedError, match="timed out"):
+        with pytest.raises(ExtensionBlockedError, match="timed out"):
             mgr.submit("echo never")
     finally:
         mgr.close()
@@ -131,12 +137,12 @@ def test_pre_cmd_hook_timeout_blocks_execution(tmp_path: Path) -> None:
 
 def test_pre_mcp_hook_blocks_before_connect_and_post_mcp_observes(tmp_path: Path) -> None:
     # Blocking pre_mcp stops the call BEFORE connecting to a nonexistent server binary.
-    blocking = HookRunner(HookConfig(pre_mcp=["echo 'tool denied' >&2; exit 1"]), cwd=tmp_path)
+    blocking = HookConfig(pre_mcp=["echo 'tool denied' >&2; exit 1"])
     client = McpClient(
         {"demo": McpServerConfig(command="/nonexistent-binary-should-not-start")},
-        hooks=blocking,
+        **_hooked(tmp_path, blocking),
     )
-    with pytest.raises(HookBlockedError, match="Hook pre_mcp blocked: tool denied"):
+    with pytest.raises(ExtensionBlockedError, match="pre_mcp hook: tool denied"):
         client.call("demo.echo", {"x": 1})
     assert client.connections == {}
 
@@ -166,13 +172,10 @@ def test_pre_mcp_hook_blocks_before_connect_and_post_mcp_observes(tmp_path: Path
         f'"import json, sys; d = json.load(sys.stdin); '
         f"open({str(log)!r}, 'a').write(json.dumps(d) + '\\n')\""
     )
-    observing = HookRunner(
-        HookConfig(pre_mcp=[record_script], post_mcp=[record_script]),
-        cwd=tmp_path,
-    )
+    observing = HookConfig(pre_mcp=[record_script], post_mcp=[record_script])
     live = McpClient(
         {"demo": McpServerConfig(command=sys.executable, args=[str(fake_server)])},
-        hooks=observing,
+        **_hooked(tmp_path, observing),
     )
     try:
         assert live.call("demo.ping", {"msg": "hi"}) == "pong"
