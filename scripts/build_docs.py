@@ -229,6 +229,7 @@ def highlight_code(raw: str, lang: str) -> str:
 
 CODE_BLOCK_RE = re.compile(r'<pre class="code-block"([^>]*)><code>([\s\S]*?)</code></pre>')
 HEADING_RE = re.compile(r"<(h[23])\s+([^>]*?)>([\s\S]*?)</\1>")
+TABLE_RE = re.compile(r"(<table\b[\s\S]*?</table>)")
 
 
 def enhance_body(body_html: str, rel_root: str) -> tuple[str, list[tuple[str, str, str]]]:
@@ -278,6 +279,7 @@ def enhance_body(body_html: str, rel_root: str) -> tuple[str, list[tuple[str, st
         )
 
     body_html = HEADING_RE.sub(handle_heading, body_html)
+    body_html = TABLE_RE.sub(r'<div class="table-wrap">\1</div>', body_html)
     return body_html, toc
 
 
@@ -462,7 +464,7 @@ a:hover { color: var(--accent-hover); text-decoration: underline; }
 .nav-list a.active { color: var(--fg); border-left-color: var(--accent); font-weight: 600; }
 
 .content-col { min-width: 0; padding: 28px 40px 64px; }
-.content-inner { max-width: 760px; margin: 0 auto; }
+.content-inner { max-width: 760px; margin: 0 auto; min-width: 0; }
 .breadcrumbs { font-size: 12.5px; color: var(--muted); margin-bottom: 4px; }
 .content-inner h1 {
   margin: 0 0 16px;
@@ -504,10 +506,17 @@ h2:hover .anchor, h3:hover .anchor, .anchor:focus {
   padding: 1px 4px;
   border-radius: 3px;
 }
+.table-wrap {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  margin: 12px 0 18px;
+  -webkit-overflow-scrolling: touch;
+}
 .content-inner table {
   width: 100%;
   border-collapse: collapse;
-  margin: 12px 0 18px;
+  margin: 0;
   font-size: 13.8px;
 }
 .content-inner th, .content-inner td {
@@ -515,6 +524,10 @@ h2:hover .anchor, h3:hover .anchor, .anchor:focus {
   padding: 7px 10px;
   border-bottom: 1px solid var(--line-soft);
   vertical-align: top;
+  overflow-wrap: break-word;
+}
+.content-inner td code, .content-inner th code {
+  overflow-wrap: anywhere;
 }
 .content-inner th {
   font-weight: 600;
@@ -687,7 +700,6 @@ h2:hover .anchor, h3:hover .anchor, .anchor:focus {
     z-index: 50;
   }
   .content-col { padding: 20px 16px 48px; }
-  .content-inner table { display: block; overflow-x: auto; }
 }
 """
 
