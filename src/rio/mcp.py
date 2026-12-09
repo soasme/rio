@@ -34,6 +34,7 @@ from rio.inbox import (
 from rio.mcp_client import McpClient, McpServerConfig
 from rio.mcp_skills import SKILLS_EXTENSION, SkillCatalog
 from rio.mcp_tasks import TASKS_EXTENSION, TaskManager, client_supports_tasks
+from rio.net import NetManager
 from rio.version import current_version
 from rio.vfs import RioVfs
 
@@ -124,6 +125,7 @@ class Server:
             extensions=extensions,
             ext_ctx=self.ext_ctx,
         )
+        self.net_manager = NetManager()
         self.tasks = TaskManager()
         self.skills = SkillCatalog(cwd, roots=skills_dirs)
         self.vfs = RioVfs(
@@ -134,6 +136,7 @@ class Server:
             inbox=self.inbox,
             extensions=self.extensions,
             ext_ctx=self.ext_ctx,
+            net_manager=self.net_manager,
         )
         self.async_tasks = async_tasks
         if self.extensions is not None and self.ext_ctx is not None:
@@ -417,6 +420,7 @@ class Server:
                 self.ext_ctx,
             )
         self.tasks.close()
+        self.net_manager.close()
         self.cmd_manager.close()
         self.mcp_client.close()
         self.inbox.close()

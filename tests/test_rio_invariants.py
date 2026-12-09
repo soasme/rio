@@ -61,6 +61,7 @@ def test_src_rio_import_graph_is_acyclic_and_layered() -> None:
         "rio.shellenv",
         "rio.snapshots",
         "rio.hooks",
+        "rio.net",
         "rio.mcp_oauth",
         "rio.mcp_skills",
         "rio.mcp_tasks",

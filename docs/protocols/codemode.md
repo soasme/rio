@@ -38,7 +38,7 @@ Instead of injecting schemas or helper globals into the prompt, the model discov
 
 | Path | Mode | Behavior |
 | --- | --- | --- |
-| `/rio/` | `"r"` | Top-level index of available namespaces (`/rio/fs/`, `/rio/cmd/`, `/rio/proc/`, `/rio/mcp/`, `/rio/skills/`, `/rio/inbox/`, `/rio/docs/`, plus `/rio/ext/` and custom `/rio/<ns>/` mounts when extensions are loaded). |
+| `/rio/` | `"r"` | Top-level index of available namespaces (`/rio/fs/`, `/rio/cmd/`, `/rio/proc/`, `/rio/net/`, `/rio/mcp/`, `/rio/skills/`, `/rio/inbox/`, `/rio/docs/`, plus `/rio/ext/` and custom `/rio/<ns>/` mounts when extensions are loaded). |
 | `/rio/fs/` or `/rio/fs/<dir>` | `"r"` | Sorted directory listing inside `cwd` (trailing `/` on subdirectories; `.git` and `__pycache__` skipped; traversal outside `cwd` raises `PermissionError`). |
 | `/rio/cmd/` | `"r"` | Usage notes and list of submitted asynchronous command jobs (`id`, `status`, `command`). |
 | `/rio/cmd` or `/rio/cmd/new` | `"r+"` / `"w"` | Write a command string (or JSON / Python dict `{"command": ..., "timeout_s": ...}`, timeout `1..86400`, default `120`) to submit an async background request; `read()` immediately returns its job path (`/rio/cmd/0001`). |
@@ -58,6 +58,16 @@ Instead of injecting schemas or helper globals into the prompt, the model discov
 | `/rio/proc/<pid>/ctl` | `"w"` / `"r+"` | Plan 9 process control verbs: `stop` (`SIGSTOP`), `start` (`SIGCONT`), `waitstop`, `kill`, `killgrp`, `interrupt` (`SIGINT`), `terminate` (`SIGTERM`), `hangup` (`SIGHUP`). |
 | `/rio/proc/<pid>/note` | `"r"` / `"w"` / `"r+"` | Write a Plan 9 note (`interrupt`, `terminate`, `hangup`, `alarm`, `stop`, `cont`, `kill`, `usr1`, `usr2`) to `<pid>`; read recorded notes posted to `<pid>`. |
 | `/rio/proc/<pid>/notepg` | `"w"` / `"r+"` | Deliver a Plan 9 note to the process's entire process group (`pgid`). |
+| `/rio/net/` | `"r"` | Plan 9 `ip(3)` / `ndb(8)` networking index (`tcp/`, `udp/`, `tls/`, `cs`, `dns`, and active connections). |
+| `/rio/net/cs` | `"r+"` | Connection server: write `[proto!]host!port` (`tcp`, `udp`, or `tls`) and read `/rio/net/<proto>/clone <ip>!<port>` entries. |
+| `/rio/net/dns` | `"r+"` | DNS lookup: write `<hostname> [ip\|a\|aaaa]` and read `<hostname> ip <addr>` lines. |
+| `/rio/net/<proto>/` | `"r"` | Lists `clone` and allocated connection directories (`0/`, `1/`, ...) for `tcp`, `udp`, or `tls`. |
+| `/rio/net/<proto>/clone` | `"r"` / `"r+"` | Read to allocate a new connection id (`0`); or write an initial `ctl` command (e.g. `connect host!port` or `announce 127.0.0.1!0`) in `"r+"` mode and read the id. |
+| `/rio/net/<proto>/<id>/` | `"r"` | Lists per-connection files (`ctl`, `data`, `local`, `remote`, `status`, plus `listen` for `tcp`). |
+| `/rio/net/<proto>/<id>/ctl` | `"w"` / `"r+"` | Plan 9 control commands: `connect host!port`, `announce 127.0.0.1!0` (`tcp`/`udp`, loopback-only by default), `timeout <sec>` (`0.1..60`), `hangup`, `close`. |
+| `/rio/net/<proto>/<id>/data` | `"r"` / `"w"` | Write UTF-8 bytes (up to 1 MiB) to send; read available bytes (up to 1 MiB; `""` on EOF). |
+| `/rio/net/tcp/<id>/listen` | `"r"` | Blocks until a peer connects to an announced TCP listener and returns the accepted `<new_id>`. |
+| `/rio/net/<proto>/<id>/{status,local,remote}` | `"r"` | Connection state (`Allocated`, `Announced`, `Established`, `Closed`) and Plan 9 `<ip>!<port>` endpoints. |
 | `/rio/mcp/` | `"r"` | Configured external MCP server names (opens no connections). |
 | `/rio/mcp/<server>/` | `"r"` | Lazily connects and lists tool names with 1-line summaries. |
 | `/rio/mcp/<server>/<tool>` | `"r"` | Full description, `input_schema`, and call syntax for one tool. |
@@ -79,7 +89,7 @@ Instead of injecting schemas or helper globals into the prompt, the model discov
 | `/rio/ext/<tool>` | `"r"` / `"r+"` | Read schema & description, or write `repr(args)` in `"r+"` mode and `eval(f.read())` to execute. |
 | `/rio/<namespace>/<path>` | `"r"` / `"r+"` / `"w"` | Custom virtual namespace mounted by a loaded extension via `rio.register_vfs()`. |
 
-All `/rio/` paths except `/rio/cmd`, `/rio/cmd/new`, `/rio/cmd/<id>/ctl`, `/rio/proc/<pid>/{ctl,note,notepg}`, `/rio/mcp/<server>/<tool>`, `/rio/inbox*` write endpoints, `/rio/ext/<tool>`, and writable custom extension VFS mounts are strictly read-only (`PermissionError` on write). Path traversal (`..` or NUL bytes) is always rejected with `PermissionError`.
+All `/rio/` paths except `/rio/cmd`, `/rio/cmd/new`, `/rio/cmd/<id>/ctl`, `/rio/proc/<pid>/{ctl,note,notepg}`, `/rio/net/{cs,dns,<proto>/clone,<proto>/<id>/{ctl,data}}`, `/rio/mcp/<server>/<tool>`, `/rio/inbox*` write endpoints, `/rio/ext/<tool>`, and writable custom extension VFS mounts are strictly read-only (`PermissionError` on write). Path traversal (`..` or NUL bytes) is always rejected with `PermissionError`.
 
 ## Steering & Event Inbox Protocol (v1)
 

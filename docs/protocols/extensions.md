@@ -34,7 +34,7 @@ Paths are deduplicated by resolved path while preserving first-seen order. Untru
 | `register_tool` | `register_tool(tool: ToolDefinition)` | Registers a callable tool. Cannot override `"python"` or a tool owned by another extension (same extension may re-register). |
 | `set_tool_exposure` | `set_tool_exposure(name, exposure)` | Dynamically changes a tool between `"codemode"`, `"direct"`, and `"hidden"`. |
 | `get_tools` | `get_tools() -> list[ToolInfo]` | Returns sorted metadata snapshots for all registered extension tools. |
-| `register_vfs` | `register_vfs(namespace, *, description, read, write=None)` | Mounts `/rio/<namespace>/` in Small Python's `open()` and adds it to `/rio/`. Cannot override reserved namespaces (`fs`, `cmd`, `proc`, `mcp`, `skills`, `inbox`, `ext`, `docs`) or another extension's mount. |
+| `register_vfs` | `register_vfs(namespace, *, description, read, write=None)` | Mounts `/rio/<namespace>/` in Small Python's `open()` and adds it to `/rio/`. Cannot override reserved namespaces (`fs`, `cmd`, `proc`, `net`, `mcp`, `skills`, `inbox`, `ext`, `docs`) or another extension's mount. |
 | `register_mcp_server` | `register_mcp_server(name, config)` | Programmatically registers a stdio or Streamable HTTP `McpServerConfig` (or dict). Must specify exactly one of `command` or `url`. User `~/.rio/mcp.json` and ACP session servers take precedence on name collisions. |
 | `unregister_mcp_server` | `unregister_mcp_server(name)` | Removes an MCP server registered by the same extension. |
 | `register_command` | `register_command(name, handler, *, description="")` | Registers a workflow command `handler(argv: list[str], ctx: ExtensionContext) -> int \| None`, invoked via `rio ext run <name>`. |

@@ -125,13 +125,14 @@ theorem dir_read_requires_flag (skillsCap : Bool) :
     dirReadAllowed skillsCap false = false := by cases skillsCap <;> rfl
 
 /-- Virtual `/rio/` paths: only `/rio/cmd`, `/rio/cmd/<id>/ctl`,
-    `/rio/proc/<pid>/{ctl,note,notepg}`, `/rio/mcp/<server>/<tool>`,
-    `/rio/inbox*`, and `/rio/ext/<tool>` are writable;
-    all discovery, status, output, wait, proc inspection, inbox reads, docs, and
+    `/rio/proc/<pid>/{ctl,note,notepg}`, `/rio/net/{cs,dns,<proto>/clone,<proto>/<id>/{ctl,data}}`,
+    `/rio/mcp/<server>/<tool>`, `/rio/inbox*`, and `/rio/ext/<tool>` are writable;
+    all discovery, status, output, wait, proc/net inspection, inbox reads, docs, and
     skill paths are read-only. -/
 inductive VfsPath where
   | root | fs | cmdRead | cmdSubmit | cmdCtl | procRead | procCtl | procNote
-  | mcpIndex | mcpServer | mcpTool | skills | docs | inboxRead | inboxWrite | extRead | extWrite
+  | netRead | netWrite | mcpIndex | mcpServer | mcpTool | skills | docs
+  | inboxRead | inboxWrite | extRead | extWrite
   deriving DecidableEq, Repr
 
 def vfsWritable : VfsPath → Bool
@@ -139,6 +140,7 @@ def vfsWritable : VfsPath → Bool
   | .cmdCtl => true
   | .procCtl => true
   | .procNote => true
+  | .netWrite => true
   | .mcpTool => true
   | .inboxWrite => true
   | .extWrite => true
@@ -149,6 +151,7 @@ theorem only_writable_vfs_paths :
     vfsWritable .fs = false ∧
     vfsWritable .cmdRead = false ∧
     vfsWritable .procRead = false ∧
+    vfsWritable .netRead = false ∧
     vfsWritable .mcpIndex = false ∧
     vfsWritable .mcpServer = false ∧
     vfsWritable .skills = false ∧
@@ -159,6 +162,7 @@ theorem only_writable_vfs_paths :
     vfsWritable .cmdCtl = true ∧
     vfsWritable .procCtl = true ∧
     vfsWritable .procNote = true ∧
+    vfsWritable .netWrite = true ∧
     vfsWritable .mcpTool = true ∧
     vfsWritable .inboxWrite = true ∧
     vfsWritable .extWrite = true := by decide
@@ -168,6 +172,15 @@ def procPidAllowed (sessionPids : List Nat) (pid : Nat) : Bool := pid ∈ sessio
 
 theorem foreign_pid_is_rejected : procPidAllowed [101, 102] 1 = false := by decide
 theorem owned_pid_is_allowed : procPidAllowed [101, 102] 101 = true := by decide
+
+/-- Plan 9 `/rio/net/` policy: disabled networking or metadata targets (without opt-in) are blocked. -/
+def netTargetAllowed (enabled allowMetadata isMetadata : Bool) : Bool :=
+  enabled && (!isMetadata || allowMetadata)
+
+theorem net_blocks_metadata_by_default (enabled : Bool) :
+    netTargetAllowed enabled false true = false := by cases enabled <;> rfl
+theorem net_disabled_blocks_all (allowMeta isMeta : Bool) :
+    netTargetAllowed false allowMeta isMeta = false := by rfl
 
 /-- Steering & MCP event inbox: an unread event is piggybacked onto a tool result once
     (`unread → delivered`), and subsequent drains do not re-emit already-delivered events. -/
@@ -228,7 +241,7 @@ theorem ext_never_loads_from_repo (user repo₁ repo₂ explicit : List String) 
     loadUserExtensionsOnly user repo₁ explicit = loadUserExtensionsOnly user repo₂ explicit := rfl
 
 def reservedVfsNamespaces : List String :=
-  ["fs", "cmd", "proc", "mcp", "skills", "inbox", "ext", "docs"]
+  ["fs", "cmd", "proc", "net", "mcp", "skills", "inbox", "ext", "docs"]
 
 def canMountVfs (ns : String) : Bool := !(ns ∈ reservedVfsNamespaces)
 
@@ -236,6 +249,7 @@ theorem ext_reserved_vfs_protected :
     canMountVfs "fs" = false ∧
     canMountVfs "cmd" = false ∧
     canMountVfs "proc" = false ∧
+    canMountVfs "net" = false ∧
     canMountVfs "mcp" = false ∧
     canMountVfs "skills" = false ∧
     canMountVfs "inbox" = false ∧

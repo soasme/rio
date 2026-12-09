@@ -1,7 +1,7 @@
 """Extension runtime (`rio.extensions`): trust isolation, fail-closed guards, and bounded loops.
 
 Models Rio's Extension API (v1) invariants including rejected transitions:
-- Reserved `/rio/` namespaces (`fs`, `cmd`, `proc`, `mcp`, `skills`, `inbox`, `ext`, `docs`)
+- Reserved `/rio/` namespaces (`fs`, `cmd`, `proc`, `net`, `mcp`, `skills`, `inbox`, `ext`, `docs`)
   cannot be overwritten by extensions.
 - `before_*` guard handlers fail closed: returning `block=True` or raising an error
   blocks execution (`guard == "executed"` requires `last_guard_ok`).

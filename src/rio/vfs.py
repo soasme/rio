@@ -35,6 +35,7 @@ from rio.inbox import (
 )
 from rio.mcp_client import McpClient, McpClientError
 from rio.mcp_skills import SkillCatalog
+from rio.net import NET_PROTOS, NetManager, NetProto, parse_proto
 
 if TYPE_CHECKING:
     from rio.extensions.runtime import ExtensionRuntime
@@ -48,6 +49,8 @@ ROOT_INDEX = (
     " then read <job>/wait, <job>/status, <job>/output, or write 'kill' to <job>/ctl\n"
     "/rio/proc/    Plan 9 process interface for session jobs: read /rio/proc/, /rio/proc/<pid>/,"
     " status, args, cwd, fd, output, wait, note; write ctl, note, or notepg\n"
+    "/rio/net/     Plan 9 networking (tcp, udp, tls, cs, dns): open('/rio/net/tcp/clone').read(),"
+    " write 'connect host!port' to ctl, write/read data, 'hangup' to close\n"
     "/rio/mcp/     configured MCP servers (read /rio/mcp/<server>/, /rio/mcp/<server>/<tool>;"
     " open(..., 'r+'), write(repr(args)), eval(read()) to call)\n"
     "/rio/skills/  available Agent Skills (read /rio/skills/<source>/<path>)\n"
@@ -73,6 +76,18 @@ PROC_HELP = (
     "  |  notepg\n"
 )
 _PROC_FILES = ("args", "ctl", "cwd", "fd", "note", "notepg", "output", "status", "wait")
+
+NET_HELP = (
+    'dial:   cid = open("/rio/net/tcp/clone").read().strip(); '
+    'open(f"/rio/net/tcp/{cid}/ctl", "w").write("connect host!port")\n'
+    'io:     open(f"/rio/net/tcp/{cid}/data", "w").write(req); '
+    'resp = open(f"/rio/net/tcp/{cid}/data").read()\n'
+    'listen: open(f"/rio/net/tcp/{cid}/ctl", "w").write("announce 127.0.0.1!0"); '
+    'sid = open(f"/rio/net/tcp/{cid}/listen").read().strip()\n'
+    'lookup: open("/rio/net/cs", "r+") (write "tcp!host!port")  |  /rio/net/dns (write "host")\n'
+    "protos: tcp/, udp/, tls/, cs, dns\n"
+)
+_NET_CONN_FILES = ("ctl", "data", "listen", "local", "remote", "status")
 
 INBOX_HELP = (
     'read:      open("/rio/inbox/unread").read()  |  open("/rio/inbox/<id>").read()\n'
@@ -152,10 +167,12 @@ class RioVfs:
         extensions: ExtensionRuntime | None = None,
         ext_ctx: ExtensionContext | None = None,
         docs_root: Path | None = None,
+        net_manager: NetManager | None = None,
     ) -> None:
         self.cwd = cwd.resolve()
         self.mcp_client = mcp_client
         self.cmd_manager = cmd_manager
+        self.net_manager = net_manager if net_manager is not None else NetManager()
         self.skills = skills if skills is not None else SkillCatalog(self.cwd)
         self.inbox = inbox
         self.extensions = extensions
@@ -190,6 +207,8 @@ class RioVfs:
             return self._read_cmd(rest)
         if namespace == "proc":
             return self._read_proc(rest)
+        if namespace == "net":
+            return self._read_net(rest)
         if namespace == "mcp":
             return self._read_mcp(rest)
         if namespace == "skills":
@@ -218,6 +237,8 @@ class RioVfs:
                 return self._write_cmd(rest, payload, path)
             if namespace == "proc":
                 return self._write_proc(rest, payload, path)
+            if namespace == "net":
+                return self._write_net(rest, payload, path)
             if namespace == "mcp":
                 return self._write_mcp(rest, payload, path)
             if namespace == "inbox":
@@ -232,8 +253,9 @@ class RioVfs:
                     return provider.write(rest, payload, self.ext_ctx)
         raise PermissionError(
             "Virtual path is read-only (writable: /rio/cmd, /rio/cmd/<id>/ctl, "
-            "/rio/proc/<pid>/{ctl,note,notepg}, /rio/mcp/<server>/<tool>, "
-            f"/rio/inbox*, /rio/ext/<tool>): {path}"
+            "/rio/proc/<pid>/{ctl,note,notepg}, /rio/net/{cs,dns,<proto>/clone,"
+            "<proto>/<id>/{ctl,data}}, /rio/mcp/<server>/<tool>, /rio/inbox*, "
+            f"/rio/ext/<tool>): {path}"
         )
 
     def _write_cmd(self, rest: list[str], payload: str, path: str) -> str:
@@ -308,6 +330,76 @@ class RioVfs:
             if sub == "notepg":
                 return self.cmd_manager.proc_note(pid, payload, group=True)
         raise PermissionError(f"Proc path is read-only: {path}")
+
+    def _parse_net_proto(self, raw: str) -> NetProto:
+        proto = parse_proto(raw)
+        if proto is not None:
+            return proto
+        raise FileNotFoundError(f"Unknown net protocol: /rio/net/{raw}")
+
+    def _read_net(self, rest: list[str]) -> str:
+        if not rest:
+            rows: list[str] = []
+            for proto in NET_PROTOS:
+                for info in self.net_manager.list_proto(proto):
+                    endpoints = " ".join(x for x in (info.local, info.remote) if x)
+                    rows.append(f"{proto}/{info.conn_id}\t{info.state}\t{endpoints}")
+            body = "\n".join(rows) + "\n" if rows else "(no active connections)\n"
+            return NET_HELP + body
+        if rest in (["cs"], ["dns"]):
+            raise PermissionError(
+                f"Write a query to /rio/net/{rest[0]} in 'r+' mode before reading"
+            )
+        proto = self._parse_net_proto(rest[0])
+        if len(rest) == 1:
+            entries = [
+                "clone",
+                *(f"{info.conn_id}/" for info in self.net_manager.list_proto(proto)),
+            ]
+            return "\n".join(entries) + "\n"
+        if rest[1] == "clone" and len(rest) == 2:
+            return self.net_manager.clone(proto)
+        conn_id = rest[1]
+        if len(rest) == 2:
+            self.net_manager.status(proto, conn_id)  # verify connection exists
+            files = (
+                _NET_CONN_FILES
+                if proto == "tcp"
+                else tuple(f for f in _NET_CONN_FILES if f != "listen")
+            )
+            return "\n".join(files) + "\n"
+        if len(rest) == 3:
+            sub = rest[2]
+            if sub == "status":
+                return self.net_manager.status(proto, conn_id)
+            if sub == "local":
+                return self.net_manager.local(proto, conn_id)
+            if sub == "remote":
+                return self.net_manager.remote(proto, conn_id)
+            if sub == "data":
+                return self.net_manager.read_data(proto, conn_id)
+            if sub == "listen":
+                return self.net_manager.listen(proto, conn_id)
+            if sub == "ctl":
+                raise PermissionError(f"Virtual file is write-only: /rio/net/{proto}/{conn_id}/ctl")
+        raise FileNotFoundError(f"No such net path: /rio/net/{'/'.join(rest)}")
+
+    def _write_net(self, rest: list[str], payload: str, path: str) -> str:
+        if rest == ["cs"]:
+            return self.net_manager.cs(payload)
+        if rest == ["dns"]:
+            return self.net_manager.dns(payload)
+        if len(rest) >= 2:
+            proto = self._parse_net_proto(rest[0])
+            if rest[1] == "clone" and len(rest) == 2:
+                return self.net_manager.clone(proto, initial_ctl=payload)
+            if len(rest) == 3:
+                conn_id, sub = rest[1], rest[2]
+                if sub == "ctl":
+                    return self.net_manager.ctl(proto, conn_id, payload)
+                if sub == "data":
+                    return self.net_manager.write_data(proto, conn_id, payload)
+        raise PermissionError(f"Net path is read-only: {path}")
 
     def _iter_doc_files(self, base: Path) -> list[Path]:
         assert self.docs_root is not None

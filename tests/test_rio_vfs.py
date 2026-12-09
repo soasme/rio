@@ -341,7 +341,7 @@ def test_vfs_plan9_proc_notes_isolation_and_permissions(tmp_path: Path) -> None:
     code = (
         # Deliver SIGTERM via /rio/proc/<pid>/notepg to a trapping script
         'with open("/rio/cmd", "r+") as f:\n'
-        "    f.write(\"trap 'echo GOT_TERM; exit 42' TERM; echo READY; sleep 30\")\n"
+        "    f.write(\"trap 'echo GOT_TERM; exit 42' TERM; echo READY; sleep 30 & wait $!\")\n"
         "    job = f.read().strip()\n"
         "pid = [x[5:] for x in open(job).read().splitlines() if x.startswith('pid: ')][0]\n"
         # Wait briefly until bash installs trap and prints READY
@@ -353,6 +353,7 @@ def test_vfs_plan9_proc_notes_isolation_and_permissions(tmp_path: Path) -> None:
         "    posted = f.read().strip()\n"
         'assert posted.startswith("posted terminate to pgrp "), posted\n'
         'wait_out = open(f"/rio/proc/{pid}/wait").read().strip()\n'
+        "assert \"'exit 42'\" in wait_out or \"'killed'\" in wait_out, wait_out\n"
         'assert "terminate" in open(f"/rio/proc/{pid}/note").read()\n'
         # Foreign host PIDs must never be visible or controllable
         f'for bad_pid in ("1", "{foreign_pid}", "notapid"):\n'
@@ -379,3 +380,143 @@ def test_vfs_plan9_proc_notes_isolation_and_permissions(tmp_path: Path) -> None:
     )
     out = tools.run_code(code, 10, tmp_path, tmp_path / "o.txt")
     assert out.startswith("proc-notes-ok\n[exit 0, "), out
+
+
+def test_vfs_plan9_net_tcp_udp_cs_dns_and_http(tmp_path: Path) -> None:
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    class _HelloHandler(BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args: object) -> None:
+            return
+
+        def do_GET(self) -> None:
+            body = f"hello:{self.path}".encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.wfile.write(body)
+
+    srv = HTTPServer(("127.0.0.1", 0), _HelloHandler)
+    port = srv.server_address[1]
+    thread = threading.Thread(target=srv.serve_forever, daemon=True)
+    thread.start()
+    try:
+        code = (
+            'assert "/rio/net/" in open("/rio/").read()\n'
+            'assert "tcp/" in open("/rio/net/").read()\n'
+            # Plan 9 cs and dns lookups
+            'with open("/rio/net/cs", "r+") as f:\n'
+            f'    f.write("tcp!127.0.0.1!{port}")\n'
+            f'    assert "/rio/net/tcp/clone 127.0.0.1!{port}" in f.read()\n'
+            'with open("/rio/net/dns", "r+") as f:\n'
+            '    f.write("localhost a")\n'
+            '    assert "localhost ip 127.0.0.1" in f.read()\n'
+            # Plan 9 TCP client talking HTTP/1.1 via clone -> ctl -> data -> hangup
+            'cid = open("/rio/net/tcp/clone").read().strip()\n'
+            'assert "ctl" in open(f"/rio/net/tcp/{cid}/").read().splitlines()\n'
+            'with open(f"/rio/net/tcp/{cid}/ctl", "w") as f:\n'
+            f'    f.write("connect 127.0.0.1!{port}")\n'
+            'assert open(f"/rio/net/tcp/{cid}/status").read().startswith("Established ")\n'
+            f'assert open(f"/rio/net/tcp/{{cid}}/remote").read().strip() == "127.0.0.1!{port}"\n'
+            'with open(f"/rio/net/tcp/{cid}/data", "w") as f:\n'
+            '    f.write("GET /plan9 HTTP/1.1\\r\\n"'
+            ' "Host: localhost\\r\\nConnection: close\\r\\n\\r\\n")\n'
+            'resp = open(f"/rio/net/tcp/{cid}/data").read()\n'
+            'assert "200 OK" in resp and "hello:/plan9" in resp, resp\n'
+            'with open(f"/rio/net/tcp/{cid}/ctl", "w") as f:\n'
+            '    f.write("hangup")\n'
+            'assert open(f"/rio/net/tcp/{cid}/status").read().strip().startswith("Closed")\n'
+            # Plan 9 TCP announce + connect + listen + data exchange inside one script
+            'with open("/rio/net/tcp/clone", "r+") as f:\n'
+            '    f.write("announce *!0")\n'
+            "    lid = f.read().strip()\n"
+            'listen_addr = open(f"/rio/net/tcp/{lid}/local").read().strip()\n'
+            'assert listen_addr.startswith("127.0.0.1!"), listen_addr\n'
+            'with open("/rio/net/tcp/clone", "r+") as f:\n'
+            '    f.write(f"connect {listen_addr}")\n'
+            "    peer_c = f.read().strip()\n"
+            'peer_s = open(f"/rio/net/tcp/{lid}/listen").read().strip()\n'
+            'with open(f"/rio/net/tcp/{peer_c}/data", "w") as f:\n'
+            '    f.write("ping-tcp")\n'
+            'assert open(f"/rio/net/tcp/{peer_s}/data").read() == "ping-tcp"\n'
+            'with open(f"/rio/net/tcp/{peer_s}/data", "w") as f:\n'
+            '    f.write("pong-tcp")\n'
+            'assert open(f"/rio/net/tcp/{peer_c}/data").read() == "pong-tcp"\n'
+            # Plan 9 UDP announce + connect + datagram exchange
+            'with open("/rio/net/udp/clone", "r+") as f:\n'
+            '    f.write("announce 127.0.0.1!0")\n'
+            "    u_srv = f.read().strip()\n"
+            'u_addr = open(f"/rio/net/udp/{u_srv}/local").read().strip()\n'
+            'with open("/rio/net/udp/clone", "r+") as f:\n'
+            '    f.write(f"connect {u_addr}")\n'
+            "    u_cli = f.read().strip()\n"
+            'with open(f"/rio/net/udp/{u_cli}/data", "w") as f:\n'
+            '    f.write("udp-dgram")\n'
+            'assert open(f"/rio/net/udp/{u_srv}/data").read() == "udp-dgram"\n'
+            'print("net-ok")\n'
+        )
+        out = tools.run_code(code, 10, tmp_path, tmp_path / "o.txt")
+        assert out.startswith("net-ok\n[exit 0, "), out
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_vfs_plan9_net_policy_metadata_block_and_permissions(tmp_path: Path) -> None:
+    from rio.extensions.runtime import ExtensionRuntime
+    from rio.extensions.types import ExtensionError
+    from rio.net import NetManager, NetPolicy
+
+    # Extensions cannot mount reserved /rio/net/ namespace.
+    rt = ExtensionRuntime()
+    with pytest.raises(ExtensionError, match="reserved /rio/net/"):
+        rt.load_setup(
+            "bad_net",
+            lambda rio: rio.register_vfs("net", description="hijack", read=lambda *_: ""),
+        )
+
+    # Default policy blocks cloud metadata IP, non-loopback bind, and respects allow/deny lists.
+    nm = NetManager()
+    try:
+        with pytest.raises(PermissionError, match="metadata"):
+            nm.clone("tcp", "connect 169.254.169.254!80")
+        with pytest.raises(PermissionError, match="metadata"):
+            nm.cs("tcp!metadata.google.internal!80")
+        with pytest.raises(PermissionError, match="non-loopback"):
+            nm.clone("tcp", "announce 0.0.0.0!0")
+    finally:
+        nm.close()
+
+    disabled = NetManager(NetPolicy(enabled=False))
+    with pytest.raises(PermissionError, match="disabled"):
+        disabled.clone("tcp")
+    disabled.close()
+
+    allow_only = NetManager(NetPolicy(allow_hosts=["127.0.0.1"]))
+    try:
+        with pytest.raises(PermissionError, match="allow_hosts"):
+            allow_only.cs("tcp!example.com!80")
+    finally:
+        allow_only.close()
+
+    # Inside Small Python, read-only net paths reject writes and write-only ctl rejects reads.
+    code = (
+        'cid = open("/rio/net/tcp/clone").read().strip()\n'
+        'for ro in ("/rio/net", "/rio/net/tcp", f"/rio/net/tcp/{cid}/status"):\n'
+        "    try:\n"
+        '        with open(ro, "w") as f:\n'
+        '            f.write("x")\n'
+        '        raise AssertionError("ro write should fail")\n'
+        "    except PermissionError:\n"
+        "        pass\n"
+        "try:\n"
+        '    open(f"/rio/net/tcp/{cid}/ctl").read()\n'
+        '    raise AssertionError("ctl read should fail")\n'
+        "except PermissionError:\n"
+        "    pass\n"
+        'print("net-policy-ok")\n'
+    )
+    out = tools.run_code(code, 10, tmp_path, tmp_path / "o.txt")
+    assert out.startswith("net-policy-ok\n[exit 0, "), out

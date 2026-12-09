@@ -105,6 +105,25 @@ Place Python extensions in `~/.rio/extensions/<name>.py` or `~/.rio/extensions/<
 
 Repository directories (`<cwd>/.rio/extensions/`) are never auto-loaded. See [Extensions API (v1)](../protocols/extensions.md) for the full contract.
 
+## Network Policy (`~/.rio/config.json`)
+
+Control `/rio/net/` networking (TCP, UDP, TLS, `cs`, `dns`) under `"net_policy"` in `~/.rio/config.json` (never read from a repository):
+
+```json
+{
+  "net_policy": {
+    "enabled": true,
+    "allow_hosts": [],
+    "deny_hosts": ["*.internal"],
+    "allow_metadata": false,
+    "allow_non_loopback_bind": false
+  }
+}
+```
+
+- Cloud metadata and link-local addresses (`169.254.169.254`, `169.254.0.0/16`, `fe80::/10`, `metadata.google.internal`) are blocked unless `"allow_metadata": true`.
+- `announce` binds only to loopback (`127.0.0.1` / `::1`; `*` maps to `127.0.0.1`) unless `"allow_non_loopback_bind": true`.
+
 ## ACP Model Catalog (`~/.rio/config.json`)
 
 Override the model dropdown options shown in `rio acp` for any agent CLI under `"models"` in `~/.rio/config.json`:

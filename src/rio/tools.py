@@ -113,7 +113,7 @@ PYTHON = {
         "Run Python 3 code in Small Python (core Python 3 language features and builtins only; "
         "no stdlib imports). open() accesses files in the working directory, a fresh per-call "
         "/tmp, and virtual paths under /rio/ (read open('/rio/').read() to discover /rio/fs/, "
-        "/rio/cmd/, /rio/proc/, /rio/mcp/, /rio/skills/, /rio/inbox/, and /rio/docs/). "
+        "/rio/cmd/, /rio/proc/, /rio/net/, /rio/mcp/, /rio/skills/, /rio/inbox/, and /rio/docs/). "
         "Execution stops after timeout_s seconds (default 120). Long output shows its head and "
         "tail with the path of the full output."
     ),
@@ -187,16 +187,29 @@ def run_code(
     killed = False
     worker_error = False
     owned_cmd = False
+    owned_net = False
     cmds: CmdManager | None = cmd_manager
+    nets: Any = None
     if vfs is None:
         from rio.cmd import CmdManager as _CmdManager
         from rio.mcp_client import McpClient as _McpClient
+        from rio.net import NetManager as _NetManager
         from rio.vfs import RioVfs as _RioVfs
 
         client = mcp_client if mcp_client is not None else _McpClient({})
         owned_cmd = cmd_manager is None
         cmds = cmd_manager if cmd_manager is not None else _CmdManager(cwd, out.parent)
-        vfs = _RioVfs(cwd, client, cmds, inbox=inbox, extensions=extensions, ext_ctx=ext_ctx)
+        owned_net = True
+        nets = _NetManager()
+        vfs = _RioVfs(
+            cwd,
+            client,
+            cmds,
+            inbox=inbox,
+            extensions=extensions,
+            ext_ctx=ext_ctx,
+            net_manager=nets,
+        )
 
     ensure_private_dir(out.parent)
     try:
@@ -226,6 +239,8 @@ def run_code(
                 worker_error = True
                 _write(f"WorkerError: {exc}\n")
     finally:
+        if owned_net and nets is not None:
+            nets.close()
         if owned_cmd and cmds is not None:
             cmds.close()
 
