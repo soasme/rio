@@ -223,7 +223,7 @@ def run_case(
         (output / "agent.stdout").write_text(process.stdout)
         (output / "agent.stderr").write_text(process.stderr)
         changed = capture_patch(base, workspace, output / "agent.diff")
-        metrics = run_metrics(home / ".rio" / "runs")
+        metrics = run_metrics(home / ".local" / "state" / "rio" / "runs")
         graded = grade(case, base, workspace, image, timeout=timeout)
         save(output / "grade.json", asdict(graded))
         status = trial_status(spec, process, metrics, graded)
