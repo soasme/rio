@@ -1,3 +1,13 @@
+# 0.14.0
+
+* fix(docs): wrap wide tables in scrollable container so they never overlap right TOC
+* chore: switch type checker from mypy to ty
+* docs: adopt Pi-style flat docs structure, add skills/steering/sdk guides and examples
+* refactor: replace pydantic with stdlib dataclasses and move temporal-typing to dev deps
+* feat(oafs)!: formalize tool-agnostic Plan 9 Open Agent File System v1 at root /
+* feat(vfs): expose Plan 9 /rio/net/ networking interface (tcp, udp, tls, cs, dns)
+* feat(vfs): expose Plan 9 /rio/proc/ process inspection and control interface
+
 # 0.13.1
 
 * fix(evals): include docs/ in eval Docker build context for wheel force-include
