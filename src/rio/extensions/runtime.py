@@ -291,6 +291,8 @@ class ExtensionRuntime:
         """Register an in-memory extension factory ``setup(rio)``."""
         if not valid_name(name):
             raise ExtensionError(f"Invalid extension name: {name!r}")
+        if any(info.name == name for info in self.loaded_extensions()):
+            raise ExtensionError(f"Extension {name!r} is already loaded")
         api = ExtensionAPI(self, name)
         setup_fn(api)
         with self._lock:

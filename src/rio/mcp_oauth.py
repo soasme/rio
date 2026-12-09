@@ -9,6 +9,7 @@ authorization server metadata discovery, then requests an access token using
 from __future__ import annotations
 
 import base64
+import ipaddress
 import json
 import re
 import time
@@ -166,11 +167,12 @@ def client_credentials_token(server_url: str, oauth: McpOAuth, www_authenticate:
             "client_assertion_type": "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",
             "client_assertion": assertion(oauth, endpoint, algorithms),
         }
-    elif "client_secret_post" in methods:
-        form |= {"client_id": oauth.client_id, "client_secret": oauth.client_secret or ""}
     elif "client_secret_basic" in methods:
+        # RFC 6749 2.3.1: Basic is the default; client_secret_post is NOT RECOMMENDED.
         user = f"{quote_plus(oauth.client_id)}:{quote_plus(oauth.client_secret or '')}"
         headers["Authorization"] = "Basic " + base64.b64encode(user.encode("utf-8")).decode("ascii")
+    elif "client_secret_post" in methods:
+        form |= {"client_id": oauth.client_id, "client_secret": oauth.client_secret or ""}
     else:
         raise McpAuthError("Authorization server supports no client secret authentication")
     status, body = _http_json(
@@ -229,7 +231,20 @@ def _b64(data: bytes) -> str:
 
 
 def _is_loopback(hostname: str | None) -> bool:
-    return hostname is not None and hostname.lower() in _LOOPBACK_HOSTS
+    """Loopback or unspecified host, including ``127.0.0.0/8``, ``localhost.``, and
+    IPv4-mapped or integer forms (``[::ffff:127.0.0.1]``, ``2130706433``)."""
+    if hostname is None:
+        return False
+    host = hostname.lower().rstrip(".")
+    if host in _LOOPBACK_HOSTS or host.endswith(".localhost"):
+        return True
+    try:
+        addr = ipaddress.ip_address(int(host) if host.isdigit() else host)
+    except ValueError:
+        return False
+    if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
+        addr = addr.ipv4_mapped
+    return addr.is_loopback or addr.is_unspecified
 
 
 def _resource_matches(server_url: str, resource: str) -> bool:

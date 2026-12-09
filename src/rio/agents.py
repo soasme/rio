@@ -235,6 +235,10 @@ def codex(run: Run) -> Launch:
         "-c",
         f"mcp_servers.rio.tool_timeout_sec={MAX_TIMEOUT_S}",
     ]
+    if run.server_env:
+        # Codex starts MCP servers with a fixed env allowlist; forward rio's by name
+        # (values stay in the environment, never in argv).
+        argv += ["-c", f"mcp_servers.rio.env_vars={json.dumps(sorted(run.server_env))}"]
     if run.model:
         argv += ["-m", run.model]
     if run.thinking:
