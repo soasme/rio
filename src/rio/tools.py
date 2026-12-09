@@ -122,12 +122,14 @@ def __rio_make_open(_builtin_open, _read, _exec, _list, _cwd):
             return _RioFile(path, mode)
         try:
             return _builtin_open(path, mode, *args, **kwargs)
-        except (IsADirectoryError, PermissionError) as err:
+        except (IsADirectoryError, PermissionError, FileNotFoundError) as err:
             if mode not in ("r", "rt"):
                 raise
             # Plan 9: reading a directory lists it.
             try:
                 data = _list(path)
+            except PermissionError:
+                raise
             except Exception:
                 raise err
             listing = _RioFile(path, "r")
@@ -144,7 +146,8 @@ del __rio_make_open, __rio_read__, __rio_exec__, __rio_list__, __rio_cwd__
 def list_dir(path: str, cwd: Path, scratch: Path) -> str:
     """List a workspace or ``/tmp`` directory, one name per line, ``/`` after directories."""
     raw = Path(path)
-    if raw.parts[:2] == ("/", "tmp"):
+    # The workspace wins when cwd itself sits under /tmp.
+    if raw.parts[:2] == ("/", "tmp") and not raw.resolve().is_relative_to(cwd):
         target, root = scratch.joinpath(*raw.parts[2:]), scratch
     else:
         target, root = cwd / raw, cwd
