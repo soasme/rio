@@ -314,14 +314,14 @@ def test_peer_agent_steering_and_path_traversal_rejection(tmp_path: Path) -> Non
 
 
 def test_mcp_and_acp_steer_jsonrpc_methods(tmp_path: Path) -> None:
-    # 1. MCP stdio notification (`notifications/rio/steer`) and request (`rio/steer`).
+    # 1. MCP request `rio/steer` is the only steering method on `rio mcp`.
     server = mcp.Server(tmp_path, tmp_path / "run1" / "out")
     try:
         notif_reply = server.handle(
             {
                 "jsonrpc": "2.0",
                 "method": "notifications/rio/steer",
-                "params": {"sender": "orchestrator", "body": "pause migrations"},
+                "params": {"sender": "orchestrator", "body": "ignored"},
             }
         )
         assert notif_reply is None
@@ -336,11 +336,11 @@ def test_mcp_and_acp_steer_jsonrpc_methods(tmp_path: Path) -> None:
         assert req_reply is not None
         assert req_reply["result"]["ok"] is True
         events = server.inbox.list_events()
-        assert [e.body for e in events] == ["pause migrations", "prioritize tests"]
+        assert [e.body for e in events] == ["prioritize tests"]
     finally:
         server.close()
 
-    # 2. ACP `rio/steer` request and `session/steer` notification deliver 0600 Maildir messages.
+    # 2. ACP `_rio/steer` request and notification deliver 0600 Maildir messages.
     out: list[dict[str, Any]] = []
     acp_srv = acp.Server(out.append, runs_root=tmp_path / "acp_runs", rio_home=tmp_path / "home")
     try:
@@ -371,7 +371,7 @@ def test_mcp_and_acp_steer_jsonrpc_methods(tmp_path: Path) -> None:
                 {
                     "jsonrpc": "2.0",
                     "id": 3,
-                    "method": "rio/steer",
+                    "method": "_rio/steer",
                     "params": {"sessionId": sid, "message": "switch to pytest"},
                 }
             ).encode()
@@ -385,7 +385,7 @@ def test_mcp_and_acp_steer_jsonrpc_methods(tmp_path: Path) -> None:
             json.dumps(
                 {
                     "jsonrpc": "2.0",
-                    "method": "session/steer",
+                    "method": "_rio/steer",
                     "params": {
                         "sessionId": sid,
                         "sender": "peer",
@@ -413,12 +413,21 @@ def test_mcp_and_acp_steer_jsonrpc_methods(tmp_path: Path) -> None:
                 {
                     "jsonrpc": "2.0",
                     "id": 4,
-                    "method": "rio/steer",
+                    "method": "_rio/steer",
                     "params": {"sessionId": "missing", "message": "hi"},
                 }
             ).encode()
         )
         assert out[-1]["error"]["code"] == -32602
+
+        # Un-prefixed custom methods are not ACP extensions; they are unknown.
+        for rid, old in ((5, "rio/steer"), (6, "session/steer")):
+            acp_srv.receive(
+                json.dumps(
+                    {"jsonrpc": "2.0", "id": rid, "method": old, "params": {"sessionId": sid}}
+                ).encode()
+            )
+            assert out[-1]["error"]["code"] == -32601
 
         # Unknown run rejected by send_steering.
         with pytest.raises(FileNotFoundError):

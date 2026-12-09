@@ -176,11 +176,6 @@ class Server:
         Setting ``cancel`` stops a running ``tools/call``.
         """
         if "id" not in message:
-            if message.get("method") == "notifications/rio/steer":
-                params = message.get("params")
-                if isinstance(params, dict):
-                    with suppress(ValueError):
-                        self._ingest_steer(params)
             return None
         rid = message["id"]
         method = message.get("method")
