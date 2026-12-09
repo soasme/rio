@@ -117,7 +117,9 @@ rio steer [--run RUN_ID | --cwd PATH] [--from SENDER] [--source human|agent|syst
 ```
 
 When `--run` is omitted, Rio matches the active run whose working directory equals `--cwd`
-(defaulting to the current directory).
+(defaulting to the current directory). A message for a run that is not running (for
+example an ACP session between turns) is queued in its Maildir and delivered on its next
+turn; `rio steer` says so instead of `Steered`.
 
 | Option | Description |
 | --- | --- |

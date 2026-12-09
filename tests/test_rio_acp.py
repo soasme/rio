@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any, cast
 
 import acp as acp_sdk
+import pytest
 from acp import schema as acp_schema
 
 from rio import acp, mcp
@@ -569,7 +570,8 @@ def test_official_acp_sdk_conformance_tool_updates_path_fallback_and_cancel(
             assert by_id["agent"].current_value == "codex"
             assert by_id["model"].current_value == "default"
             assert by_id["thought_level"].current_value == "default"
-            assert by_id["snapshots"].current_value is False
+            # The SDK client does not advertise boolean options: on/off select fallback.
+            assert by_id["snapshots"].current_value == "off"
             assert sess.modes is not None
             assert sess.modes.current_mode_id == "codex"
 
@@ -648,7 +650,15 @@ def test_acp_config_options_switching_validation_and_extension_flags(tmp_path: P
     try:
         _send(
             server,
-            {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": 1}},
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {
+                    "protocolVersion": 1,
+                    "clientCapabilities": {"session": {"configOptions": {"boolean": {}}}},
+                },
+            },
         )
         _send(
             server,
@@ -743,5 +753,59 @@ def test_acp_config_options_switching_validation_and_extension_flags(tmp_path: P
         assert ran.thinking == "xhigh"
         assert ran.extension_flags == {"plan-first": True}
         assert 'model_reasoning_effort="xhigh"' in spec.argv
+    finally:
+        server.close()
+
+
+def test_session_close_eviction_and_boolean_fallback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(acp, "MAX_SESSIONS", 2)
+    out: list[dict[str, Any]] = []
+    server = acp.Server(out.append, runs_root=tmp_path / "runs", rio_home=tmp_path / "home")
+    try:
+        _send(
+            server,
+            {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": 1}},
+        )
+        caps = out[-1]["result"]["agentCapabilities"]
+        assert caps["sessionCapabilities"] == {"close": {}}
+
+        sids = []
+        for rid in (2, 3, 4):  # the third session evicts the least recently used idle one
+            _send(
+                server,
+                {
+                    "jsonrpc": "2.0",
+                    "id": rid,
+                    "method": "session/new",
+                    "params": {"cwd": str(tmp_path)},
+                },
+            )
+            sids.append(out[-1]["result"]["sessionId"])
+        assert sorted(server.sessions) == sorted(sids[1:])
+
+        opts = {o["id"]: o for o in out[-1]["result"]["configOptions"]}
+        assert opts["snapshots"]["type"] == "select"
+        set_on = {"sessionId": sids[2], "configId": "snapshots", "value": "on"}
+        _send(
+            server,
+            {"jsonrpc": "2.0", "id": 5, "method": "session/set_config_option", "params": set_on},
+        )
+        updated = {o["id"]: o for o in out[-1]["result"]["configOptions"]}
+        assert updated["snapshots"]["currentValue"] == "on"
+
+        for rid in (6, 7):  # closing is idempotent
+            _send(
+                server,
+                {
+                    "jsonrpc": "2.0",
+                    "id": rid,
+                    "method": "session/close",
+                    "params": {"sessionId": sids[1]},
+                },
+            )
+            assert out[-1] == {"jsonrpc": "2.0", "id": rid, "result": {}}
+        assert list(server.sessions) == [sids[2]]
     finally:
         server.close()

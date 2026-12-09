@@ -653,7 +653,7 @@ def _steer(args: argparse.Namespace) -> None:
     kind: EventKind = args.kind
     priority: EventPriority = args.priority
     try:
-        send_steering(
+        live = send_steering(
             root,
             target_id,
             body,
@@ -664,7 +664,10 @@ def _steer(args: argparse.Namespace) -> None:
         )
     except (ValueError, FileNotFoundError, OSError) as exc:
         _die(exc)
-    print(f"Steered {target_id}")
+    if live:
+        print(f"Steered {target_id}")
+    else:
+        print(f"Queued for {target_id} (not running; delivered on its next turn)")
 
 
 def _version(args: argparse.Namespace) -> None:
