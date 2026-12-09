@@ -5,12 +5,11 @@ from __future__ import annotations
 import ast
 import random
 import re
-import time
 from pathlib import Path
 
 import pytest
 
-from rio import acp_broker, agents, cli, inbox, mcp_client, mcp_tasks, shellenv, tools, vfs
+from rio import acp_broker, agents, cli, inbox, mcp_client, shellenv, tools, vfs
 from rio.extensions.runtime import ExtensionAPI, ExtensionRuntime
 from rio.extensions.types import (
     RESERVED_VFS_NAMESPACES,
@@ -64,7 +63,6 @@ def test_src_rio_import_graph_is_acyclic_and_layered() -> None:
         "rio.net",
         "rio.mcp_oauth",
         "rio.mcp_skills",
-        "rio.mcp_tasks",
         "rio.version",
     }
     for leaf in leaves:
@@ -185,23 +183,7 @@ def test_cli_rejects_unsupported_agent_thinking(
     assert "thought_level" in capsys.readouterr().err
 
 
-def test_task_manager_ttl_expiry_and_extension_context_helpers(tmp_path: Path) -> None:
-    # TaskManager expires completed tasks once ttl_ms elapses.
-    tm = mcp_tasks.TaskManager()
-    try:
-        created = tm.create(lambda _cancel: {"ok": True}, ttl_ms=20)
-        tid = created["taskId"]
-        deadline = time.monotonic() + 2.0
-        while time.monotonic() < deadline:
-            cur = tm.get(tid)
-            if cur is not None and cur["status"] == "completed":
-                break
-            time.sleep(0.01)
-        time.sleep(0.04)
-        assert tm.get(tid) is None
-    finally:
-        tm.close()
-
+def test_extension_context_helpers(tmp_path: Path) -> None:
     # Untested ExtensionContext + ExtensionAPI surface: steer, snapshots, get_tools, unregister_mcp.
     work = tmp_path / "repo"
     work.mkdir()

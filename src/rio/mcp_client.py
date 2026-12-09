@@ -2,7 +2,8 @@
 
 Supports:
 - ``io.modelcontextprotocol/oauth-client-credentials`` (client secret and ``private_key_jwt``)
-- ``io.modelcontextprotocol/tasks`` (client capability negotiation and automatic task polling)
+- ``io.modelcontextprotocol/tasks`` (2026-07-28 revision, client side only: task results
+  are polled with ``tasks/get`` and abandoned tasks get ``tasks/cancel``)
 - ``io.modelcontextprotocol/skills`` (``skills/list``, ``skills/get``, digest-verified reads,
   and gated ``resources/directory/read``)
 
@@ -31,7 +32,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
-from rio._util import kill_process_group
+from rio._util import CallScope, kill_process_group
 from rio.hooks import HookRunner
 from rio.mcp_oauth import (
     _NO_REDIRECT_OPENER,
@@ -40,15 +41,16 @@ from rio.mcp_oauth import (
     client_credentials_token,
 )
 from rio.mcp_skills import SKILLS_EXTENSION, verify_digest
-from rio.mcp_tasks import TASKS_EXTENSION
 
 if TYPE_CHECKING:
     from rio.extensions.runtime import ExtensionRuntime
     from rio.extensions.types import ExtensionContext
 
 PROTOCOL_VERSION = "2025-06-18"
-HTTP_TIMEOUT_S = 60.0
+TASKS_EXTENSION = "io.modelcontextprotocol/tasks"
+REQUEST_TIMEOUT_S = 60.0
 TASK_POLL_TIMEOUT_S = 300.0
+CANCEL_TIMEOUT_S = 5.0
 MAX_HTTP_RESPONSE_BYTES = 16 * 1024 * 1024
 MAX_STDIO_LINE_BYTES = 16 * 1024 * 1024
 MAX_PAGINATION_PAGES = 100
@@ -59,6 +61,10 @@ _ENV_VAR_RE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
 
 class McpClientError(RuntimeError):
     """An external MCP server failed or returned a tool error."""
+
+
+class _GaveUp(McpClientError):
+    """Rio stopped waiting for a reply (timeout or cancel); the server may still be working."""
 
 
 def valid_server_name(name: str) -> bool:
@@ -431,12 +437,32 @@ class _Connection:
             msg["params"] = params
         self._send(msg, expect_reply=False)
 
-    def request(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
+    def request(
+        self, method: str, params: dict[str, Any], scope: CallScope | None = None
+    ) -> dict[str, Any]:
+        """Send one request; wait until ``scope`` ends, or ``REQUEST_TIMEOUT_S`` without one.
+
+        When rio gives up waiting it sends ``notifications/cancelled`` for the request.
+        """
         with self._id_lock:
             self.next_id += 1
             rid = self.next_id
         message = {"jsonrpc": "2.0", "id": rid, "method": method, "params": params}
-        for reply in self._send(message, expect_reply=True):
+        try:
+            replies = self._send(message, expect_reply=True, scope=scope)
+        except _GaveUp:
+            with suppress(McpClientError):
+                self._send(
+                    {
+                        "jsonrpc": "2.0",
+                        "method": "notifications/cancelled",
+                        "params": {"requestId": rid, "reason": "rio stopped waiting"},
+                    },
+                    expect_reply=False,
+                    scope=CallScope(time.monotonic() + CANCEL_TIMEOUT_S),
+                )
+            raise
+        for reply in replies:
             if reply.get("id") == rid:
                 if "error" in reply:
                     err = reply["error"]
@@ -446,18 +472,27 @@ class _Connection:
                 return result if isinstance(result, dict) else {}
         raise McpClientError(f"{self.name}: no response to {method}")
 
-    def _send(self, message: dict[str, Any], *, expect_reply: bool) -> list[dict[str, Any]]:
+    def _send(
+        self, message: dict[str, Any], *, expect_reply: bool, scope: CallScope | None = None
+    ) -> list[dict[str, Any]]:
+        if scope is not None and (scope.cancel.is_set() or scope.remaining() <= 0):
+            raise McpClientError(f"{self.name}: call timeout_s ran out or call was cancelled")
         payload = json.dumps(message)
         if self.process is not None:
-            return self._send_stdio(message, payload, expect_reply=expect_reply)
-        replies = self._send_http(payload)
+            return self._send_stdio(message, payload, expect_reply=expect_reply, scope=scope)
+        replies = self._send_http(message, payload, scope)
         for msg in replies:
             if "method" in msg and "id" not in msg:
                 self._dispatch_notification(msg)
         return replies
 
     def _send_stdio(
-        self, message: dict[str, Any], payload: str, *, expect_reply: bool
+        self,
+        message: dict[str, Any],
+        payload: str,
+        *,
+        expect_reply: bool,
+        scope: CallScope | None,
     ) -> list[dict[str, Any]]:
         assert self.process is not None
         assert self.process.stdin is not None
@@ -480,8 +515,7 @@ class _Connection:
                     raise McpClientError(f"{self.name}: server exited") from exc
             if not expect_reply:
                 return []
-            if not ev.wait(timeout=HTTP_TIMEOUT_S):
-                raise McpClientError(f"{self.name}: timed out waiting for response")
+            self._wait_reply(ev, scope)
             if box:
                 return box
             with self._pending_lock:
@@ -493,12 +527,26 @@ class _Connection:
                 with self._pending_lock:
                     self._pending.pop(rid, None)
 
-    def _post_http(self, payload: str) -> tuple[int, dict[str, str], str]:
+    def _wait_reply(self, ev: threading.Event, scope: CallScope | None) -> None:
+        if scope is None:
+            if not ev.wait(timeout=REQUEST_TIMEOUT_S):
+                raise _GaveUp(f"{self.name}: timed out waiting for response")
+            return
+        while not ev.wait(timeout=min(scope.remaining(), 0.1)):
+            if scope.cancel.is_set():
+                raise _GaveUp(f"{self.name}: call cancelled")
+            if scope.remaining() <= 0:
+                raise _GaveUp(f"{self.name}: timed out waiting for response (call timeout_s)")
+
+    def _post_http(
+        self, message: dict[str, Any], payload: str, scope: CallScope | None
+    ) -> tuple[int, dict[str, str], str]:
         assert self.config.url is not None
         headers = {
             **self.config.resolved_headers(),
             "Accept": "application/json, text/event-stream",
             "Content-Type": "application/json",
+            **_routing_headers(message),
         }
         if self.bearer_token:
             headers["Authorization"] = f"Bearer {self.bearer_token}"
@@ -513,7 +561,8 @@ class _Connection:
             method="POST",
         )
         try:
-            with _NO_REDIRECT_OPENER.open(req, timeout=HTTP_TIMEOUT_S) as resp:
+            timeout = REQUEST_TIMEOUT_S if scope is None else max(scope.remaining(), 0.01)
+            with _NO_REDIRECT_OPENER.open(req, timeout=timeout) as resp:
                 resp_headers = {k.lower(): v for k, v in resp.headers.items()}
                 raw = resp.read(MAX_HTTP_RESPONSE_BYTES + 1)
                 if len(raw) > MAX_HTTP_RESPONSE_BYTES:
@@ -525,12 +574,20 @@ class _Connection:
                 raise McpClientError(f"{self.name}: HTTP redirect rejected ({exc.code})") from None
             resp_headers = {k.lower(): v for k, v in exc.headers.items()} if exc.headers else {}
             return exc.code, resp_headers, ""
-        except (urllib.error.URLError, OSError, TimeoutError):
+        except TimeoutError:
+            raise _GaveUp(f"{self.name}: timed out waiting for response") from None
+        except urllib.error.URLError as exc:
+            if isinstance(exc.reason, TimeoutError):
+                raise _GaveUp(f"{self.name}: timed out waiting for response") from None
+            raise McpClientError(f"{self.name}: HTTP transport failed") from None
+        except OSError:
             raise McpClientError(f"{self.name}: HTTP transport failed") from None
 
-    def _send_http(self, payload: str) -> list[dict[str, Any]]:
+    def _send_http(
+        self, message: dict[str, Any], payload: str, scope: CallScope | None
+    ) -> list[dict[str, Any]]:
         assert self.config.url is not None
-        status, resp_headers, body = self._post_http(payload)
+        status, resp_headers, body = self._post_http(message, payload, scope)
         oauth = self.config.resolved_oauth()
         if status == 401 and oauth is not None:
             # Expired or missing token: fetch a fresh one and retry this request once.
@@ -540,12 +597,12 @@ class _Connection:
                 )
             except McpAuthError as exc:
                 raise McpClientError(f"{self.name}: OAuth failed ({exc})") from None
-            status, resp_headers, body = self._post_http(payload)
+            status, resp_headers, body = self._post_http(message, payload, scope)
         if status == 404 and self.session_id and self.protocol_version:
             # The server ended our session: start a new one and retry this request once.
             self.session_id = None
             self._initialize()
-            status, resp_headers, body = self._post_http(payload)
+            status, resp_headers, body = self._post_http(message, payload, scope)
         if status >= 400:
             raise McpClientError(f"{self.name}: HTTP {status}")
         sid = resp_headers.get("mcp-session-id")
@@ -580,7 +637,9 @@ class _Connection:
     def tools(self) -> list[dict[str, Any]]:
         return self._paginate("tools/list", "tools")
 
-    def call_tool(self, tool_name: str, args: dict[str, Any]) -> dict[str, Any]:
+    def call_tool(
+        self, tool_name: str, args: dict[str, Any], scope: CallScope | None = None
+    ) -> dict[str, Any]:
         params: dict[str, Any] = {
             "name": tool_name,
             "arguments": args,
@@ -588,37 +647,53 @@ class _Connection:
                 "io.modelcontextprotocol/clientCapabilities": {"extensions": {TASKS_EXTENSION: {}}}
             },
         }
-        result = self.request("tools/call", params)
+        result = self.request("tools/call", params, scope)
         if result.get("resultType") == "task":
-            return self._await_task(result)
+            return self._await_task(result, scope)
         return result
 
-    def _await_task(self, created: dict[str, Any]) -> dict[str, Any]:
+    def _await_task(self, created: dict[str, Any], scope: CallScope | None) -> dict[str, Any]:
+        """Poll ``tasks/get`` to a terminal status; send ``tasks/cancel`` when giving up."""
         task_id = created.get("taskId")
         if not isinstance(task_id, str) or not task_id:
             raise McpClientError(f"{self.name}: task response missing taskId")
-        deadline = time.monotonic() + TASK_POLL_TIMEOUT_S
+        deadline = scope.deadline if scope is not None else time.monotonic() + TASK_POLL_TIMEOUT_S
+        cancel = scope.cancel if scope is not None else threading.Event()
         poll_ms = created.get("pollIntervalMs", 100)
-        while True:
-            sleep_s = min(max(int(poll_ms) if isinstance(poll_ms, int) else 100, 10), 2000) / 1000.0
-            time.sleep(sleep_s)
-            current = self.request("tasks/get", {"taskId": task_id})
-            status = current.get("status")
-            if status == "completed":
-                inner = current.get("result")
-                if not isinstance(inner, dict):
-                    raise McpClientError(f"{self.name}: completed task missing result")
-                return inner
-            if status == "failed":
-                err = current.get("error")
-                detail = err.get("message", err) if isinstance(err, dict) else "task failed"
-                raise McpClientError(f"{self.name}: {detail}")
-            if status == "cancelled":
-                raise McpClientError(f"{self.name}: task {task_id} was cancelled")
-            if time.monotonic() >= deadline:
-                raise McpClientError(f"{self.name}: timed out waiting for task {task_id}")
-            if isinstance(current.get("pollIntervalMs"), int):
-                poll_ms = current["pollIntervalMs"]
+        try:
+            while True:
+                sleep_s = min(max(poll_ms if isinstance(poll_ms, int) else 100, 10), 2000) / 1000.0
+                if cancel.wait(min(sleep_s, max(0.0, deadline - time.monotonic()))):
+                    raise _GaveUp(f"{self.name}: call cancelled")
+                if time.monotonic() >= deadline:
+                    raise _GaveUp(f"{self.name}: timed out waiting for task {task_id}")
+                current = self.request("tasks/get", {"taskId": task_id}, scope)
+                status = current.get("status")
+                if status == "completed":
+                    inner = current.get("result")
+                    if not isinstance(inner, dict):
+                        raise McpClientError(f"{self.name}: completed task missing result")
+                    return inner
+                if status == "failed":
+                    err = current.get("error")
+                    detail = err.get("message", err) if isinstance(err, dict) else "task failed"
+                    raise McpClientError(f"{self.name}: {detail}")
+                if status == "cancelled":
+                    raise McpClientError(f"{self.name}: task {task_id} was cancelled")
+                if status == "input_required":
+                    raise _GaveUp(
+                        f"{self.name}: task {task_id} is input_required; "
+                        "rio does not answer server requests"
+                    )
+                poll_ms = current.get("pollIntervalMs", poll_ms)
+        except _GaveUp:
+            with suppress(McpClientError):
+                self.request(
+                    "tasks/cancel",
+                    {"taskId": task_id},
+                    CallScope(time.monotonic() + CANCEL_TIMEOUT_S),
+                )
+            raise
 
     def supports_skills(self) -> bool:
         return SKILLS_EXTENSION in self.server_extensions
@@ -641,6 +716,34 @@ class _Connection:
         if self._reader_thread is not None and self._reader_thread.is_alive():
             self._reader_thread.join(timeout=2.0)
             self._reader_thread = None
+
+
+_NAME_PARAM = {
+    "tools/call": "name",
+    "resources/read": "uri",
+    "tasks/get": "taskId",
+    "tasks/update": "taskId",
+    "tasks/cancel": "taskId",
+}
+
+
+def _routing_headers(message: dict[str, Any]) -> dict[str, str]:
+    """``Mcp-Method`` and ``Mcp-Name`` HTTP headers mirrored from a JSON-RPC message."""
+    method = message.get("method")
+    if not isinstance(method, str):
+        return {}
+    headers = {"Mcp-Method": method}
+    params = message.get("params")
+    key = _NAME_PARAM.get(method)
+    value = params.get(key) if key is not None and isinstance(params, dict) else None
+    if (
+        isinstance(value, str)
+        and value.isascii()
+        and value.isprintable()
+        and value == value.strip()
+    ):
+        headers["Mcp-Name"] = value
+    return headers
 
 
 def _parse_sse(body: str) -> list[dict[str, Any]]:
@@ -732,9 +835,16 @@ class McpClient:
         return self.call_server_tool(server_name, tool_name, args)
 
     def call_server_tool(
-        self, server_name: str, tool_name: str, args: dict[str, Any] | None = None
+        self,
+        server_name: str,
+        tool_name: str,
+        args: dict[str, Any] | None = None,
+        scope: CallScope | None = None,
     ) -> Any:
-        """Call ``tool_name`` on ``server_name`` directly (safe for dotted server names)."""
+        """Call ``tool_name`` on ``server_name`` directly (safe for dotted server names).
+
+        ``scope`` (the codemode call's deadline and cancel) bounds the wait for the result.
+        """
         name = f"{server_name}.{tool_name}"
         call_args = args or {}
         if self.extensions is not None and self.ext_ctx is not None:
@@ -753,7 +863,7 @@ class McpClient:
         is_error = False
         value: Any = None
         try:
-            result = self._connect(server_name).call_tool(tool_name, call_args)
+            result = self._connect(server_name).call_tool(tool_name, call_args, scope)
             content = result.get("content", [])
             blocks = content if isinstance(content, list) else []
             if result.get("isError"):
@@ -798,14 +908,6 @@ class McpClient:
         if is_error:
             raise McpClientError(str(value) if value else f"{name} failed")
         return value
-
-    def task_get(self, server_name: str, task_id: str) -> dict[str, Any]:
-        """Inspect a task on an external MCP server via ``tasks/get``."""
-        return self._connect(server_name).request("tasks/get", {"taskId": task_id})
-
-    def task_cancel(self, server_name: str, task_id: str) -> dict[str, Any]:
-        """Cancel a task on an external MCP server via ``tasks/cancel``."""
-        return self._connect(server_name).request("tasks/cancel", {"taskId": task_id})
 
     def _record_skill_digests(self, server_name: str, skill: dict[str, Any]) -> None:
         resources = skill.get("resources")

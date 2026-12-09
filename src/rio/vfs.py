@@ -296,7 +296,7 @@ class RioVfs:
             if namespace == "mnt" and rest:
                 mount, sub = rest[0], rest[1:]
                 if mount == "mcp":
-                    return self._write_mcp(sub, payload, path)
+                    return self._write_mcp(sub, payload, path, scope)
                 if mount == "inbox":
                     return self._write_inbox(sub, payload, scope)
                 if mount == "ext" and len(sub) == 1:
@@ -409,12 +409,14 @@ class RioVfs:
             return self.cmd_manager.cancel(rest[0])
         raise PermissionError(f"Command path is read-only: {path}")
 
-    def _write_mcp(self, rest: list[str], payload: str, path: str) -> str:
+    def _write_mcp(
+        self, rest: list[str], payload: str, path: str, scope: CallScope | None = None
+    ) -> str:
         if len(rest) == 2:
             server, tool = rest
             args = parse_call_args(payload)
             try:
-                result = self.mcp_client.call_server_tool(server, tool, args)
+                result = self.mcp_client.call_server_tool(server, tool, args, scope)
             except McpClientError as exc:
                 raise OSError(str(exc)) from None
             return repr(result)

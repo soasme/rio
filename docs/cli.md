@@ -53,9 +53,8 @@ in a fresh Small Python runtime (`std=False`, core Python 3 language features an
 builtins only — zero custom globals) with `open()` accessing `cwd`, a per-call `/tmp`,
 and virtual paths under `/` (`/fs/`, `/cmd/`, `/mnt/mcp/`, `/mnt/skills/`,
 `/mnt/inbox/`, `/doc/`, `/mnt/ext/`, and extension VFS mounts). `rio mcp` also advertises the
-`io.modelcontextprotocol/tasks` (`tasks/get`, `tasks/cancel`, `tasks/update`) and
 `io.modelcontextprotocol/skills` (`skills/list`, `skills/get`, `resources/list`,
-`resources/read`, `resources/directory/read`) extensions, plus `rio/steer` and
+`resources/read`, `resources/directory/read`) extension, plus `rio/steer` and
 `notifications/rio/steer`. It returns captured output ending in `[exit N, Ts]`,
 `[killed after Ns timeout]`, or `[worker error, Ts]`. Output over 40,000 bytes shows
 its head and tail and the path of the full output.

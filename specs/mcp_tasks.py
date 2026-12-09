@@ -1,12 +1,12 @@
-"""MCP Tasks extension (`io.modelcontextprotocol/tasks`, `rio.mcp_tasks`).
+"""MCP Tasks client polling (`io.modelcontextprotocol/tasks`, `rio.mcp_client`).
 
-Models capability-gated task creation and immutable terminal states:
-- A task is created only when the client declared `io.modelcontextprotocol/tasks`
-  on the request.
-- `completed` always carries a result; `failed` always carries an error.
-- Once in a terminal state (`completed`, `failed`, `cancelled`), the task never
-  transitions again.
-- A cancelled working task reaches `cancelled` (or another terminal state).
+Models `_Connection._await_task` after a server answered `tools/call` with a task:
+- The call returns a result only when the remote task `completed` (and in time).
+- `input_required` fails fast: rio never answers server requests, so it gives up
+  without waiting for the deadline.
+- When rio gives up on a non-terminal task (deadline, cancel, `input_required`), it
+  sends `tasks/cancel`.
+- The call always ends.
 
 Expected:
     mcp_tasks_model: PASS
@@ -18,7 +18,6 @@ from typing import Annotated, Literal, Protocol
 
 from temporal_typing import (
     Action,
-    Constant,
     Fairness,
     Init,
     Invariant,
@@ -27,6 +26,7 @@ from temporal_typing import (
     Property,
     Requires,
     State,
+    eventually,
     implies,
     leads_to,
     prime,
@@ -34,89 +34,96 @@ from temporal_typing import (
     weak_fairness,
 )
 
-Status = Literal["none", "working", "completed", "failed", "cancelled"]
+Remote = Literal["working", "input_required", "completed", "failed", "cancelled"]
+Outcome = Literal["waiting", "result", "error"]
 
 
 @spec(
     init=Init(
         lambda s: (
-            s.status == "none" and not s.has_result and not s.has_error and not s.cancel_requested
+            s.remote == "working" and s.outcome == "waiting" and not s.expired and not s.cancel_sent
         )
     ),
-    task_requires_client_cap=Invariant(
-        lambda s: implies(s.status != "none", s.client_declared_tasks)
+    result_only_when_completed=Invariant(
+        lambda s: implies(s.outcome == "result", s.remote == "completed")
     ),
-    completed_has_result=Invariant(lambda s: implies(s.status == "completed", s.has_result)),
-    failed_has_error=Invariant(lambda s: implies(s.status == "failed", s.has_error)),
-    result_and_error_disjoint=Invariant(lambda s: not (s.has_result and s.has_error)),
-    fair=Fairness(lambda s: weak_fairness(s.apply_cancel())),
-    cancel_terminates=Property(
-        lambda s: leads_to(
-            s.cancel_requested,
-            s.status in ("completed", "failed", "cancelled"),
+    abandoned_task_is_cancelled=Invariant(
+        lambda s: implies(
+            s.outcome == "error" and s.remote in ("working", "input_required"), s.cancel_sent
         )
     ),
+    cancel_only_when_giving_up=Invariant(lambda s: implies(s.cancel_sent, s.outcome == "error")),
+    fair=Fairness(lambda s: weak_fairness(s.poll()) and weak_fairness(s.deadline())),
+    input_required_fails_fast=Property(
+        lambda s: leads_to(s.remote == "input_required" and not s.expired, s.outcome == "error")
+    ),
+    call_ends=Property(lambda s: eventually(s.outcome != "waiting")),
 )
-class McpTaskSpec(Protocol):
-    client_declared_tasks: Constant[bool]
-    status: State[Status]
-    has_result: State[bool]
-    has_error: State[bool]
-    cancel_requested: State[bool]
+class McpTaskPollSpec(Protocol):
+    remote: State[Remote]
+    outcome: State[Outcome]
+    expired: State[bool]
+    cancel_sent: State[bool]
 
-    def create(
+    def server_completes(
         self,
     ) -> Annotated[
         None,
-        Requires(lambda s: s.status == "none" and s.client_declared_tasks),
-        Action(lambda s: prime(s.status) == "working"),
-        Modifies("status"),
+        Requires(lambda s: s.remote == "working"),
+        Action(lambda s: prime(s.remote) == "completed"),
+        Modifies("remote"),
     ]: ...
 
-    def complete(
+    def server_fails(
         self,
     ) -> Annotated[
         None,
-        Requires(lambda s: s.status == "working" and not s.cancel_requested),
-        Action(lambda s: prime(s.status) == "completed" and prime(s.has_result) is True),
-        Modifies("status", "has_result"),
+        Requires(lambda s: s.remote == "working"),
+        Action(lambda s: prime(s.remote) == "failed"),
+        Modifies("remote"),
     ]: ...
 
-    def fail(
+    def server_needs_input(
         self,
     ) -> Annotated[
         None,
-        Requires(lambda s: s.status == "working" and not s.cancel_requested),
-        Action(lambda s: prime(s.status) == "failed" and prime(s.has_error) is True),
-        Modifies("status", "has_error"),
+        Requires(lambda s: s.remote == "working"),
+        Action(lambda s: prime(s.remote) == "input_required"),
+        Modifies("remote"),
     ]: ...
 
-    def request_cancel(
+    def server_honours_cancel(
         self,
     ) -> Annotated[
         None,
-        Requires(lambda s: s.status == "working" and not s.cancel_requested),
-        Action(lambda s: prime(s.cancel_requested) is True),
-        Modifies("cancel_requested"),
+        Requires(lambda s: s.cancel_sent and s.remote in ("working", "input_required")),
+        Action(lambda s: prime(s.remote) == "cancelled"),
+        Modifies("remote"),
     ]: ...
 
-    def apply_cancel(
+    def deadline(
         self,
     ) -> Annotated[
         None,
-        Requires(lambda s: s.status == "working" and s.cancel_requested),
-        Action(lambda s: prime(s.status) == "cancelled"),
-        Modifies("status"),
+        Requires(lambda s: s.outcome == "waiting" and not s.expired),
+        Action(lambda s: prime(s.expired) is True),
+        Modifies("expired"),
+    ]: ...
+
+    def poll(
+        self,
+    ) -> Annotated[
+        None,
+        Requires(lambda s: s.outcome == "waiting" and (s.expired or s.remote != "working")),
+        Action(
+            lambda s: (
+                prime(s.outcome)
+                == ("result" if s.remote == "completed" and not s.expired else "error")
+                and prime(s.cancel_sent) == (s.expired or s.remote == "input_required")
+            )
+        ),
+        Modifies("outcome", "cancel_sent"),
     ]: ...
 
 
-mcp_tasks_model = Model(
-    McpTaskSpec,
-    constants={"client_declared_tasks": True},
-    check_deadlock=False,
-)
-mcp_tasks_without_cap_model = Model(
-    McpTaskSpec,
-    constants={"client_declared_tasks": False},
-    check_deadlock=False,
-)
+mcp_tasks_model = Model(McpTaskPollSpec, check_deadlock=False)

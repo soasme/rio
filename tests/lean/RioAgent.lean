@@ -21,7 +21,6 @@ inductive Reply where
 
 def methods : List String :=
   ["initialize", "server/discover", "ping", "tools/list", "tools/call",
-   "tasks/get", "tasks/cancel", "tasks/update",
    "skills/list", "skills/get", "resources/list", "resources/read", "resources/directory/read",
    "rio/steer"]
 
@@ -105,12 +104,12 @@ def fallbackPath (userPath fallbackDirs : List String) : List String :=
 theorem fallback_preserves_user_path_priority (first : String) (rest fallback : List String) :
     (fallbackPath (first :: rest) fallback).head? = some first := rfl
 
-/-- MCP Tasks (`io.modelcontextprotocol/tasks`): a task handle is returned only when
-    the client declared the tasks extension on the request. -/
-def mayReturnTask (clientCap wantsAsync : Bool) : Bool := clientCap && wantsAsync
-
-theorem task_never_returned_without_client_cap (wantsAsync : Bool) :
-    mayReturnTask false wantsAsync = false := by cases wantsAsync <;> rfl
+/-- MCP Tasks (`io.modelcontextprotocol/tasks`): `rio mcp` answers every `tools/call`
+    inline and serves no `tasks/*` methods; only rio's MCP client polls tasks. -/
+theorem server_has_no_task_methods :
+    reply (.request "tasks/get") = .methodNotFound ∧
+    reply (.request "tasks/cancel") = .methodNotFound ∧
+    reply (.request "tasks/update") = .methodNotFound := by decide
 
 /-- MCP Skills (`io.modelcontextprotocol/skills`): digest mismatch rejects the read,
     and `resources/directory/read` requires `directoryRead = true`. -/

@@ -40,7 +40,6 @@ def test_handshake_lists_the_one_python_tool(tmp_path: Path) -> None:
         "tools": {},
         "resources": {},
         "extensions": {
-            "io.modelcontextprotocol/tasks": {},
             "io.modelcontextprotocol/skills": {"directoryRead": True},
         },
     }

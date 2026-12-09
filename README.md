@@ -105,10 +105,9 @@ Runs `ruff check`, `ruff format --check`, `ty check`, `pytest`, `tanny check src
 - [rio.snapshots](src/rio/snapshots.py) — Git-safe out-of-repo workspace snapshots with conflict-checked rollback.
 - [rio.inbox](src/rio/inbox.py) — Human steering, peer-agent steering, and live MCP notifications (`/mnt/inbox/`).
 - [rio.extensions](src/rio/extensions/__init__.py) — Stable Extension API (v1) for workflows, tools, `/mnt/` VFS mounts, and hooks.
-- [rio.mcp](src/rio/mcp.py) — Stdio MCP server (`python`, `ext-tasks`, `ext-skills`).
-- [rio.mcp_client](src/rio/mcp_client.py) — External stdio and Streamable HTTP MCP client.
+- [rio.mcp](src/rio/mcp.py) — Stdio MCP server (`python`, `ext-skills`).
+- [rio.mcp_client](src/rio/mcp_client.py) — External stdio and Streamable HTTP MCP client (polls `ext-tasks` results).
 - [rio.mcp_oauth](src/rio/mcp_oauth.py) — MCP OAuth Client Credentials (`client_secret_*`, `private_key_jwt`).
-- [rio.mcp_tasks](src/rio/mcp_tasks.py) — MCP Tasks extension (`io.modelcontextprotocol/tasks`).
 - [rio.mcp_skills](src/rio/mcp_skills.py) — MCP Skills extension (`io.modelcontextprotocol/skills`).
 - [rio.acp](src/rio/acp.py) — Agent Client Protocol v1 server (`rio acp`).
 - [rio.agents](src/rio/agents.py) — Headless launchers and lean Plan 9 prompt for each agent CLI.
