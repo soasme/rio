@@ -125,16 +125,20 @@ theorem dir_read_requires_flag (skillsCap : Bool) :
     dirReadAllowed skillsCap false = false := by cases skillsCap <;> rfl
 
 /-- Virtual `/rio/` paths: only `/rio/cmd`, `/rio/cmd/<id>/ctl`,
-    `/rio/mcp/<server>/<tool>`, `/rio/inbox*`, and `/rio/ext/<tool>` are writable;
-    all discovery, status, output, wait, inbox reads, docs, and skill paths are read-only. -/
+    `/rio/proc/<pid>/{ctl,note,notepg}`, `/rio/mcp/<server>/<tool>`,
+    `/rio/inbox*`, and `/rio/ext/<tool>` are writable;
+    all discovery, status, output, wait, proc inspection, inbox reads, docs, and
+    skill paths are read-only. -/
 inductive VfsPath where
-  | root | fs | cmdRead | cmdSubmit | cmdCtl | mcpIndex | mcpServer | mcpTool
-  | skills | docs | inboxRead | inboxWrite | extRead | extWrite
+  | root | fs | cmdRead | cmdSubmit | cmdCtl | procRead | procCtl | procNote
+  | mcpIndex | mcpServer | mcpTool | skills | docs | inboxRead | inboxWrite | extRead | extWrite
   deriving DecidableEq, Repr
 
 def vfsWritable : VfsPath → Bool
   | .cmdSubmit => true
   | .cmdCtl => true
+  | .procCtl => true
+  | .procNote => true
   | .mcpTool => true
   | .inboxWrite => true
   | .extWrite => true
@@ -144,6 +148,7 @@ theorem only_writable_vfs_paths :
     vfsWritable .root = false ∧
     vfsWritable .fs = false ∧
     vfsWritable .cmdRead = false ∧
+    vfsWritable .procRead = false ∧
     vfsWritable .mcpIndex = false ∧
     vfsWritable .mcpServer = false ∧
     vfsWritable .skills = false ∧
@@ -152,9 +157,17 @@ theorem only_writable_vfs_paths :
     vfsWritable .extRead = false ∧
     vfsWritable .cmdSubmit = true ∧
     vfsWritable .cmdCtl = true ∧
+    vfsWritable .procCtl = true ∧
+    vfsWritable .procNote = true ∧
     vfsWritable .mcpTool = true ∧
     vfsWritable .inboxWrite = true ∧
     vfsWritable .extWrite = true := by decide
+
+/-- Plan 9 `/rio/proc/` isolation: only session-owned PIDs may be inspected or controlled. -/
+def procPidAllowed (sessionPids : List Nat) (pid : Nat) : Bool := pid ∈ sessionPids
+
+theorem foreign_pid_is_rejected : procPidAllowed [101, 102] 1 = false := by decide
+theorem owned_pid_is_allowed : procPidAllowed [101, 102] 101 = true := by decide
 
 /-- Steering & MCP event inbox: an unread event is piggybacked onto a tool result once
     (`unread → delivered`), and subsequent drains do not re-emit already-delivered events. -/
@@ -214,13 +227,15 @@ def loadUserExtensionsOnly (userExts _repoExts explicitExts : List String) : Lis
 theorem ext_never_loads_from_repo (user repo₁ repo₂ explicit : List String) :
     loadUserExtensionsOnly user repo₁ explicit = loadUserExtensionsOnly user repo₂ explicit := rfl
 
-def reservedVfsNamespaces : List String := ["fs", "cmd", "mcp", "skills", "inbox", "ext", "docs"]
+def reservedVfsNamespaces : List String :=
+  ["fs", "cmd", "proc", "mcp", "skills", "inbox", "ext", "docs"]
 
 def canMountVfs (ns : String) : Bool := !(ns ∈ reservedVfsNamespaces)
 
 theorem ext_reserved_vfs_protected :
     canMountVfs "fs" = false ∧
     canMountVfs "cmd" = false ∧
+    canMountVfs "proc" = false ∧
     canMountVfs "mcp" = false ∧
     canMountVfs "skills" = false ∧
     canMountVfs "inbox" = false ∧

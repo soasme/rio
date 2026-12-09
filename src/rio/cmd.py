@@ -9,8 +9,10 @@ timeout, and is cleaned up when the MCP server closes.
 from __future__ import annotations
 
 import ast
+import getpass
 import json
 import os
+import signal
 import subprocess
 import threading
 import time
@@ -35,7 +37,38 @@ DEFAULT_CMD_TIMEOUT_S = DEFAULT_TIMEOUT_S
 MAX_CMD_TIMEOUT_S = MAX_TIMEOUT_S
 MAX_CMD_OUTPUT_BYTES = MAX_OUTPUT_BYTES
 TERMINAL_CMD_STATUSES = frozenset({"exited", "killed", "cancelled"})
-CmdPhase = Literal["running", "exited", "killed", "cancelled"]
+CmdPhase = Literal["running", "stopped", "exited", "killed", "cancelled"]
+PLAN9_STATES: dict[CmdPhase, str] = {
+    "running": "Running",
+    "stopped": "Stopped",
+    "exited": "Exited",
+    "killed": "Killed",
+    "cancelled": "Cancelled",
+}
+PROC_NOTES: dict[str, signal.Signals] = {
+    "interrupt": signal.SIGINT,
+    "int": signal.SIGINT,
+    "hangup": signal.SIGHUP,
+    "hup": signal.SIGHUP,
+    "kill": signal.SIGKILL,
+    "terminate": signal.SIGTERM,
+    "term": signal.SIGTERM,
+    "alarm": signal.SIGALRM,
+    "stop": signal.SIGSTOP,
+    "cont": signal.SIGCONT,
+    "usr1": signal.SIGUSR1,
+    "usr2": signal.SIGUSR2,
+}
+PROC_CTL_COMMANDS = frozenset(
+    {"stop", "start", "waitstop", "kill", "killgrp", "interrupt", "terminate", "hangup"}
+)
+
+
+def _current_user() -> str:
+    try:
+        return getpass.getuser() or "rio"
+    except (KeyError, OSError):
+        return "rio"
 
 
 class CmdJobInfo(BaseModel):
@@ -45,13 +78,23 @@ class CmdJobInfo(BaseModel):
     command: str
     timeout_s: int
     out_path: Path
+    pid: int = 0
+    pgid: int = 0
     status: CmdPhase = "running"
     returncode: int | None = None
     seconds: float | None = None
 
+    def proc_name(self) -> str:
+        first = next((tok for tok in self.command.strip().split() if tok), "cmd")
+        base = first.rsplit("/", 1)[-1]
+        cleaned = "".join(ch for ch in base if ch.isprintable() and not ch.isspace())
+        return (cleaned or "cmd")[:27]
+
     def status_line(self) -> str:
         if self.status == "running":
             return "running"
+        if self.status == "stopped":
+            return "stopped"
         if self.status == "exited":
             elapsed = f"{self.seconds:.1f}s" if self.seconds is not None else "0.0s"
             return f"exited {self.returncode} ({elapsed})"
@@ -67,6 +110,8 @@ class CmdJobInfo(BaseModel):
             return f"[killed after {self.timeout_s}s timeout]"
         if self.status == "cancelled":
             return "[cancelled]"
+        if self.status == "stopped":
+            return "[stopped]"
         return "[running]"
 
 
@@ -102,10 +147,13 @@ def _truncate_output(path: Path, limit: int = MAX_CMD_OUTPUT_BYTES) -> str:
 
 
 class _RunningJob:
-    def __init__(self, info: CmdJobInfo, proc: subprocess.Popen[bytes]) -> None:
+    def __init__(self, info: CmdJobInfo, proc: subprocess.Popen[bytes], started: float) -> None:
         self.info = info
         self.proc = proc
+        self.started = started
         self.done = threading.Event()
+        self.stopped = threading.Event()
+        self.notes: list[str] = []
         self.thread: threading.Thread | None = None
 
 
@@ -141,6 +189,7 @@ class CmdManager:
         self._lock = threading.Lock()
         self._next_id = 0
         self._jobs: dict[str, _RunningJob] = {}
+        self._by_pid: dict[int, _RunningJob] = {}
         self._closed = False
 
     def _emit(self, event: dict[str, Any]) -> None:
@@ -199,9 +248,12 @@ class CmdManager:
                 command=command,
                 timeout_s=timeout_s,
                 out_path=out_path,
+                pid=proc.pid,
+                pgid=proc.pid,
             )
-            running = _RunningJob(info, proc)
+            running = _RunningJob(info, proc, started)
             self._jobs[job_id] = running
+            self._by_pid[proc.pid] = running
 
         tool_call_id = f"rio-cmd-{self._instance_id}-{job_id}"
         self._emit(
@@ -285,6 +337,7 @@ class CmdManager:
                         },
                         cwd=self.cwd,
                     )
+                running.stopped.set()
                 running.done.set()
 
         thread = threading.Thread(target=_monitor, name=f"rio-cmd-{job_id}", daemon=True)
@@ -297,6 +350,13 @@ class CmdManager:
             job = self._jobs.get(job_id)
             if job is None:
                 raise FileNotFoundError(f"Unknown command job: /rio/cmd/{job_id}")
+            return job
+
+    def _get_by_pid(self, pid: int) -> _RunningJob:
+        with self._lock:
+            job = self._by_pid.get(pid)
+            if job is None:
+                raise FileNotFoundError(f"Unknown process: /rio/proc/{pid}")
             return job
 
     def list_jobs(self) -> list[CmdJobInfo]:
@@ -314,6 +374,8 @@ class CmdManager:
             info = job.info.model_copy()
         return (
             f"job: /rio/cmd/{info.job_id}\n"
+            f"pid: {info.pid}\n"
+            f"proc: /rio/proc/{info.pid}/\n"
             f"status: {info.status_line()}\n"
             f"command: {info.command}\n"
             f"output_file: {info.out_path}\n"
@@ -338,9 +400,151 @@ class CmdManager:
             if job.info.status not in TERMINAL_CMD_STATUSES:
                 job.info.status = "cancelled"
                 kill_process_group(job.proc)
+                job.stopped.set()
             status = job.info.status_line()
         job.done.wait(timeout=5)
         return status + "\n"
+
+    # -------------------------------------------------------------------------
+    # Plan 9 proc(3) interface (/rio/proc/<pid>/...)
+    # -------------------------------------------------------------------------
+
+    def _elapsed_ms_locked(self, job: _RunningJob) -> int:
+        seconds = (
+            job.info.seconds
+            if job.info.seconds is not None
+            else max(0.0, time.monotonic() - job.started)
+        )
+        return int(seconds * 1000)
+
+    def proc_list(self) -> list[tuple[CmdJobInfo, int]]:
+        with self._lock:
+            return [
+                (job.info.model_copy(), self._elapsed_ms_locked(job))
+                for _, job in sorted(self._by_pid.items())
+            ]
+
+    def proc_status(self, pid: int) -> str:
+        job = self._get_by_pid(pid)
+        with self._lock:
+            info = job.info.model_copy()
+            elapsed_ms = self._elapsed_ms_locked(job)
+        user = _current_user()
+        state = PLAN9_STATES[info.status]
+        return (
+            f"{info.proc_name()} {user} {state} {elapsed_ms} "
+            f"{info.timeout_s * 1000} {info.pgid} {info.job_id}\n"
+        )
+
+    def proc_args(self, pid: int) -> str:
+        job = self._get_by_pid(pid)
+        with self._lock:
+            return job.info.command + "\n"
+
+    def proc_cwd(self, pid: int) -> str:
+        self._get_by_pid(pid)
+        return str(self.cwd) + "\n"
+
+    def proc_fd(self, pid: int) -> str:
+        job = self._get_by_pid(pid)
+        with self._lock:
+            out_path = job.info.out_path
+        return f"0 r {os.devnull}\n1 w {out_path}\n2 w {out_path}\n"
+
+    def proc_output(self, pid: int) -> str:
+        job = self._get_by_pid(pid)
+        return self.output(job.info.job_id)
+
+    def proc_notes(self, pid: int) -> str:
+        job = self._get_by_pid(pid)
+        with self._lock:
+            return "\n".join(job.notes) + ("\n" if job.notes else "")
+
+    def proc_wait(self, pid: int) -> str:
+        job = self._get_by_pid(pid)
+        job.done.wait()
+        with self._lock:
+            info = job.info.model_copy()
+            elapsed_ms = self._elapsed_ms_locked(job)
+        if info.status == "exited" and info.returncode == 0:
+            msg = ""
+        elif info.status == "exited":
+            msg = f"exit {info.returncode}"
+        elif info.status == "killed":
+            msg = "killed: timeout"
+        else:
+            msg = "killed"
+        return f"{info.pid} {elapsed_ms} '{msg}'\n"
+
+    def proc_ctl(self, pid: int, command: str) -> str:
+        verb = command.strip().lower()
+        if verb not in PROC_CTL_COMMANDS:
+            valid = ", ".join(sorted(PROC_CTL_COMMANDS))
+            raise ValueError(f"Unknown proc ctl command {command!r}; expected one of: {valid}")
+        job = self._get_by_pid(pid)
+        if verb in ("kill", "killgrp"):
+            with self._lock:
+                if job.info.status not in TERMINAL_CMD_STATUSES:
+                    job.info.status = "cancelled"
+                    kill_process_group(job.proc)
+                    job.stopped.set()
+                state = PLAN9_STATES[job.info.status]
+            job.done.wait(timeout=5)
+            return state + "\n"
+        if verb in ("interrupt", "terminate", "hangup"):
+            return self.proc_note(pid, verb, group=True)
+        if verb == "waitstop":
+            job.stopped.wait()
+            with self._lock:
+                return PLAN9_STATES[job.info.status] + "\n"
+        with self._lock:
+            if job.info.status in TERMINAL_CMD_STATUSES:
+                raise ProcessLookupError(f"Process {pid} has already exited")
+            if verb == "stop":
+                with suppress(ProcessLookupError, OSError):
+                    os.killpg(job.info.pgid, signal.SIGSTOP)
+                job.info.status = "stopped"
+                job.stopped.set()
+            else:  # start
+                with suppress(ProcessLookupError, OSError):
+                    os.killpg(job.info.pgid, signal.SIGCONT)
+                job.info.status = "running"
+                job.stopped.clear()
+            return PLAN9_STATES[job.info.status] + "\n"
+
+    def proc_note(self, pid: int, note: str, *, group: bool = False) -> str:
+        clean = note.strip().lower()
+        sig = PROC_NOTES.get(clean)
+        if sig is None:
+            valid = ", ".join(sorted(PROC_NOTES))
+            raise ValueError(f"Unknown note {note!r}; expected one of: {valid}")
+        job = self._get_by_pid(pid)
+        should_wait = False
+        with self._lock:
+            if job.info.status in TERMINAL_CMD_STATUSES:
+                raise ProcessLookupError(f"Process {pid} has already exited")
+            with suppress(ProcessLookupError, OSError):
+                if group:
+                    os.killpg(job.info.pgid, sig)
+                else:
+                    os.kill(job.info.pid, sig)
+            if sig == signal.SIGSTOP:
+                job.info.status = "stopped"
+                job.stopped.set()
+            elif sig == signal.SIGCONT:
+                job.info.status = "running"
+                job.stopped.clear()
+            elif sig == signal.SIGKILL:
+                job.info.status = "cancelled"
+                job.stopped.set()
+                should_wait = True
+            job.notes.append(clean)
+            if len(job.notes) > 64:
+                del job.notes[:-64]
+            target = f"pgrp {job.info.pgid}" if group else f"pid {job.info.pid}"
+        if should_wait:
+            job.done.wait(timeout=5)
+        return f"posted {clean} to {target}\n"
 
     def close(self) -> None:
         """Kill all running command process groups and wait for monitor threads to exit."""
@@ -350,7 +554,8 @@ class CmdManager:
             for job in jobs:
                 if job.info.status not in TERMINAL_CMD_STATUSES:
                     job.info.status = "cancelled"
-                    kill_process_group(job.proc)
+                kill_process_group(job.proc)
+                job.stopped.set()
         for job in jobs:
             if job.thread is not None:
                 job.thread.join(timeout=5)

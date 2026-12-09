@@ -94,7 +94,7 @@ def test_python_and_lean_models_agree_on_shared_constants() -> None:
     lean_cli = (REPO_ROOT / "tests" / "lean" / "RioCli.lean").read_text(encoding="utf-8")
 
     # Reserved VFS namespaces must match Lean's `reservedVfsNamespaces`.
-    ns_match = re.search(r"def reservedVfsNamespaces : List String := \[([^\]]+)\]", lean_agent)
+    ns_match = re.search(r"def reservedVfsNamespaces : List String :=\s*\[([^\]]+)\]", lean_agent)
     assert ns_match is not None
     lean_ns = frozenset(re.findall(r'"([^"]+)"', ns_match.group(1)))
     assert lean_ns == RESERVED_VFS_NAMESPACES

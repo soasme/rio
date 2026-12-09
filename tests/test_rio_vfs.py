@@ -5,6 +5,8 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+import pytest
+
 from rio import tools
 from rio.mcp_client import McpClient, McpServerConfig
 
@@ -259,3 +261,121 @@ def test_vfs_docs_progressive_disclosure_and_readonly(tmp_path: Path) -> None:
         tmp_path / "o.txt",
     )
     assert out.startswith("docs-ok\n[exit 0, ")
+
+
+def test_vfs_plan9_proc_inspect_stop_start_and_wait(tmp_path: Path) -> None:
+    cwd_str = str(tmp_path.resolve())
+    code = (
+        'assert "/rio/proc/" in open("/rio/").read()\n'
+        'assert "(no processes)" in open("/rio/proc/").read()\n'
+        # Start a short-lived job and inspect via Plan 9 /rio/proc/<pid>/
+        'with open("/rio/cmd", "r+") as f:\n'
+        '    f.write("echo hello-proc; exit 0")\n'
+        "    job = f.read().strip()\n"
+        "summary = open(job).read()\n"
+        "pid = [x[5:] for x in summary.splitlines() if x.startswith('pid: ')][0]\n"
+        'assert f"/rio/proc/{pid}/" in summary\n'
+        'listing = open("/rio/proc/").read()\n'
+        "assert pid in listing\n"
+        'files = open(f"/rio/proc/{pid}/").read().splitlines()\n'
+        'for name in ("args", "ctl", "cwd", "fd", "note", "notepg", "output", "status", "wait"):\n'
+        "    assert name in files, files\n"
+        'wait_line = open(f"/rio/proc/{pid}/wait").read().strip()\n'
+        "parts = wait_line.split(' ', 2)\n"
+        "assert parts[0] == pid and parts[2] == \"''\", wait_line\n"
+        'status_fields = open(f"/rio/proc/{pid}/status").read().strip().split()\n'
+        "assert len(status_fields) == 7, status_fields\n"
+        'assert status_fields[2] == "Exited", status_fields\n'
+        'assert status_fields[5] == pid and status_fields[6] == "0001"\n'
+        'assert open(f"/rio/proc/{pid}/args").read().strip() == "echo hello-proc; exit 0"\n'
+        f'assert open(f"/rio/proc/{{pid}}/cwd").read().strip() == {cwd_str!r}\n'
+        'fd_text = open(f"/rio/proc/{pid}/fd").read()\n'
+        'assert "0 r " in fd_text and "1 w " in fd_text and "2 w " in fd_text\n'
+        'assert "hello-proc" in open(f"/rio/proc/{pid}/output").read()\n'
+        # Non-zero exit wait record
+        'with open("/rio/cmd", "r+") as f:\n'
+        '    f.write("exit 7")\n'
+        "    job2 = f.read().strip()\n"
+        "pid2 = [x[5:] for x in open(job2).read().splitlines() if x.startswith('pid: ')][0]\n"
+        'assert open(f"/rio/proc/{pid2}/wait").read().strip().endswith("\'exit 7\'")\n'
+        # Stop / waitstop / start / killgrp via /rio/proc/<pid>/ctl
+        'with open("/rio/cmd", "r+") as f:\n'
+        '    f.write("sleep 30")\n'
+        "    job3 = f.read().strip()\n"
+        "pid3 = [x[5:] for x in open(job3).read().splitlines() if x.startswith('pid: ')][0]\n"
+        'with open(f"/rio/proc/{pid3}/ctl", "r+") as f:\n'
+        '    f.write("stop")\n'
+        '    assert f.read().strip() == "Stopped"\n'
+        'assert open(f"/rio/proc/{pid3}/status").read().split()[2] == "Stopped"\n'
+        'with open(f"/rio/proc/{pid3}/ctl", "r+") as f:\n'
+        '    f.write("waitstop")\n'
+        '    assert f.read().strip() == "Stopped"\n'
+        'with open(f"/rio/proc/{pid3}/ctl", "r+") as f:\n'
+        '    f.write("start")\n'
+        '    assert f.read().strip() == "Running"\n'
+        'with open(f"/rio/proc/{pid3}/ctl", "r+") as f:\n'
+        '    f.write("killgrp")\n'
+        '    assert f.read().strip() == "Cancelled"\n'
+        'assert "\'killed\'" in open(f"/rio/proc/{pid3}/wait").read()\n'
+        'print("proc-ctl-ok")\n'
+    )
+    out = tools.run_code(code, 10, tmp_path, tmp_path / "o.txt")
+    assert out.startswith("proc-ctl-ok\n[exit 0, "), out
+
+
+def test_vfs_plan9_proc_notes_isolation_and_permissions(tmp_path: Path) -> None:
+    import os
+
+    from rio.extensions.runtime import ExtensionRuntime
+    from rio.extensions.types import ExtensionError
+
+    # Extensions cannot mount reserved /rio/proc/ namespace.
+    rt = ExtensionRuntime()
+    with pytest.raises(ExtensionError, match="reserved /rio/proc/"):
+        rt.load_setup(
+            "bad_proc",
+            lambda rio: rio.register_vfs("proc", description="hijack", read=lambda *_: ""),
+        )
+
+    foreign_pid = os.getpid()
+    code = (
+        # Deliver SIGTERM via /rio/proc/<pid>/notepg to a trapping script
+        'with open("/rio/cmd", "r+") as f:\n'
+        "    f.write(\"trap 'echo GOT_TERM; exit 42' TERM; echo READY; sleep 30\")\n"
+        "    job = f.read().strip()\n"
+        "pid = [x[5:] for x in open(job).read().splitlines() if x.startswith('pid: ')][0]\n"
+        # Wait briefly until bash installs trap and prints READY
+        "for _ in range(200):\n"
+        '    if "READY" in open(f"/rio/proc/{pid}/output").read():\n'
+        "        break\n"
+        'with open(f"/rio/proc/{pid}/notepg", "r+") as f:\n'
+        '    f.write("terminate")\n'
+        "    posted = f.read().strip()\n"
+        'assert posted.startswith("posted terminate to pgrp "), posted\n'
+        'wait_out = open(f"/rio/proc/{pid}/wait").read().strip()\n'
+        'assert "terminate" in open(f"/rio/proc/{pid}/note").read()\n'
+        # Foreign host PIDs must never be visible or controllable
+        f'for bad_pid in ("1", "{foreign_pid}", "notapid"):\n'
+        "    try:\n"
+        '        open(f"/rio/proc/{bad_pid}/status").read()\n'
+        '        raise AssertionError("foreign pid should fail")\n'
+        "    except FileNotFoundError:\n"
+        "        pass\n"
+        # Read-only files reject writes; write-only ctl/notepg reject reads
+        'for ro in ("/rio/proc", f"/rio/proc/{pid}/status", f"/rio/proc/{pid}/args"):\n'
+        "    try:\n"
+        '        with open(ro, "w") as f:\n'
+        '            f.write("x")\n'
+        '        raise AssertionError("ro write should fail")\n'
+        "    except PermissionError:\n"
+        "        pass\n"
+        'for wo in (f"/rio/proc/{pid}/ctl", f"/rio/proc/{pid}/notepg"):\n'
+        "    try:\n"
+        "        open(wo).read()\n"
+        '        raise AssertionError("wo read should fail")\n'
+        "    except PermissionError:\n"
+        "        pass\n"
+        'print("proc-notes-ok")\n'
+    )
+    out = tools.run_code(code, 10, tmp_path, tmp_path / "o.txt")
+    assert out.startswith("proc-notes-ok\n[exit 0, "), out

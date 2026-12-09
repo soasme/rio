@@ -30,6 +30,9 @@ PathKind = Literal[
     "cmd_submit",
     "cmd_ctl",
     "cmd_read",
+    "proc_read",
+    "proc_ctl",
+    "proc_note",
     "mcp_index",
     "mcp_server",
     "mcp_tool",
@@ -41,7 +44,15 @@ PathKind = Literal[
     "ext_write",
 ]
 
-WRITABLE_KINDS = ("cmd_submit", "cmd_ctl", "mcp_tool", "inbox_write", "ext_write")
+WRITABLE_KINDS = (
+    "cmd_submit",
+    "cmd_ctl",
+    "proc_ctl",
+    "proc_note",
+    "mcp_tool",
+    "inbox_write",
+    "ext_write",
+)
 
 
 @spec(
@@ -72,7 +83,15 @@ class RioVfsSpec(Protocol):
     def read_index(
         self,
         kind: Literal[
-            "root", "fs", "cmd_read", "mcp_index", "skills", "docs", "inbox_read", "ext_read"
+            "root",
+            "fs",
+            "cmd_read",
+            "proc_read",
+            "mcp_index",
+            "skills",
+            "docs",
+            "inbox_read",
+            "ext_read",
         ],
     ) -> Annotated[
         None,

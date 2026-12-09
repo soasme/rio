@@ -27,7 +27,7 @@ import json
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from rio.cmd import CmdManager, parse_cmd_request
+from rio.cmd import PLAN9_STATES, CmdManager, parse_cmd_request
 from rio.inbox import (
     DEFAULT_WAIT_TIMEOUT_S,
     EventInbox,
@@ -46,6 +46,8 @@ ROOT_INDEX = (
     "/rio/fs/      list directory entries inside cwd (e.g. open('/rio/fs/').read())\n"
     "/rio/cmd/     async command requests: open('/rio/cmd', 'r+'), write(cmd), read() -> job path;"
     " then read <job>/wait, <job>/status, <job>/output, or write 'kill' to <job>/ctl\n"
+    "/rio/proc/    Plan 9 process interface for session jobs: read /rio/proc/, /rio/proc/<pid>/,"
+    " status, args, cwd, fd, output, wait, note; write ctl, note, or notepg\n"
     "/rio/mcp/     configured MCP servers (read /rio/mcp/<server>/, /rio/mcp/<server>/<tool>;"
     " open(..., 'r+'), write(repr(args)), eval(read()) to call)\n"
     "/rio/skills/  available Agent Skills (read /rio/skills/<source>/<path>)\n"
@@ -62,6 +64,15 @@ CMD_HELP = (
     'check:  open(job + "/status").read()  |  open(job + "/output").read()\n'
     'cancel: with open(job + "/ctl", "w") as f: f.write("kill")\n'
 )
+
+PROC_HELP = (
+    'inspect: open("/rio/proc/<pid>/status").read()  |  args, cwd, fd, output, wait, note\n'
+    'ctl:     open("/rio/proc/<pid>/ctl", "w").write('
+    '"stop"|"start"|"waitstop"|"kill"|"killgrp"|"interrupt"|"terminate"|"hangup")\n'
+    'notes:   open("/rio/proc/<pid>/note", "w").write("interrupt"|"terminate"|"stop"|"cont"|"kill")'
+    "  |  notepg\n"
+)
+_PROC_FILES = ("args", "ctl", "cwd", "fd", "note", "notepg", "output", "status", "wait")
 
 INBOX_HELP = (
     'read:      open("/rio/inbox/unread").read()  |  open("/rio/inbox/<id>").read()\n'
@@ -177,6 +188,8 @@ class RioVfs:
             return self._read_fs(rest)
         if namespace == "cmd":
             return self._read_cmd(rest)
+        if namespace == "proc":
+            return self._read_proc(rest)
         if namespace == "mcp":
             return self._read_mcp(rest)
         if namespace == "skills":
@@ -194,38 +207,107 @@ class RioVfs:
         raise FileNotFoundError(f"No such virtual path: {path}")
 
     def exec_write(self, path: str, payload: str) -> str:
-        """Handle writes to writable ``/rio/`` command, MCP, inbox, and extension endpoints."""
+        """Handle writes to writable ``/rio/`` command, proc, MCP, inbox, and ext endpoints."""
         parts, trailing_slash = _split_rio_path(path)
         if parts == ["cmd"] or (parts == ["cmd", "new"] and not trailing_slash):
             command, timeout_s = parse_cmd_request(payload)
             return self.cmd_manager.submit(command, timeout_s) + "\n"
-        if len(parts) == 3 and parts[0] == "cmd" and parts[2] == "ctl" and not trailing_slash:
+        if parts and not trailing_slash:
+            namespace, rest = parts[0], parts[1:]
+            if namespace == "cmd":
+                return self._write_cmd(rest, payload, path)
+            if namespace == "proc":
+                return self._write_proc(rest, payload, path)
+            if namespace == "mcp":
+                return self._write_mcp(rest, payload, path)
+            if namespace == "inbox":
+                return self._write_inbox(rest, payload)
+            if namespace == "ext" and len(rest) == 1:
+                return self._write_ext(rest[0], payload)
+            if self.extensions is not None and self.ext_ctx is not None:
+                provider = self.extensions.get_vfs(namespace)
+                if provider is not None:
+                    if provider.write is None:
+                        raise PermissionError(f"Virtual path is read-only: {path}")
+                    return provider.write(rest, payload, self.ext_ctx)
+        raise PermissionError(
+            "Virtual path is read-only (writable: /rio/cmd, /rio/cmd/<id>/ctl, "
+            "/rio/proc/<pid>/{ctl,note,notepg}, /rio/mcp/<server>/<tool>, "
+            f"/rio/inbox*, /rio/ext/<tool>): {path}"
+        )
+
+    def _write_cmd(self, rest: list[str], payload: str, path: str) -> str:
+        if len(rest) == 2 and rest[1] == "ctl":
             action = payload.strip().lower()
             if action not in ("kill", "cancel"):
                 raise ValueError(f"Unknown ctl action {payload!r}; expected 'kill' or 'cancel'")
-            return self.cmd_manager.cancel(parts[1])
-        if len(parts) == 3 and parts[0] == "mcp" and not trailing_slash:
-            _, server, tool = parts
+            return self.cmd_manager.cancel(rest[0])
+        raise PermissionError(f"Command path is read-only: {path}")
+
+    def _write_mcp(self, rest: list[str], payload: str, path: str) -> str:
+        if len(rest) == 2:
+            server, tool = rest
             args = parse_call_args(payload)
             try:
                 result = self.mcp_client.call_server_tool(server, tool, args)
             except McpClientError as exc:
                 raise OSError(str(exc)) from None
             return repr(result)
-        if parts and parts[0] == "inbox" and not trailing_slash:
-            return self._write_inbox(parts[1:], payload)
-        if len(parts) == 2 and parts[0] == "ext" and not trailing_slash:
-            return self._write_ext(parts[1], payload)
-        if parts and self.extensions is not None and self.ext_ctx is not None:
-            provider = self.extensions.get_vfs(parts[0])
-            if provider is not None:
-                if provider.write is None:
-                    raise PermissionError(f"Virtual path is read-only: {path}")
-                return provider.write(parts[1:], payload, self.ext_ctx)
-        raise PermissionError(
-            "Virtual path is read-only (writable: /rio/cmd, /rio/cmd/<id>/ctl, "
-            f"/rio/mcp/<server>/<tool>, /rio/inbox*, /rio/ext/<tool>): {path}"
-        )
+        raise PermissionError(f"MCP path is read-only: {path}")
+
+    def _parse_pid(self, raw: str) -> int:
+        if not raw.isascii() or not raw.isdigit():
+            raise FileNotFoundError(f"No such process: /rio/proc/{raw}")
+        pid = int(raw)
+        if pid <= 0:
+            raise FileNotFoundError(f"No such process: /rio/proc/{raw}")
+        return pid
+
+    def _read_proc(self, rest: list[str]) -> str:
+        if not rest:
+            procs = self.cmd_manager.proc_list()
+            if not procs:
+                return PROC_HELP + "(no processes)\n"
+            rows = [
+                f"{info.pid}\t{PLAN9_STATES[info.status]}\t{info.job_id}\t{info.command}"
+                for info, _ in procs
+            ]
+            return PROC_HELP + "\n".join(rows) + "\n"
+        pid = self._parse_pid(rest[0])
+        if len(rest) == 1:
+            self.cmd_manager.proc_status(pid)  # verify process exists
+            return "\n".join(_PROC_FILES) + "\n"
+        if len(rest) == 2:
+            sub = rest[1]
+            if sub == "status":
+                return self.cmd_manager.proc_status(pid)
+            if sub == "args":
+                return self.cmd_manager.proc_args(pid)
+            if sub == "cwd":
+                return self.cmd_manager.proc_cwd(pid)
+            if sub == "fd":
+                return self.cmd_manager.proc_fd(pid)
+            if sub == "output":
+                return self.cmd_manager.proc_output(pid)
+            if sub == "wait":
+                return self.cmd_manager.proc_wait(pid)
+            if sub == "note":
+                return self.cmd_manager.proc_notes(pid)
+            if sub in ("ctl", "notepg"):
+                raise PermissionError(f"Virtual file is write-only: /rio/proc/{pid}/{sub}")
+        raise FileNotFoundError(f"No such proc path: /rio/proc/{'/'.join(rest)}")
+
+    def _write_proc(self, rest: list[str], payload: str, path: str) -> str:
+        if len(rest) == 2:
+            pid = self._parse_pid(rest[0])
+            sub = rest[1]
+            if sub == "ctl":
+                return self.cmd_manager.proc_ctl(pid, payload)
+            if sub == "note":
+                return self.cmd_manager.proc_note(pid, payload, group=False)
+            if sub == "notepg":
+                return self.cmd_manager.proc_note(pid, payload, group=True)
+        raise PermissionError(f"Proc path is read-only: {path}")
 
     def _iter_doc_files(self, base: Path) -> list[Path]:
         assert self.docs_root is not None

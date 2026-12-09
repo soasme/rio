@@ -113,9 +113,9 @@ PYTHON = {
         "Run Python 3 code in Small Python (core Python 3 language features and builtins only; "
         "no stdlib imports). open() accesses files in the working directory, a fresh per-call "
         "/tmp, and virtual paths under /rio/ (read open('/rio/').read() to discover /rio/fs/, "
-        "/rio/cmd/, /rio/mcp/, /rio/skills/, /rio/inbox/, and /rio/docs/). Execution stops after "
-        "timeout_s seconds (default 120). Long output shows its head and tail with the path of "
-        "the full output."
+        "/rio/cmd/, /rio/proc/, /rio/mcp/, /rio/skills/, /rio/inbox/, and /rio/docs/). "
+        "Execution stops after timeout_s seconds (default 120). Long output shows its head and "
+        "tail with the path of the full output."
     ),
     "inputSchema": {
         "type": "object",

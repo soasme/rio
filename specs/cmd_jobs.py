@@ -1,8 +1,9 @@
-"""Async command jobs (`rio.cmd.CmdManager`, `/rio/cmd/<id>`).
+"""Async command jobs & Plan 9 proc(3) lifecycle (`rio.cmd.CmdManager`, `/rio/cmd/`, `/rio/proc/`).
 
-Models submitting a command request to `/rio/cmd`, running asynchronously in its
-own process group until exit, timeout kill, `/rio/cmd/<id>/ctl` cancellation, or
-server shutdown. Proves no orphan process groups survive terminal states or close.
+Models submitting a command request to `/rio/cmd`, pausing/resuming via
+`/rio/proc/<pid>/ctl` (`stop` / `start`), and running until exit, timeout kill,
+cancellation (`kill`/`killgrp`), or server shutdown. Proves no orphan process
+groups survive terminal states or close, and even stopped processes terminate.
 
 Expected:
     cmd_jobs_model: PASS
@@ -30,7 +31,8 @@ from temporal_typing import (
     weak_fairness,
 )
 
-Phase = Literal["none", "running", "exited", "killed", "cancelled"]
+Phase = Literal["none", "running", "stopped", "exited", "killed", "cancelled"]
+ACTIVE_PHASES = ("running", "stopped")
 
 
 @spec(
@@ -45,7 +47,7 @@ Phase = Literal["none", "running", "exited", "killed", "cancelled"]
     ),
     bounded_elapsed=Invariant(lambda s: 0 <= s.elapsed <= s.timeout),
     killed_at_timeout=Invariant(lambda s: implies(s.phase == "killed", s.elapsed == s.timeout)),
-    no_orphans=Invariant(lambda s: implies(s.phase != "running", not s.group_alive)),
+    no_orphans=Invariant(lambda s: implies(s.phase not in ACTIVE_PHASES, not s.group_alive)),
     closed_kills_all=Invariant(lambda s: implies(s.server_closed, not s.group_alive)),
     fair=Fairness(
         lambda s: (
@@ -54,8 +56,8 @@ Phase = Literal["none", "running", "exited", "killed", "cancelled"]
             and weak_fairness(s.apply_cancel())
         )
     ),
-    running_terminates=Property(
-        lambda s: leads_to(s.phase == "running", s.phase in ("exited", "killed", "cancelled"))
+    active_terminates=Property(
+        lambda s: leads_to(s.phase in ACTIVE_PHASES, s.phase in ("exited", "killed", "cancelled"))
     ),
 )
 class CmdJobSpec(Protocol):
@@ -75,11 +77,29 @@ class CmdJobSpec(Protocol):
         Modifies("phase", "group_alive"),
     ]: ...
 
+    def stop_proc(
+        self,
+    ) -> Annotated[
+        None,
+        Requires(lambda s: s.phase == "running" and not s.cancel_requested),
+        Action(lambda s: prime(s.phase) == "stopped"),
+        Modifies("phase"),
+    ]: ...
+
+    def start_proc(
+        self,
+    ) -> Annotated[
+        None,
+        Requires(lambda s: s.phase == "stopped" and not s.cancel_requested),
+        Action(lambda s: prime(s.phase) == "running"),
+        Modifies("phase"),
+    ]: ...
+
     def tick(
         self,
     ) -> Annotated[
         None,
-        Requires(lambda s: s.phase == "running" and s.elapsed < s.timeout),
+        Requires(lambda s: s.phase in ACTIVE_PHASES and s.elapsed < s.timeout),
         Action(lambda s: prime(s.elapsed) == s.elapsed + 1),
         Modifies("elapsed"),
     ]: ...
@@ -99,7 +119,7 @@ class CmdJobSpec(Protocol):
         self,
     ) -> Annotated[
         None,
-        Requires(lambda s: s.phase == "running" and s.elapsed == s.timeout),
+        Requires(lambda s: s.phase in ACTIVE_PHASES and s.elapsed == s.timeout),
         Action(lambda s: prime(s.phase) == "killed" and prime(s.group_alive) is False),
         Modifies("phase", "group_alive"),
     ]: ...
@@ -108,7 +128,7 @@ class CmdJobSpec(Protocol):
         self,
     ) -> Annotated[
         None,
-        Requires(lambda s: s.phase == "running" and not s.cancel_requested),
+        Requires(lambda s: s.phase in ACTIVE_PHASES and not s.cancel_requested),
         Action(lambda s: prime(s.cancel_requested) is True),
         Modifies("cancel_requested"),
     ]: ...
@@ -117,7 +137,7 @@ class CmdJobSpec(Protocol):
         self,
     ) -> Annotated[
         None,
-        Requires(lambda s: s.phase == "running" and s.cancel_requested),
+        Requires(lambda s: s.phase in ACTIVE_PHASES and s.cancel_requested),
         Action(lambda s: prime(s.phase) == "cancelled" and prime(s.group_alive) is False),
         Modifies("phase", "group_alive"),
     ]: ...
@@ -131,7 +151,7 @@ class CmdJobSpec(Protocol):
             lambda s: (
                 prime(s.server_closed) is True
                 and prime(s.group_alive) is False
-                and prime(s.phase) == ("cancelled" if s.phase == "running" else s.phase)
+                and prime(s.phase) == ("cancelled" if s.phase in ACTIVE_PHASES else s.phase)
             )
         ),
         Modifies("server_closed", "group_alive", "phase"),
