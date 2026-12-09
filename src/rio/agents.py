@@ -12,10 +12,9 @@ import os
 import shutil
 import sys
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
-
-from pydantic import BaseModel, Field
 
 from rio._util import load_user_config
 from rio.tools import MAX_TIMEOUT_S
@@ -49,14 +48,15 @@ GEMINI_BUILTINS = [
 ]
 
 
-class AgentSpec(BaseModel):
+@dataclass
+class AgentSpec:
     """Metadata describing one supported headless agent CLI for ACP & CLI selection."""
 
     name: str
     label: str
     description: str
-    models: list[str] = Field(default_factory=list)
-    thinking_levels: list[str] = Field(default_factory=list)
+    models: list[str] = field(default_factory=list)
+    thinking_levels: list[str] = field(default_factory=list)
 
 
 THINKING_LABELS: dict[str, str] = {
@@ -126,15 +126,17 @@ def load_agent_models(home: Path | None = None) -> dict[str, list[str]]:
     return out
 
 
-class Launch(BaseModel):
+@dataclass
+class Launch:
     """How to start one agent CLI: argv, extra environment, and files to write first."""
 
     argv: list[str]
-    env: dict[str, str] = {}
-    files: dict[Path, str] = {}
+    env: dict[str, str] = field(default_factory=dict)
+    files: dict[Path, str] = field(default_factory=dict)
 
 
-class Run(BaseModel):
+@dataclass
+class Run:
     """What every launcher needs to know about the run."""
 
     task: str
@@ -144,12 +146,12 @@ class Run(BaseModel):
     thinking: str | None = None
     mcp_socket: Path | None = None
     mcp_socket_token: str | None = None
-    mcp_servers: list[str] = Field(default_factory=list)
-    extensions: list[Path] = Field(default_factory=list)
-    extension_flags: dict[str, bool | str] = Field(default_factory=dict)
-    direct_tools: list[str] = Field(default_factory=list)
+    mcp_servers: list[str] = field(default_factory=list)
+    extensions: list[Path] = field(default_factory=list)
+    extension_flags: dict[str, bool | str] = field(default_factory=dict)
+    direct_tools: list[str] = field(default_factory=list)
     system_override: str | None = None
-    extra_env: dict[str, str] = Field(default_factory=dict)
+    extra_env: dict[str, str] = field(default_factory=dict)
 
     @property
     def system(self) -> str:

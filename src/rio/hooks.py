@@ -13,11 +13,11 @@ from __future__ import annotations
 
 import json
 import subprocess
+from collections.abc import Mapping
 from contextlib import suppress
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
-
-from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from rio._util import kill_process_group, load_user_config
 
@@ -33,7 +33,8 @@ class HookBlockedError(PermissionError):
     """Raised when a ``pre_cmd`` or ``pre_mcp`` hook rejects an operation."""
 
 
-class HookOutcome(BaseModel):
+@dataclass
+class HookOutcome:
     """Outcome of running hooks for one lifecycle event."""
 
     allowed: bool
@@ -42,41 +43,61 @@ class HookOutcome(BaseModel):
     returncode: int | None = None
 
 
-class HookConfig(BaseModel):
+def _normalize_hook_commands(value: Any) -> list[str]:
+    if value is None:
+        return []
+    if isinstance(value, str):
+        text = value.strip()
+        return [text] if text else []
+    if isinstance(value, list):
+        out: list[str] = []
+        for item in value:
+            if not isinstance(item, str):
+                raise ValueError("Hook commands must be strings")
+            text = item.strip()
+            if text:
+                out.append(text)
+        return out
+    raise ValueError("Hook entry must be a command string or list of command strings")
+
+
+@dataclass
+class HookConfig:
     """User-configured lifecycle hooks from ``~/.rio/config.json``."""
 
-    model_config = ConfigDict(extra="ignore")
+    timeout_s: int = DEFAULT_HOOK_TIMEOUT_S
+    pre_cmd: list[str] = field(default_factory=list)
+    post_cmd: list[str] = field(default_factory=list)
+    pre_mcp: list[str] = field(default_factory=list)
+    post_mcp: list[str] = field(default_factory=list)
 
-    timeout_s: int = Field(default=DEFAULT_HOOK_TIMEOUT_S, ge=1, le=MAX_HOOK_TIMEOUT_S)
-    pre_cmd: list[str] = Field(default_factory=list)
-    post_cmd: list[str] = Field(default_factory=list)
-    pre_mcp: list[str] = Field(default_factory=list)
-    post_mcp: list[str] = Field(default_factory=list)
+    def __post_init__(self) -> None:
+        if (
+            not isinstance(self.timeout_s, int)
+            or isinstance(self.timeout_s, bool)
+            or not (1 <= self.timeout_s <= MAX_HOOK_TIMEOUT_S)
+        ):
+            raise ValueError(f"hooks.timeout_s must be an integer 1..{MAX_HOOK_TIMEOUT_S}")
+        self.pre_cmd = _normalize_hook_commands(self.pre_cmd)
+        self.post_cmd = _normalize_hook_commands(self.post_cmd)
+        self.pre_mcp = _normalize_hook_commands(self.pre_mcp)
+        self.post_mcp = _normalize_hook_commands(self.post_mcp)
 
-    @field_validator("pre_cmd", "post_cmd", "pre_mcp", "post_mcp", mode="before")
     @classmethod
-    def _normalize_commands(cls, value: Any) -> list[str]:
-        if value is None:
-            return []
-        if isinstance(value, str):
-            text = value.strip()
-            return [text] if text else []
-        if isinstance(value, list):
-            out: list[str] = []
-            for item in value:
-                if not isinstance(item, str):
-                    raise ValueError("Hook commands must be strings")
-                text = item.strip()
-                if text:
-                    out.append(text)
-            return out
-        raise ValueError("Hook entry must be a command string or list of command strings")
+    def from_dict(cls, data: Mapping[str, Any]) -> HookConfig:
+        return cls(
+            timeout_s=data.get("timeout_s", DEFAULT_HOOK_TIMEOUT_S),
+            pre_cmd=data.get("pre_cmd", []),
+            post_cmd=data.get("post_cmd", []),
+            pre_mcp=data.get("pre_mcp", []),
+            post_mcp=data.get("post_mcp", []),
+        )
 
 
 def load_hooks(home: Path | None = None) -> HookConfig:
     """Read optional ``hooks`` from ``~/.rio/config.json``; never from a repo."""
     section = load_user_config(home).get("hooks")
-    return HookConfig.model_validate(section) if isinstance(section, dict) else HookConfig()
+    return HookConfig.from_dict(section) if isinstance(section, dict) else HookConfig()
 
 
 def _trim_reason(stderr: str, stdout: str, returncode: int) -> str:

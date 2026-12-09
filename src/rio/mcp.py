@@ -8,6 +8,7 @@ import threading
 import uuid
 from collections.abc import Callable
 from contextlib import suppress
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, TextIO
 
@@ -271,7 +272,7 @@ class Server:
             processed = self.extensions.dispatch_inbox_event(hook_ev, self.ext_ctx)
             if processed is None:
                 continue
-            kept.append(event.model_copy(update={"body": processed.body}))
+            kept.append(replace(event, body=processed.body))
         return kept
 
     def _finish_tool_call(self, tool_call_id: str, text: str, error: bool) -> dict[str, Any]:

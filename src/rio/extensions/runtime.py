@@ -3,16 +3,16 @@
 from __future__ import annotations
 
 import contextvars
+import copy
 import hashlib
 import importlib.util
 import logging
 import sys
 import threading
 from collections.abc import Callable, Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeVar
-
-from pydantic import BaseModel
 
 from rio._util import load_user_config
 from rio.extensions.types import (
@@ -68,8 +68,16 @@ _CURRENT_CONTEXT: contextvars.ContextVar[ExtensionContext | None] = contextvars.
 
 SetupFn = Callable[["ExtensionAPI"], None]
 EventHandler = Callable[[Any, ExtensionContext], Any]
-_EventT = TypeVar("_EventT", bound=BaseModel)
-_ResultT = TypeVar("_ResultT", bound=BaseModel)
+_EventT = TypeVar(
+    "_EventT",
+    BeforeRunEvent,
+    BeforePythonEvent,
+    AfterPythonEvent,
+    BeforeCmdEvent,
+    BeforeMcpEvent,
+    AfterMcpEvent,
+)
+_ResultT = TypeVar("_ResultT", AfterPythonResult, AfterMcpResult)
 _GuardResultT = TypeVar(
     "_GuardResultT",
     BeforeRunResult,
@@ -192,7 +200,7 @@ class ExtensionAPI:
         parsed = (
             config
             if isinstance(config, McpServerConfig)
-            else McpServerConfig.model_validate({**config, "literal": True})
+            else McpServerConfig.from_dict({**config, "literal": True})
         )
         if bool(parsed.command) == bool(parsed.url):
             raise ExtensionError(f"MCP server {name!r} must specify exactly one of command or url")
@@ -350,13 +358,13 @@ class ExtensionRuntime:
                 raise ExtensionError(
                     f"Tool {tool.name!r} is already registered by extension {existing.extension!r}"
                 )
-            self._tools[tool.name] = tool.model_copy(update={"extension": extension})
+            self._tools[tool.name] = replace(tool, extension=extension)
 
     def set_tool_exposure(self, name: str, exposure: ToolExposure) -> None:
         with self._lock:
             tool = self._tools.get(name)
             if tool is not None:
-                self._tools[name] = tool.model_copy(update={"exposure": exposure})
+                self._tools[name] = replace(tool, exposure=exposure)
 
     def list_tools(self) -> list[ToolInfo]:
         with self._lock:
@@ -529,7 +537,7 @@ class ExtensionRuntime:
         result_cls: type[_GuardResultT],
         apply: Callable[[_EventT, _GuardResultT], dict[str, Any]],
     ) -> _EventT:
-        current = event.model_copy(deep=True)
+        current = copy.deepcopy(event)
         tok = _CURRENT_CONTEXT.set(ctx)
         try:
             for ext_name, handler in self._handlers_for(name):
@@ -537,13 +545,13 @@ class ExtensionRuntime:
                     res = handler(current, ctx)
                     if res is None:
                         continue
-                    parsed = res if isinstance(res, result_cls) else result_cls.model_validate(res)
+                    parsed = res if isinstance(res, result_cls) else result_cls.from_dict(res)
                     if parsed.block:
                         reason = parsed.reason or f"blocked by extension {ext_name!r}"
                         raise ExtensionBlockedError(f"Extension {name} blocked: {reason}")
                     updates = apply(current, parsed)
                     if updates:
-                        current = current.model_copy(update=updates)
+                        current = replace(current, **updates)
                 except ExtensionBlockedError:
                     raise
                 except Exception as exc:
@@ -562,7 +570,7 @@ class ExtensionRuntime:
         result_cls: type[_ResultT],
         apply: Callable[[_EventT, _ResultT], dict[str, Any]],
     ) -> _EventT:
-        current = event.model_copy(deep=True)
+        current = copy.deepcopy(event)
         tok = _CURRENT_CONTEXT.set(ctx)
         try:
             for ext_name, handler in self._handlers_for(name):
@@ -570,10 +578,10 @@ class ExtensionRuntime:
                     res = handler(current, ctx)
                     if res is None:
                         continue
-                    parsed = res if isinstance(res, result_cls) else result_cls.model_validate(res)
+                    parsed = res if isinstance(res, result_cls) else result_cls.from_dict(res)
                     updates = apply(current, parsed)
                     if updates:
-                        current = current.model_copy(update=updates)
+                        current = replace(current, **updates)
                 except Exception:
                     log.debug("Extension %r %s handler failed", ext_name, name, exc_info=True)
                     continue
@@ -603,12 +611,11 @@ class ExtensionRuntime:
             ),
             ctx,
         )
-        run = run.model_copy(
-            update={
-                "task": checked.task,
-                "system_override": checked.system_prompt,
-                "extra_env": checked.env,
-            }
+        run = replace(
+            run,
+            task=checked.task,
+            system_override=checked.system_prompt,
+            extra_env=checked.env,
         )
         self.dispatch_run_start(
             RunStartEvent(
@@ -682,9 +689,7 @@ class ExtensionRuntime:
                     res = handler(event, ctx)
                     if res is None:
                         continue
-                    parsed = (
-                        res if isinstance(res, RunEndResult) else RunEndResult.model_validate(res)
-                    )
+                    parsed = res if isinstance(res, RunEndResult) else RunEndResult.from_dict(res)
                 except Exception:
                     log.debug("Extension %r run_end handler failed", ext_name, exc_info=True)
                     continue
@@ -776,7 +781,7 @@ class ExtensionRuntime:
     def dispatch_inbox_event(
         self, event: InboxHookEvent, ctx: ExtensionContext
     ) -> InboxHookEvent | None:
-        current = event.model_copy(deep=True)
+        current = copy.deepcopy(event)
         tok = _CURRENT_CONTEXT.set(ctx)
         try:
             for ext_name, handler in self._handlers_for("inbox_event"):
@@ -785,9 +790,7 @@ class ExtensionRuntime:
                     if res is None:
                         continue
                     parsed = (
-                        res
-                        if isinstance(res, InboxHookResult)
-                        else InboxHookResult.model_validate(res)
+                        res if isinstance(res, InboxHookResult) else InboxHookResult.from_dict(res)
                     )
                 except Exception:
                     log.debug("Extension %r inbox_event handler failed", ext_name, exc_info=True)
@@ -795,7 +798,7 @@ class ExtensionRuntime:
                 if parsed.suppress:
                     return None
                 if parsed.body is not None:
-                    current = current.model_copy(update={"body": parsed.body})
+                    current = replace(current, body=parsed.body)
             return current
         finally:
             _CURRENT_CONTEXT.reset(tok)

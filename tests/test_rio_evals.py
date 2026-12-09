@@ -342,7 +342,7 @@ def test_setup_failure_retains_every_scheduled_trial(
     case = cases / "one"
     case.mkdir(parents=True)
     (case / "case.json").write_text(
-        Case(category="test", editable=["app.py"], tests=["test"]).model_dump_json()
+        Case(category="test", editable=["app.py"], tests=["test"]).to_json()
     )
     output = tmp_path / "results"
     monkeypatch.setattr(run, "CASES", cases)

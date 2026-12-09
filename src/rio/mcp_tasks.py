@@ -10,10 +10,9 @@ import threading
 import time
 import uuid
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Literal
-
-from pydantic import BaseModel
 
 TASKS_EXTENSION = "io.modelcontextprotocol/tasks"
 TERMINAL_STATUSES = frozenset({"completed", "failed", "cancelled"})
@@ -37,13 +36,14 @@ def client_supports_tasks(params: dict[str, Any]) -> bool:
     return isinstance(extensions, dict) and TASKS_EXTENSION in extensions
 
 
-class TaskRecord(BaseModel):
+@dataclass
+class TaskRecord:
     """Internal durable state of one MCP task."""
 
     task_id: str
-    status: TaskStatus = "working"
     created_at: str
     last_updated_at: str
+    status: TaskStatus = "working"
     ttl_ms: int | None = 300_000
     poll_interval_ms: int = 100
     result: dict[str, Any] | None = None

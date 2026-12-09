@@ -26,10 +26,9 @@ import threading
 import time
 import uuid
 from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
-
-from pydantic import BaseModel, Field
 
 from rio._util import ensure_private_dir, kill_process_group, stage_launch_files
 from rio.acp_broker import McpSocketBroker as _McpSocketBroker
@@ -89,7 +88,8 @@ class RpcError(Exception):
         self.message = message
 
 
-class PromptResult(BaseModel):
+@dataclass
+class PromptResult:
     """Outcome of running one agent CLI invocation for an ACP prompt."""
 
     returncode: int
@@ -97,7 +97,8 @@ class PromptResult(BaseModel):
     error: str | None = None
 
 
-class SessionConfig(BaseModel):
+@dataclass
+class SessionConfig:
     """Configuration for one ACP session (updated safely via ``session/set_config_option``)."""
 
     session_id: str
@@ -108,10 +109,10 @@ class SessionConfig(BaseModel):
     thinking: str | None = None
     mcp_socket: Path | None = None
     mcp_socket_token: str | None = None
-    mcp_names: list[str] = Field(default_factory=list)
-    extension_paths: list[Path] = Field(default_factory=list)
-    extension_flags: dict[str, bool | str] = Field(default_factory=dict)
-    direct_tools: list[str] = Field(default_factory=list)
+    mcp_names: list[str] = field(default_factory=list)
+    extension_paths: list[Path] = field(default_factory=list)
+    extension_flags: dict[str, bool | str] = field(default_factory=dict)
+    direct_tools: list[str] = field(default_factory=list)
 
 
 def _valid_model_id(value: str) -> bool:

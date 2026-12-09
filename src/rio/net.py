@@ -24,12 +24,11 @@ import select
 import socket
 import ssl
 import threading
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from contextlib import suppress
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Literal, get_args
-
-from pydantic import BaseModel, ConfigDict, Field
 
 from rio._util import load_user_config
 
@@ -47,19 +46,47 @@ _METADATA_HOSTS = frozenset({"169.254.169.254", "metadata.google.internal"})
 _LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 
 
-class NetPolicy(BaseModel):
+@dataclass
+class NetPolicy:
     """User-owned networking policy for ``/net/``."""
 
-    model_config = ConfigDict(extra="ignore")
-
     enabled: bool = True
-    allow_hosts: list[str] = Field(default_factory=list)
-    deny_hosts: list[str] = Field(default_factory=list)
+    allow_hosts: list[str] = field(default_factory=list)
+    deny_hosts: list[str] = field(default_factory=list)
     allow_metadata: bool = False
     allow_non_loopback_bind: bool = False
 
+    def __post_init__(self) -> None:
+        if not isinstance(self.enabled, bool):
+            raise ValueError("net_policy.enabled must be a boolean")
+        if not isinstance(self.allow_metadata, bool):
+            raise ValueError("net_policy.allow_metadata must be a boolean")
+        if not isinstance(self.allow_non_loopback_bind, bool):
+            raise ValueError("net_policy.allow_non_loopback_bind must be a boolean")
+        if not isinstance(self.allow_hosts, list) or not all(
+            isinstance(h, str) for h in self.allow_hosts
+        ):
+            raise ValueError("net_policy.allow_hosts must be a list of strings")
+        if not isinstance(self.deny_hosts, list) or not all(
+            isinstance(h, str) for h in self.deny_hosts
+        ):
+            raise ValueError("net_policy.deny_hosts must be a list of strings")
 
-class NetConnInfo(BaseModel):
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> NetPolicy:
+        allow_hosts = data.get("allow_hosts", [])
+        deny_hosts = data.get("deny_hosts", [])
+        return cls(
+            enabled=data.get("enabled", True),
+            allow_hosts=list(allow_hosts) if isinstance(allow_hosts, list) else allow_hosts,
+            deny_hosts=list(deny_hosts) if isinstance(deny_hosts, list) else deny_hosts,
+            allow_metadata=data.get("allow_metadata", False),
+            allow_non_loopback_bind=data.get("allow_non_loopback_bind", False),
+        )
+
+
+@dataclass
+class NetConnInfo:
     """Snapshot of one Plan 9 ``/net/<proto>/<id>`` connection."""
 
     proto: NetProto
@@ -73,7 +100,7 @@ class NetConnInfo(BaseModel):
 def load_net_policy(home: Path | None = None) -> NetPolicy:
     """Read optional ``net_policy`` from ``~/.rio/config.json``; never from a repo."""
     section = load_user_config(home).get("net_policy")
-    return NetPolicy.model_validate(section) if isinstance(section, dict) else NetPolicy()
+    return NetPolicy.from_dict(section) if isinstance(section, dict) else NetPolicy()
 
 
 def _is_metadata_target(host: str) -> bool:
@@ -272,7 +299,7 @@ class NetManager:
     def list_proto(self, proto: NetProto) -> list[NetConnInfo]:
         with self._lock:
             return [
-                conn.info.model_copy()
+                replace(conn.info)
                 for _, conn in sorted(self._conns[proto].items(), key=lambda kv: int(kv[0]))
             ]
 
@@ -301,7 +328,7 @@ class NetManager:
     def status(self, proto: NetProto, conn_id: str) -> str:
         conn = self._get(proto, conn_id)
         with self._lock:
-            info = conn.info.model_copy()
+            info = replace(conn.info)
         parts: list[str] = [info.state]
         if info.local:
             parts.append(info.local)

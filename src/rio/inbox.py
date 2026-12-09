@@ -22,11 +22,10 @@ import os
 import re
 import threading
 import time
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal, get_args
-
-from pydantic import BaseModel, Field
 
 from rio._util import (
     _O_NOFOLLOW,
@@ -53,7 +52,8 @@ _VALID_KINDS = frozenset(get_args(EventKind))
 _VALID_PRIORITIES = frozenset(get_args(EventPriority))
 
 
-class SteerPayload(BaseModel):
+@dataclass
+class SteerPayload:
     """Validated steering payload shared across CLI, VFS, MCP, and ACP entrypoints."""
 
     source: EventSource
@@ -61,7 +61,7 @@ class SteerPayload(BaseModel):
     sender: str
     priority: EventPriority
     body: str
-    data: dict[str, Any] = Field(default_factory=dict)
+    data: dict[str, Any] = field(default_factory=dict)
 
 
 def parse_steer_params(
@@ -110,18 +110,19 @@ def parse_steer_params(
     )
 
 
-class EventRecord(BaseModel):
+@dataclass
+class EventRecord:
     """One structured steering or notification event in an agent's inbox."""
 
-    v: int = PROTOCOL_VERSION
     id: str
     ts: str
     source: EventSource
     kind: EventKind
     sender: str
-    priority: EventPriority = "normal"
     body: str
-    data: dict[str, Any] = Field(default_factory=dict)
+    v: int = PROTOCOL_VERSION
+    priority: EventPriority = "normal"
+    data: dict[str, Any] = field(default_factory=dict)
     delivered: bool = False
     acked: bool = False
 
@@ -142,7 +143,8 @@ class EventRecord(BaseModel):
         )
 
 
-class ActiveRun(BaseModel):
+@dataclass
+class ActiveRun:
     """Discovery metadata for a currently running Rio agent."""
 
     run_id: str
@@ -477,7 +479,7 @@ class EventInbox:
                 data=data if isinstance(data, dict) else {},
             )
             self._cond.notify_all()
-            return record.model_copy()
+            return replace(record, data=dict(record.data))
 
     def push_mcp_notification(self, server: str, method: str, params: dict[str, Any]) -> None:
         """Record a server-initiated MCP JSON-RPC notification in the inbox."""
@@ -534,15 +536,15 @@ class EventInbox:
             for event in self._events:
                 if not event.delivered:
                     event.delivered = True
-                    fresh.append(event.model_copy())
+                    fresh.append(replace(event, data=dict(event.data)))
             return fresh
 
     def list_events(self, *, unacked_only: bool = False) -> list[EventRecord]:
         with self._lock:
             self._sync_file_locked()
             if unacked_only:
-                return [e.model_copy() for e in self._events if not e.acked]
-            return [e.model_copy() for e in self._events]
+                return [replace(e, data=dict(e.data)) for e in self._events if not e.acked]
+            return [replace(e, data=dict(e.data)) for e in self._events]
 
     def get(self, event_id: str) -> EventRecord:
         with self._lock:
@@ -550,7 +552,7 @@ class EventInbox:
             found = self._by_id.get(event_id)
             if found is None:
                 raise FileNotFoundError(f"Unknown inbox event: /mnt/inbox/{event_id}")
-            return found.model_copy()
+            return replace(found, data=dict(found.data))
 
     def ack(self, event_id: str) -> EventRecord:
         with self._lock:
@@ -560,7 +562,7 @@ class EventInbox:
                 raise FileNotFoundError(f"Unknown inbox event: /mnt/inbox/{event_id}")
             found.delivered = True
             found.acked = True
-            return found.model_copy()
+            return replace(found, data=dict(found.data))
 
     def ack_all(self) -> int:
         with self._lock:
@@ -589,7 +591,7 @@ class EventInbox:
                 if fresh:
                     for e in fresh:
                         e.delivered = True
-                    return [e.model_copy() for e in fresh]
+                    return [replace(e, data=dict(e.data)) for e in fresh]
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     return []

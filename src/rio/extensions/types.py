@@ -22,11 +22,10 @@ import subprocess
 import threading
 from collections.abc import Callable, Mapping
 from contextlib import suppress
+from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, get_args
-
-from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from rio._util import append_private_jsonl, kill_process_group
 from rio.inbox import EventInbox, EventPriority
@@ -94,17 +93,55 @@ def valid_name(name: str) -> bool:
 # =============================================================================
 
 
-class BeforeRunEvent(BaseModel):
+def _check_opt_str(value: Any, name: str) -> None:
+    if value is not None and not isinstance(value, str):
+        raise ValueError(f"{name} must be a string or None")
+
+
+def _check_opt_int(value: Any, name: str) -> None:
+    if value is not None and (not isinstance(value, int) or isinstance(value, bool)):
+        raise ValueError(f"{name} must be an integer or None")
+
+
+def _check_opt_bool(value: Any, name: str) -> None:
+    if value is not None and not isinstance(value, bool):
+        raise ValueError(f"{name} must be a boolean or None")
+
+
+def _check_bool(value: Any, name: str) -> None:
+    if not isinstance(value, bool):
+        raise ValueError(f"{name} must be a boolean")
+
+
+def _check_str(value: Any, name: str) -> None:
+    if not isinstance(value, str):
+        raise ValueError(f"{name} must be a string")
+
+
+def _from_mapping(cls: type[Any], data: Any, allowed: frozenset[str]) -> Any:
+    if isinstance(data, cls):
+        return data
+    if not isinstance(data, Mapping):
+        raise ValueError(f"Expected {cls.__name__} or dict, got {type(data).__name__}")
+    unknown = set(data) - allowed
+    if unknown:
+        raise ValueError(f"Unknown field(s) for {cls.__name__}: {sorted(unknown)}")
+    return cls(**data)
+
+
+@dataclass
+class BeforeRunEvent:
     task: str
     agent: str
-    model: str | None = None
     cwd: Path
     system_prompt: str
-    env: dict[str, str] = Field(default_factory=dict)
+    model: str | None = None
+    env: dict[str, str] = field(default_factory=dict)
     iteration: int = 0
 
 
-class BeforeRunResult(BaseModel):
+@dataclass
+class BeforeRunResult:
     task: str | None = None
     system_prompt: str | None = None
     append_system: str | None = None
@@ -112,128 +149,227 @@ class BeforeRunResult(BaseModel):
     block: bool = False
     reason: str = ""
 
+    def __post_init__(self) -> None:
+        _check_opt_str(self.task, "task")
+        _check_opt_str(self.system_prompt, "system_prompt")
+        _check_opt_str(self.append_system, "append_system")
+        if self.env is not None and (
+            not isinstance(self.env, dict)
+            or not all(isinstance(k, str) and isinstance(v, str) for k, v in self.env.items())
+        ):
+            raise ValueError("env must be a dict of strings or None")
+        _check_bool(self.block, "block")
+        _check_str(self.reason, "reason")
 
-class RunStartEvent(BaseModel):
+    @classmethod
+    def from_dict(cls, data: Any) -> BeforeRunResult:
+        return _from_mapping(
+            cls,
+            data,
+            frozenset({"task", "system_prompt", "append_system", "env", "block", "reason"}),
+        )
+
+
+@dataclass
+class RunStartEvent:
     task: str
     agent: str
-    model: str | None = None
     cwd: Path
     run_id: str
+    model: str | None = None
     iteration: int = 0
 
 
-class RunEndEvent(BaseModel):
+@dataclass
+class RunEndEvent:
     task: str
     agent: str
-    model: str | None = None
     cwd: Path
     run_id: str
     returncode: int
+    model: str | None = None
     cancelled: bool = False
     iteration: int = 0
 
 
-class RunEndResult(BaseModel):
+@dataclass
+class RunEndResult:
     """Return ``continue_task`` to trigger one bounded follow-up workflow iteration."""
 
     continue_task: str | None = None
 
+    def __post_init__(self) -> None:
+        _check_opt_str(self.continue_task, "continue_task")
 
-class SessionStartEvent(BaseModel):
+    @classmethod
+    def from_dict(cls, data: Any) -> RunEndResult:
+        return _from_mapping(cls, data, frozenset({"continue_task"}))
+
+
+@dataclass
+class SessionStartEvent:
     cwd: Path
     run_id: str
     out_dir: Path
 
 
-class SessionShutdownEvent(BaseModel):
+@dataclass
+class SessionShutdownEvent:
     cwd: Path
     run_id: str
 
 
-class BeforePythonEvent(BaseModel):
+@dataclass
+class BeforePythonEvent:
     code: str
     timeout_s: int
     call_num: int
 
 
-class BeforePythonResult(BaseModel):
+@dataclass
+class BeforePythonResult:
     code: str | None = None
     timeout_s: int | None = None
     block: bool = False
     reason: str = ""
 
+    def __post_init__(self) -> None:
+        _check_opt_str(self.code, "code")
+        _check_opt_int(self.timeout_s, "timeout_s")
+        _check_bool(self.block, "block")
+        _check_str(self.reason, "reason")
 
-class AfterPythonEvent(BaseModel):
+    @classmethod
+    def from_dict(cls, data: Any) -> BeforePythonResult:
+        return _from_mapping(cls, data, frozenset({"code", "timeout_s", "block", "reason"}))
+
+
+@dataclass
+class AfterPythonEvent:
     code: str
     output: str
     is_error: bool
     call_num: int
 
 
-class AfterPythonResult(BaseModel):
+@dataclass
+class AfterPythonResult:
     output: str | None = None
     is_error: bool | None = None
 
+    def __post_init__(self) -> None:
+        _check_opt_str(self.output, "output")
+        _check_opt_bool(self.is_error, "is_error")
 
-class BeforeCmdEvent(BaseModel):
+    @classmethod
+    def from_dict(cls, data: Any) -> AfterPythonResult:
+        return _from_mapping(cls, data, frozenset({"output", "is_error"}))
+
+
+@dataclass
+class BeforeCmdEvent:
     command: str
     timeout_s: int
 
 
-class BeforeCmdResult(BaseModel):
+@dataclass
+class BeforeCmdResult:
     command: str | None = None
     timeout_s: int | None = None
     block: bool = False
     reason: str = ""
 
+    def __post_init__(self) -> None:
+        _check_opt_str(self.command, "command")
+        _check_opt_int(self.timeout_s, "timeout_s")
+        _check_bool(self.block, "block")
+        _check_str(self.reason, "reason")
 
-class AfterCmdEvent(BaseModel):
+    @classmethod
+    def from_dict(cls, data: Any) -> BeforeCmdResult:
+        return _from_mapping(cls, data, frozenset({"command", "timeout_s", "block", "reason"}))
+
+
+@dataclass
+class AfterCmdEvent:
     job_id: str
     command: str
     status: str
-    returncode: int | None = None
     out_path: Path
+    returncode: int | None = None
 
 
-class BeforeMcpEvent(BaseModel):
+@dataclass
+class BeforeMcpEvent:
     server: str
     tool: str
-    arguments: dict[str, Any] = Field(default_factory=dict)
+    arguments: dict[str, Any] = field(default_factory=dict)
 
 
-class BeforeMcpResult(BaseModel):
+@dataclass
+class BeforeMcpResult:
     arguments: dict[str, Any] | None = None
     block: bool = False
     reason: str = ""
 
+    def __post_init__(self) -> None:
+        if self.arguments is not None and not isinstance(self.arguments, dict):
+            raise ValueError("arguments must be a dict or None")
+        _check_bool(self.block, "block")
+        _check_str(self.reason, "reason")
 
-class AfterMcpEvent(BaseModel):
+    @classmethod
+    def from_dict(cls, data: Any) -> BeforeMcpResult:
+        return _from_mapping(cls, data, frozenset({"arguments", "block", "reason"}))
+
+
+@dataclass
+class AfterMcpEvent:
     server: str
     tool: str
-    arguments: dict[str, Any] = Field(default_factory=dict)
+    arguments: dict[str, Any] = field(default_factory=dict)
     result: Any = None
     is_error: bool = False
 
 
-class AfterMcpResult(BaseModel):
+@dataclass
+class AfterMcpResult:
     result: Any = None
     replace_result: bool = False
     is_error: bool | None = None
 
+    def __post_init__(self) -> None:
+        _check_bool(self.replace_result, "replace_result")
+        _check_opt_bool(self.is_error, "is_error")
 
-class InboxHookEvent(BaseModel):
+    @classmethod
+    def from_dict(cls, data: Any) -> AfterMcpResult:
+        return _from_mapping(cls, data, frozenset({"result", "replace_result", "is_error"}))
+
+
+@dataclass
+class InboxHookEvent:
     event_id: str
     source: str
     kind: str
     sender: str
     priority: str
     body: str
-    data: dict[str, Any] = Field(default_factory=dict)
+    data: dict[str, Any] = field(default_factory=dict)
 
 
-class InboxHookResult(BaseModel):
+@dataclass
+class InboxHookResult:
     body: str | None = None
     suppress: bool = False
+
+    def __post_init__(self) -> None:
+        _check_opt_str(self.body, "body")
+        _check_bool(self.suppress, "suppress")
+
+    @classmethod
+    def from_dict(cls, data: Any) -> InboxHookResult:
+        return _from_mapping(cls, data, frozenset({"body", "suppress"}))
 
 
 # =============================================================================
@@ -241,7 +377,8 @@ class InboxHookResult(BaseModel):
 # =============================================================================
 
 
-class ToolAnnotations(BaseModel):
+@dataclass
+class ToolAnnotations:
     """MCP-compatible behavioral hints for extension tools."""
 
     read_only_hint: bool | None = None
@@ -262,30 +399,30 @@ class ToolAnnotations(BaseModel):
         return out
 
 
-class ToolInfo(BaseModel):
+@dataclass
+class ToolInfo:
     """Serializable metadata describing one registered extension tool."""
 
     name: str
     description: str
-    input_schema: dict[str, Any] = Field(default_factory=dict)
+    input_schema: dict[str, Any] = field(default_factory=dict)
     exposure: ToolExposure = "codemode"
-    annotations: ToolAnnotations = Field(default_factory=ToolAnnotations)
+    annotations: ToolAnnotations = field(default_factory=ToolAnnotations)
     extension: str = ""
 
 
-class ToolDefinition(BaseModel):
+@dataclass
+class ToolDefinition:
     """Callable tool registered by an extension."""
-
-    model_config = ConfigDict(arbitrary_types_allowed=True)
 
     name: str
     description: str
-    input_schema: dict[str, Any] = Field(
+    execute: Callable[[dict[str, Any], ExtensionContext], Any]
+    input_schema: dict[str, Any] = field(
         default_factory=lambda: {"type": "object", "properties": {}}
     )
-    execute: Callable[[dict[str, Any], ExtensionContext], Any]
     exposure: ToolExposure = "codemode"
-    annotations: ToolAnnotations = Field(default_factory=ToolAnnotations)
+    annotations: ToolAnnotations = field(default_factory=ToolAnnotations)
     extension: str = ""
 
     def info(self) -> ToolInfo:
@@ -310,10 +447,9 @@ class ToolDefinition(BaseModel):
         return spec
 
 
-class VfsProvider(BaseModel):
+@dataclass
+class VfsProvider:
     """Custom virtual namespace mounted under ``/mnt/<namespace>/``."""
-
-    model_config = ConfigDict(arbitrary_types_allowed=True)
 
     namespace: str
     description: str
@@ -322,7 +458,8 @@ class VfsProvider(BaseModel):
     extension: str = ""
 
 
-class FlagDefinition(BaseModel):
+@dataclass
+class FlagDefinition:
     """Custom CLI flag registered by an extension."""
 
     name: str
@@ -331,36 +468,51 @@ class FlagDefinition(BaseModel):
     description: str = ""
     extension: str = ""
 
-    @model_validator(mode="after")
-    def _default_matches_type(self) -> FlagDefinition:
+    def __post_init__(self) -> None:
+        if self.flag_type not in ("bool", "str"):
+            raise ValueError(f"Unsupported flag_type: {self.flag_type!r}")
         if self.flag_type == "bool" and not isinstance(self.default, bool):
             raise ValueError(f"bool flag {self.name!r} requires a bool default")
         if self.flag_type == "str" and not isinstance(self.default, str):
             raise ValueError(f"str flag {self.name!r} requires a str default")
-        return self
 
 
-class CommandDefinition(BaseModel):
+@dataclass
+class CommandDefinition:
     """Custom workflow command invoked via ``rio ext run <name>``."""
 
-    model_config = ConfigDict(arbitrary_types_allowed=True)
-
     name: str
-    description: str = ""
     handler: Callable[[list[str], ExtensionContext], int | None]
+    description: str = ""
     extension: str = ""
 
 
-class EntryRecord(BaseModel):
+@dataclass
+class EntryRecord:
     """One durable non-context session entry in ``entries.jsonl``."""
 
     ts: str
     custom_type: str
-    data: dict[str, Any] = Field(default_factory=dict)
+    data: dict[str, Any] = field(default_factory=dict)
     extension: str = ""
 
+    @classmethod
+    def from_dict(cls, data: Any) -> EntryRecord:
+        if not isinstance(data, Mapping):
+            raise ValueError("EntryRecord must be a JSON object")
+        ts = data.get("ts")
+        custom_type = data.get("custom_type")
+        payload = data.get("data", {})
+        extension = data.get("extension", "")
+        if not isinstance(ts, str) or not isinstance(custom_type, str):
+            raise ValueError("EntryRecord requires string ts and custom_type")
+        if not isinstance(payload, dict) or not isinstance(extension, str):
+            raise ValueError("Invalid EntryRecord payload or extension")
+        return cls(ts=ts, custom_type=custom_type, data=payload, extension=extension)
 
-class ExecResult(BaseModel):
+
+@dataclass
+class ExecResult:
     """Result of running a host command from an extension via ``ctx.exec()``."""
 
     returncode: int
@@ -369,7 +521,8 @@ class ExecResult(BaseModel):
     timed_out: bool = False
 
 
-class AgentRunResult(BaseModel):
+@dataclass
+class AgentRunResult:
     """Result of invoking a bare agent loop via ``ctx.run_agent()``."""
 
     returncode: int
@@ -377,7 +530,8 @@ class AgentRunResult(BaseModel):
     snapshot_id: str | None = None
 
 
-class ExtensionInfo(BaseModel):
+@dataclass
+class ExtensionInfo:
     """Summary of one loaded extension module."""
 
     name: str
@@ -488,7 +642,7 @@ class ExtensionContext:
             data=data if isinstance(data, dict) else {},
             extension=extension,
         )
-        append_private_jsonl(self.run_dir / "entries.jsonl", record.model_dump())
+        append_private_jsonl(self.run_dir / "entries.jsonl", asdict(record))
         return record
 
     def read_entries(self, custom_type: str | None = None) -> list[EntryRecord]:
@@ -501,7 +655,7 @@ class ExtensionContext:
             if not raw_line.strip():
                 continue
             with suppress(ValueError):
-                rec = EntryRecord.model_validate(json.loads(raw_line))
+                rec = EntryRecord.from_dict(json.loads(raw_line))
                 if custom_type is None or rec.custom_type == custom_type:
                     entries.append(rec)
         return entries

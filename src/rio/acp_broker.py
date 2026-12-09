@@ -109,12 +109,7 @@ class McpSocketBroker:
     ) -> None:
         self.token = secrets.token_hex(32)
         self._on_event = on_event
-        payload = {
-            "mcpServers": {
-                name: config.model_dump(exclude_none=True, exclude={"literal"})
-                for name, config in servers.items()
-            }
-        }
+        payload = {"mcpServers": {name: config.to_wire() for name, config in servers.items()}}
         self._payload_bytes = (json.dumps(payload) + "\n").encode("utf-8")
         # Short path under /tmp to stay well within macOS's 104-byte AF_UNIX limit.
         self._dir = Path(tempfile.mkdtemp(prefix="rio-mcp-"))

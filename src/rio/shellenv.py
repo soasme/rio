@@ -10,10 +10,9 @@ from __future__ import annotations
 
 import fnmatch
 from collections.abc import Mapping
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Literal
-
-from pydantic import BaseModel, ConfigDict, Field
+from typing import Any, Literal
 
 from rio._util import load_user_config
 
@@ -51,22 +50,50 @@ DEFAULT_ENV_EXCLUDES = (
 _ALWAYS_STRIP_ENV = frozenset({"RIO_MCP_SOCKET_TOKEN"})
 
 
-class EnvPolicy(BaseModel):
+@dataclass
+class EnvPolicy:
     """Subprocess and ``/env/`` environment policy."""
-
-    model_config = ConfigDict(extra="ignore")
 
     inherit: Literal["all", "core", "none"] = "all"
     drop_secrets: bool = True
-    exclude: list[str] = Field(default_factory=list)
-    include_only: list[str] = Field(default_factory=list)
-    set: dict[str, str] = Field(default_factory=dict)
+    exclude: list[str] = field(default_factory=list)
+    include_only: list[str] = field(default_factory=list)
+    set: dict[str, str] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        if self.inherit not in ("all", "core", "none"):
+            raise ValueError(f"Invalid env_policy.inherit: {self.inherit!r}")
+        if not isinstance(self.drop_secrets, bool):
+            raise ValueError("env_policy.drop_secrets must be a boolean")
+        if not isinstance(self.exclude, list) or not all(isinstance(x, str) for x in self.exclude):
+            raise ValueError("env_policy.exclude must be a list of strings")
+        if not isinstance(self.include_only, list) or not all(
+            isinstance(x, str) for x in self.include_only
+        ):
+            raise ValueError("env_policy.include_only must be a list of strings")
+        if not isinstance(self.set, dict) or not all(
+            isinstance(k, str) and isinstance(v, str) for k, v in self.set.items()
+        ):
+            raise ValueError("env_policy.set must be a dict of string pairs")
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> EnvPolicy:
+        exclude = data.get("exclude", [])
+        include_only = data.get("include_only", [])
+        env_set = data.get("set", {})
+        return cls(
+            inherit=data.get("inherit", "all"),
+            drop_secrets=data.get("drop_secrets", True),
+            exclude=list(exclude) if isinstance(exclude, list) else exclude,
+            include_only=list(include_only) if isinstance(include_only, list) else include_only,
+            set=dict(env_set) if isinstance(env_set, dict) else env_set,
+        )
 
 
 def load_env_policy(home: Path | None = None) -> EnvPolicy:
     """Read optional ``env_policy`` from ``~/.rio/config.json``; never from a repo."""
     section = load_user_config(home).get("env_policy")
-    return EnvPolicy.model_validate(section) if isinstance(section, dict) else EnvPolicy()
+    return EnvPolicy.from_dict(section) if isinstance(section, dict) else EnvPolicy()
 
 
 def filter_env(

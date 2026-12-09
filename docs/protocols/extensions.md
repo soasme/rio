@@ -7,7 +7,7 @@ Rio treats coding agent CLIs (Claude Code, Codex, Gemini CLI, Antigravity) as ba
 - **Public module**: `rio.extensions` (`API_VERSION = 1`).
 - **Entrypoint**: every extension module must export a callable `setup(rio: ExtensionAPI) -> None`.
 - **Version check**: modules may declare `EXTENSION_API_VERSION = 1`. If declared and unequal to `API_VERSION`, loading fails with `ExtensionError`.
-- **Structured records**: all events, results, capability definitions, and entries are Pydantic `BaseModel` types.
+- **Structured records**: all events, results, capability definitions, and entries are Python `dataclass` types.
 - **Identifier grammar**: extension names, tool names, VFS namespaces, workflow command names, and CLI flag names must match `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`.
 
 ## Discovery & Trust Boundary

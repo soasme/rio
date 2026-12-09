@@ -8,7 +8,19 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any
 
 import small_python
-from temporal_typing import Ensures, Model, Requires
+
+if TYPE_CHECKING:
+    from temporal_typing import Ensures, Model, Requires
+else:
+    try:
+        from temporal_typing import Ensures, Model, Requires
+    except ImportError:
+
+        class _ContractStub:
+            def __init__(self, *_args: Any, **_kwargs: Any) -> None:
+                pass
+
+        Ensures = Model = Requires = _ContractStub
 
 from rio._util import ensure_private_dir
 

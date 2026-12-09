@@ -10,6 +10,7 @@ import sys
 import uuid
 from collections.abc import Sequence
 from contextlib import suppress
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, NoReturn, get_args
 
@@ -353,8 +354,9 @@ def _execute_agent_run(
                 direct_tools=direct_tools,
             )
             if append_system:
-                run = run.model_copy(
-                    update={"system_override": f"{run.system.rstrip()}\n\n{append_system}"}
+                run = replace(
+                    run,
+                    system_override=f"{run.system.rstrip()}\n\n{append_system}",
                 )
             if runtime is not None and ext_ctx is not None:
                 run = runtime.prepare_run(

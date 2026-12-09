@@ -11,9 +11,7 @@ license = "MIT"
 license-files = ["LICENSE"]
 dependencies = [
     "cryptography>=44",
-    "pydantic>=2.11",
     "small-python>=0.11.0",
-    "temporal-typing>=0.8.1",
 ]
 
 [project.scripts]
@@ -61,8 +59,8 @@ ignore = [
 "scripts/_docs_content.py" = ["E501"]
 
 [tool.ruff.lint.flake8-tidy-imports.banned-api]
-"typing.TypedDict".msg = "Use a Pydantic model for structured records."
-"typing_extensions.TypedDict".msg = "Use a Pydantic model for structured records."
+"typing.TypedDict".msg = "Use a dataclass for structured records."
+"typing_extensions.TypedDict".msg = "Use a dataclass for structured records."
 
 [tool.mypy]
 files = ["src", "tests", "scripts", "evals", "specs"]
@@ -90,6 +88,7 @@ dev = [
     "pytest>=8.0",
     "ruff>=0.5",
     "tanny>=0.5.0",
+    "temporal-typing>=0.8.1",
     "types-markdown>=3.7",
     "types-psutil>=7.2.2.20260906",
 ]

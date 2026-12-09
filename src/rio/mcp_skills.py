@@ -11,10 +11,9 @@ import base64
 import hashlib
 import mimetypes
 import os
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
-
-from pydantic import BaseModel, Field
 
 from rio._util import assert_no_symlink_escape
 
@@ -27,7 +26,8 @@ MAX_SKILL_FILES = 1000
 _IGNORED_PARTS = frozenset({"__pycache__", ".git", ".DS_Store"})
 
 
-class SkillResource(BaseModel):
+@dataclass
+class SkillResource:
     """One file entry in a skill manifest, with its SHA-256 digest and byte size."""
 
     uri: str
@@ -35,18 +35,19 @@ class SkillResource(BaseModel):
     size: int
 
 
-class SkillEntry(BaseModel):
+@dataclass
+class SkillEntry:
     """One published skill entry returned by ``skills/list`` and ``skills/get``."""
 
     uri: str
-    frontmatter: dict[str, Any] = Field(default_factory=dict)
-    resources: list[SkillResource] = Field(default_factory=list)
+    frontmatter: dict[str, Any] = field(default_factory=dict)
+    resources: list[SkillResource] = field(default_factory=list)
 
     def to_wire(self) -> dict[str, Any]:
         return {
             "uri": self.uri,
             "frontmatter": dict(self.frontmatter),
-            "resources": [r.model_dump() for r in self.resources],
+            "resources": [asdict(r) for r in self.resources],
         }
 
 

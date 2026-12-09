@@ -19,10 +19,9 @@ import time
 import uuid
 from collections.abc import Callable
 from contextlib import suppress
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
-
-from pydantic import BaseModel
 
 from rio._util import ensure_private_dir, kill_process_group
 from rio.hooks import HookRunner
@@ -71,7 +70,8 @@ def _current_user() -> str:
         return "rio"
 
 
-class CmdJobInfo(BaseModel):
+@dataclass
+class CmdJobInfo:
     """Snapshot of one submitted asynchronous command job."""
 
     job_id: str
@@ -287,7 +287,7 @@ class CmdManager:
                         else:
                             running.info.status = "exited"
                             running.info.returncode = proc.returncode
-                    final_info = running.info.model_copy()
+                    final_info = replace(running.info)
                 shown = _truncate_output(final_info.out_path)
                 out_text = (
                     (shown.rstrip("\n") + "\n" if shown.strip() else "")
@@ -361,7 +361,7 @@ class CmdManager:
 
     def list_jobs(self) -> list[CmdJobInfo]:
         with self._lock:
-            return [job.info.model_copy() for _, job in sorted(self._jobs.items())]
+            return [replace(job.info) for _, job in sorted(self._jobs.items())]
 
     def status(self, job_id: str) -> str:
         job = self._get(job_id)
@@ -371,7 +371,7 @@ class CmdManager:
     def summary(self, job_id: str) -> str:
         job = self._get(job_id)
         with self._lock:
-            info = job.info.model_copy()
+            info = replace(job.info)
         return (
             f"job: /cmd/{info.job_id}\n"
             f"pid: {info.pid}\n"
@@ -385,7 +385,7 @@ class CmdManager:
     def output(self, job_id: str) -> str:
         job = self._get(job_id)
         with self._lock:
-            info = job.info.model_copy()
+            info = replace(job.info)
         shown = _truncate_output(info.out_path)
         return (shown.rstrip("\n") + "\n" if shown.strip() else "") + info.footer() + "\n"
 
@@ -420,14 +420,14 @@ class CmdManager:
     def proc_list(self) -> list[tuple[CmdJobInfo, int]]:
         with self._lock:
             return [
-                (job.info.model_copy(), self._elapsed_ms_locked(job))
+                (replace(job.info), self._elapsed_ms_locked(job))
                 for _, job in sorted(self._by_pid.items())
             ]
 
     def proc_status(self, pid: int) -> str:
         job = self._get_by_pid(pid)
         with self._lock:
-            info = job.info.model_copy()
+            info = replace(job.info)
             elapsed_ms = self._elapsed_ms_locked(job)
         user = _current_user()
         state = PLAN9_STATES[info.status]
@@ -464,7 +464,7 @@ class CmdManager:
         job = self._get_by_pid(pid)
         job.done.wait()
         with self._lock:
-            info = job.info.model_copy()
+            info = replace(job.info)
             elapsed_ms = self._elapsed_ms_locked(job)
         if info.status == "exited" and info.returncode == 0:
             msg = ""

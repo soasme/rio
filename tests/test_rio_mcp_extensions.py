@@ -133,7 +133,7 @@ def test_oauth_client_credentials_basic_and_private_key_jwt(tmp_path: Path) -> N
             {
                 "secure": McpServerConfig(
                     url=url,
-                    oauth=McpOAuth(clientId="cid", clientSecret="csec"),
+                    oauth=McpOAuth(client_id="cid", client_secret="csec"),
                 )
             }
         )
@@ -148,7 +148,7 @@ def test_oauth_client_credentials_basic_and_private_key_jwt(tmp_path: Path) -> N
 
         # 2. private_key_jwt with RSA
         state["auth_method"] = "private_key_jwt"
-        oauth_jwt = McpOAuth(clientId="cid-jwt", privateKeyFile=str(pem_path), keyId="k1")
+        oauth_jwt = McpOAuth(client_id="cid-jwt", private_key_file=str(pem_path), key_id="k1")
         token = client_credentials_token(url, oauth_jwt, 'Bearer scope="mcp:read"')
         assert token == "tok-123"
         _, jwt_form = state["seen"][-1]
@@ -158,7 +158,7 @@ def test_oauth_client_credentials_basic_and_private_key_jwt(tmp_path: Path) -> N
 
         # 3. private_key_jwt with EC P-256
         ec_jwt = assertion(
-            McpOAuth(clientId="cid-ec", privateKeyFile=str(ec_path)),
+            McpOAuth(client_id="cid-ec", private_key_file=str(ec_path)),
             f"http://127.0.0.1:{port}/token",
             ["ES256"],
         )
@@ -173,7 +173,7 @@ def test_oauth_rejects_insecure_non_loopback() -> None:
     with pytest.raises(McpAuthError, match="https"):
         client_credentials_token(
             "http://example.com/mcp",
-            McpOAuth(clientId="c", clientSecret="s"),
+            McpOAuth(client_id="c", client_secret="s"),
             "",
         )
 

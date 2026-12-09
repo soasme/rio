@@ -116,7 +116,7 @@ def test_python_and_lean_models_agree_on_shared_constants() -> None:
                     agents.validate_agent_thinking(agent_name, level)
 
 
-def test_pydantic_models_reject_illegal_states() -> None:
+def test_dataclass_models_reject_illegal_states() -> None:
     with pytest.raises(ValueError, match="exactly one"):
         mcp_client.McpServerConfig()
     with pytest.raises(ValueError, match="exactly one"):
@@ -239,3 +239,33 @@ def test_task_manager_ttl_expiry_and_extension_context_helpers(tmp_path: Path) -
         assert (work / "a.txt").read_text(encoding="utf-8") == "v1"
     finally:
         ib.close()
+
+
+def test_runtime_has_no_pydantic_or_temporal_typing_dependency() -> None:
+    """Every ``rio.*`` module must import cleanly when pydantic and temporal_typing are absent."""
+    import subprocess
+    import sys
+
+    probe = (
+        "import importlib, pkgutil, sys\n"
+        "sys.modules['pydantic'] = None\n"
+        "sys.modules['temporal_typing'] = None\n"
+        "import rio\n"
+        "for mod in pkgutil.walk_packages(rio.__path__, prefix='rio.'):\n"
+        "    if mod.name.endswith('.__main__'):\n"
+        "        continue\n"
+        "    importlib.import_module(mod.name)\n"
+        "import evals.sandbox, evals.run\n"
+        "import rio.tools as t\n"
+        "assert t.timeout_ok(1) and not t.timeout_ok(0)\n"
+        "assert t.window(10, 4) == (2, 8)\n"
+        "print('RUNTIME_CLEAN')\n"
+    )
+    proc = subprocess.run(
+        [sys.executable, "-c", probe],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, f"stderr={proc.stderr}\nstdout={proc.stdout}"
+    assert "RUNTIME_CLEAN" in proc.stdout

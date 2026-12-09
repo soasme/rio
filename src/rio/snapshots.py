@@ -14,10 +14,11 @@ import os
 import subprocess
 import tempfile
 import uuid
+from collections.abc import Mapping
+from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-
-from pydantic import BaseModel, Field
+from typing import Any
 
 from rio._util import (
     assert_no_symlink_escape,
@@ -70,23 +71,36 @@ class SnapshotConflictError(SnapshotError):
         )
 
 
-class SnapshotRecord(BaseModel):
+@dataclass
+class SnapshotRecord:
     """Metadata for one workspace snapshot."""
 
     snapshot_id: str
     tree: str
-    post_tree: str | None = None
     created_at: str
-    label: str = ""
     cwd: str
+    post_tree: str | None = None
+    label: str = ""
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> SnapshotRecord:
+        return cls(
+            snapshot_id=str(data["snapshot_id"]),
+            tree=str(data["tree"]),
+            created_at=str(data["created_at"]),
+            cwd=str(data["cwd"]),
+            post_tree=data.get("post_tree"),
+            label=str(data.get("label", "")),
+        )
 
 
-class RestoreResult(BaseModel):
+@dataclass
+class RestoreResult:
     """Files updated and removed by a snapshot restore."""
 
     snapshot_id: str
-    restored: list[str] = Field(default_factory=list)
-    removed: list[str] = Field(default_factory=list)
+    restored: list[str] = field(default_factory=list)
+    removed: list[str] = field(default_factory=list)
 
 
 def load_snapshots_enabled(home: Path | None = None) -> bool:
@@ -218,12 +232,12 @@ class SnapshotStore:
             return []
         if not isinstance(raw, list):
             return []
-        return [SnapshotRecord.model_validate(item) for item in raw]
+        return [SnapshotRecord.from_dict(item) for item in raw if isinstance(item, dict)]
 
     def _save_records(self, records: list[SnapshotRecord]) -> None:
         ensure_private_dir(self.store_dir.parent)
         ensure_private_dir(self.store_dir)
-        text = json.dumps([r.model_dump() for r in records], indent=2) + "\n"
+        text = json.dumps([asdict(r) for r in records], indent=2) + "\n"
         write_private_bytes(self.meta_path, text.encode("utf-8"), mode=0o600)
 
     def create(self, *, label: str = "") -> SnapshotRecord:

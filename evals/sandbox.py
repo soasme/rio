@@ -13,48 +13,78 @@ import subprocess
 import tempfile
 import time
 import uuid
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
 import psutil
-from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 ROOT = Path(__file__).resolve().parent.parent
 IGNORED = {".git", ".venv", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache"}
 
 
-class Case(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    split: Literal["regression", "holdout"] = "regression"
+_CASE_KEYS = frozenset({"split", "category", "editable", "tests", "scenario"})
+
+
+@dataclass
+class Case:
     category: str
     editable: list[str]
-    tests: list[str] = Field(min_length=1)
+    tests: list[str]
+    split: Literal["regression", "holdout"] = "regression"
     scenario: Literal["coding", "large_output"] = "coding"
 
-    @field_validator("tests")
-    @classmethod
-    def unique_tests(cls, value: list[str]) -> list[str]:
-        if len(value) != len(set(value)):
+    def __post_init__(self) -> None:
+        if self.split not in ("regression", "holdout"):
+            raise ValueError(f"Invalid split: {self.split!r}")
+        if self.scenario not in ("coding", "large_output"):
+            raise ValueError(f"Invalid scenario: {self.scenario!r}")
+        if not isinstance(self.category, str):
+            raise ValueError("category must be a string")
+        if not isinstance(self.editable, list) or not all(
+            isinstance(item, str) for item in self.editable
+        ):
+            raise ValueError("editable must be a list of strings")
+        if (
+            not isinstance(self.tests, list)
+            or not self.tests
+            or not all(isinstance(item, str) for item in self.tests)
+        ):
+            raise ValueError("tests must be a nonempty list of strings")
+        if len(self.tests) != len(set(self.tests)):
             raise ValueError("required tests must be unique")
-        return value
+
+    def to_json(self) -> str:
+        return json.dumps(asdict(self))
 
     @classmethod
     def load(cls, path: Path) -> Case:
-        return cls.model_validate_json((path / "case.json").read_text())
+        raw = json.loads((path / "case.json").read_text())
+        if not isinstance(raw, dict):
+            raise ValueError("case.json must be a JSON object")
+        extra = set(raw) - _CASE_KEYS
+        if extra:
+            raise ValueError(f"Unknown case.json field(s): {sorted(extra)}")
+        for required in ("category", "editable", "tests"):
+            if required not in raw:
+                raise ValueError(f"Missing required case.json field: {required}")
+        return cls(**raw)
 
 
-class ProcessResult(BaseModel):
+@dataclass
+class ProcessResult:
     returncode: int | None
+    seconds: float
     stdout: str = ""
     stderr: str = ""
-    seconds: float
     timed_out: bool = False
 
 
-class GradeResult(BaseModel):
+@dataclass
+class GradeResult:
     status: Literal["passed", "incorrect", "grader_error", "grader_timeout", "integrity_error"]
     process: ProcessResult
-    tests: dict[str, str] = Field(default_factory=dict)
+    tests: dict[str, str] = field(default_factory=dict)
     detail: str = ""
 
 

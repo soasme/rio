@@ -24,13 +24,12 @@ import threading
 import time
 import urllib.error
 import urllib.request
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from contextlib import suppress
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
-
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from rio._util import kill_process_group
 from rio.hooks import HookRunner
@@ -101,50 +100,92 @@ def expand_env(value: str) -> str:
     return _ENV_VAR_RE.sub(lambda match: os.environ.get(match.group(1), ""), value)
 
 
-class McpServerConfig(BaseModel):
+@dataclass
+class McpServerConfig:
     """One external MCP server: a stdio ``command`` or a Streamable HTTP ``url``."""
 
-    model_config = ConfigDict(extra="ignore")
-
     command: str | None = None
-    args: list[str] = Field(default_factory=list)
-    env: dict[str, str] = Field(default_factory=dict)
+    args: list[str] = field(default_factory=list)
+    env: dict[str, str] = field(default_factory=dict)
     cwd: str | None = None
     url: str | None = None
-    headers: dict[str, str] = Field(default_factory=dict)
+    headers: dict[str, str] = field(default_factory=dict)
     oauth: McpOAuth | None = None
     literal: bool = False
 
-    @field_validator("url")
-    @classmethod
-    def _validate_url(cls, value: str | None) -> str | None:
-        if value is not None and not valid_http_url(value):
+    def __post_init__(self) -> None:
+        if self.command is not None and not isinstance(self.command, str):
+            raise ValueError("MCP server command must be a string")
+        if self.cwd is not None and not isinstance(self.cwd, str):
+            raise ValueError("MCP server cwd must be a string")
+        if not isinstance(self.args, list) or not all(isinstance(a, str) for a in self.args):
+            raise ValueError("MCP server args must be a list of strings")
+        if self.url is not None and (not isinstance(self.url, str) or not valid_http_url(self.url)):
             raise ValueError(
                 "MCP HTTP server url must be http:// or https:// without userinfo or fragments"
             )
-        return value
-
-    @field_validator("headers")
-    @classmethod
-    def _validate_headers(cls, value: dict[str, str]) -> dict[str, str]:
-        for name, val in value.items():
+        if not isinstance(self.headers, dict) or not all(
+            isinstance(k, str) and isinstance(v, str) for k, v in self.headers.items()
+        ):
+            raise ValueError("MCP server headers must be a dict of string pairs")
+        for name, val in self.headers.items():
             if not valid_http_header(name, val):
                 raise ValueError(f"Invalid MCP HTTP header: {name!r}")
-        return value
-
-    @field_validator("env")
-    @classmethod
-    def _validate_env(cls, value: dict[str, str]) -> dict[str, str]:
-        for name, val in value.items():
+        if not isinstance(self.env, dict) or not all(
+            isinstance(k, str) and isinstance(v, str) for k, v in self.env.items()
+        ):
+            raise ValueError("MCP server env must be a dict of string pairs")
+        for name, val in self.env.items():
             if not name or "\x00" in name or "\x00" in val:
                 raise ValueError(f"Invalid MCP env entry: {name!r}")
-        return value
-
-    @model_validator(mode="after")
-    def _one_transport(self) -> McpServerConfig:
+        if self.oauth is not None and not isinstance(self.oauth, McpOAuth):
+            raise ValueError("MCP server oauth must be an McpOAuth instance")
+        if not isinstance(self.literal, bool):
+            raise ValueError("MCP server literal must be a boolean")
         if bool(self.command) == bool(self.url):
             raise ValueError("MCP server needs exactly one of 'command' or 'url'")
-        return self
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> McpServerConfig:
+        raw_oauth = data.get("oauth")
+        if raw_oauth is None or isinstance(raw_oauth, McpOAuth):
+            oauth = raw_oauth
+        elif isinstance(raw_oauth, Mapping):
+            oauth = McpOAuth.from_dict(raw_oauth)
+        else:
+            raise ValueError("MCP server oauth must be an object")
+        args = data.get("args", [])
+        env = data.get("env", {})
+        headers = data.get("headers", {})
+        return cls(
+            command=data.get("command"),
+            args=list(args) if isinstance(args, list) else args,
+            env=dict(env) if isinstance(env, dict) else env,
+            cwd=data.get("cwd"),
+            url=data.get("url"),
+            headers=dict(headers) if isinstance(headers, dict) else headers,
+            oauth=oauth,
+            literal=data.get("literal", False),
+        )
+
+    def to_wire(self) -> dict[str, Any]:
+        """Serialize server config for broker transport (omitting None values and ``literal``)."""
+        out: dict[str, Any] = {}
+        if self.command is not None:
+            out["command"] = self.command
+        if self.args:
+            out["args"] = list(self.args)
+        if self.env:
+            out["env"] = dict(self.env)
+        if self.cwd is not None:
+            out["cwd"] = self.cwd
+        if self.url is not None:
+            out["url"] = self.url
+        if self.headers:
+            out["headers"] = dict(self.headers)
+        if self.oauth is not None:
+            out["oauth"] = self.oauth.to_dict()
+        return out
 
     def resolved_env(self) -> dict[str, str]:
         """Environment overrides for a stdio server."""
@@ -165,18 +206,18 @@ class McpServerConfig(BaseModel):
         if self.oauth is None or self.literal:
             return self.oauth
         return McpOAuth(
-            clientId=expand_env(self.oauth.client_id),
-            clientSecret=(
+            client_id=expand_env(self.oauth.client_id),
+            client_secret=(
                 expand_env(self.oauth.client_secret)
                 if self.oauth.client_secret is not None
                 else None
             ),
-            privateKeyFile=(
+            private_key_file=(
                 expand_env(self.oauth.private_key_file)
                 if self.oauth.private_key_file is not None
                 else None
             ),
-            keyId=expand_env(self.oauth.key_id) if self.oauth.key_id is not None else None,
+            key_id=expand_env(self.oauth.key_id) if self.oauth.key_id is not None else None,
             scope=expand_env(self.oauth.scope) if self.oauth.scope is not None else None,
         )
 
@@ -193,7 +234,7 @@ def _parse_servers_dict(raw: Any, *, literal: bool, source: str) -> dict[str, Mc
             raise ValueError(f"Invalid MCP server name: {name!r}")
         if not isinstance(entry, dict):
             raise ValueError(f"MCP server {name!r} must be a JSON object")
-        config = McpServerConfig.model_validate({**entry, "literal": literal})
+        config = McpServerConfig.from_dict({**entry, "literal": literal})
         if bool(config.command) == bool(config.url):
             raise ValueError(f"MCP server {name!r} must specify exactly one of command or url")
         loaded[name] = config

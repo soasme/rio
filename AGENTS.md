@@ -1,7 +1,7 @@
 # AGENTS.md
 
 * When implementing, follow YAGNI pattern.
-* Use Pydantic models for structured records instead of TypedDict. Keep dictionaries for JSON payloads.
+* Use Python standard library `dataclasses` for structured records instead of TypedDict. Keep dictionaries for JSON payloads.
 * All Python functions and methods must annotate parameters and return values (except implicit self and cls).
 * After implementing, update Lean and Temporal Typing verification and pass `make check` (`ruff check`, `ruff format --check`, `mypy`, `pytest`, `tanny check`, `make build-docs`, and `lake build` in `tests/lean`).
 * Before changing code, create `.worktrees/<name>`.

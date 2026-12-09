@@ -10,6 +10,7 @@ import platform
 import shutil
 import tempfile
 import time
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
@@ -139,7 +140,7 @@ def validate_case(case: Path, base: Path, image: str, timeout: float) -> dict[st
     )
     return {
         "valid": valid,
-        "probes": {name: result.model_dump() for name, result in probes.items()},
+        "probes": {name: asdict(result) for name, result in probes.items()},
     }
 
 
@@ -224,7 +225,7 @@ def run_case(
         changed = capture_patch(base, workspace, output / "agent.diff")
         metrics = run_metrics(home / ".rio" / "runs")
         graded = grade(case, base, workspace, image, timeout=timeout)
-        save(output / "grade.json", graded.model_dump())
+        save(output / "grade.json", asdict(graded))
         status = trial_status(spec, process, metrics, graded)
         return {
             "case": case.name,

@@ -535,7 +535,7 @@ def test_malformed_guard_return_fails_closed_and_acp_flags_are_session_isolated(
     work = tmp_path / "proj"
     work.mkdir()
 
-    # Malformed dict returned by a guard must raise ExtensionBlockedError (not ValidationError).
+    # Malformed dict returned by a guard must raise ExtensionBlockedError (not raw ValueError).
     rt_bad = ExtensionRuntime()
 
     def setup_bad(rio: ExtensionAPI) -> None:

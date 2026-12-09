@@ -16,6 +16,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+from collections.abc import Mapping
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote_plus, urlsplit
@@ -23,7 +25,6 @@ from urllib.parse import quote_plus, urlsplit
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec, padding, rsa
 from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
-from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 HTTP_TIMEOUT_S = 60.0
 MAX_OAUTH_RESPONSE_BYTES = 1024 * 1024  # 1 MiB
@@ -55,22 +56,62 @@ _CURVES: dict[str, tuple[str, hashes.HashAlgorithm]] = {
 }
 
 
-class McpOAuth(BaseModel):
+@dataclass
+class McpOAuth:
     """Client credentials for one HTTP MCP server: a private key or a client secret."""
 
-    model_config = ConfigDict(extra="ignore", populate_by_name=True)
-
-    client_id: str = Field(alias="clientId")
-    client_secret: str | None = Field(default=None, alias="clientSecret")
-    private_key_file: str | None = Field(default=None, alias="privateKeyFile")
-    key_id: str | None = Field(default=None, alias="keyId")
+    client_id: str
+    client_secret: str | None = None
+    private_key_file: str | None = None
+    key_id: str | None = None
     scope: str | None = None
 
-    @model_validator(mode="after")
-    def _one_credential(self) -> McpOAuth:
+    def __post_init__(self) -> None:
+        if not isinstance(self.client_id, str) or not self.client_id:
+            raise ValueError("oauth requires a nonempty client_id")
+        if self.client_secret is not None and not isinstance(self.client_secret, str):
+            raise ValueError("oauth.client_secret must be a string")
+        if self.private_key_file is not None and not isinstance(self.private_key_file, str):
+            raise ValueError("oauth.private_key_file must be a string")
+        if self.key_id is not None and not isinstance(self.key_id, str):
+            raise ValueError("oauth.key_id must be a string")
+        if self.scope is not None and not isinstance(self.scope, str):
+            raise ValueError("oauth.scope must be a string")
         if (self.client_secret is None) == (self.private_key_file is None):
             raise ValueError("oauth needs exactly one of clientSecret or privateKeyFile")
-        return self
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> McpOAuth:
+        client_id = data.get("clientId") if "clientId" in data else data.get("client_id")
+        client_secret = (
+            data.get("clientSecret") if "clientSecret" in data else data.get("client_secret")
+        )
+        private_key_file = (
+            data.get("privateKeyFile") if "privateKeyFile" in data else data.get("private_key_file")
+        )
+        key_id = data.get("keyId") if "keyId" in data else data.get("key_id")
+        scope = data.get("scope")
+        if not isinstance(client_id, str):
+            raise ValueError("oauth requires a string clientId")
+        return cls(
+            client_id=client_id,
+            client_secret=client_secret,
+            private_key_file=private_key_file,
+            key_id=key_id,
+            scope=scope,
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        out: dict[str, Any] = {"clientId": self.client_id}
+        if self.client_secret is not None:
+            out["clientSecret"] = self.client_secret
+        if self.private_key_file is not None:
+            out["privateKeyFile"] = self.private_key_file
+        if self.key_id is not None:
+            out["keyId"] = self.key_id
+        if self.scope is not None:
+            out["scope"] = self.scope
+        return out
 
 
 class McpAuthError(RuntimeError):

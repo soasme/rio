@@ -626,9 +626,7 @@ version = "0.13.1"
 source = { editable = "." }
 dependencies = [
     { name = "cryptography" },
-    { name = "pydantic" },
     { name = "small-python" },
-    { name = "temporal-typing" },
 ]
 
 [package.dev-dependencies]
@@ -640,6 +638,7 @@ dev = [
     { name = "pytest" },
     { name = "ruff" },
     { name = "tanny" },
+    { name = "temporal-typing" },
     { name = "types-markdown" },
     { name = "types-psutil" },
 ]
@@ -647,9 +646,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "cryptography", specifier = ">=44" },
-    { name = "pydantic", specifier = ">=2.11" },
     { name = "small-python", specifier = ">=0.11.0" },
-    { name = "temporal-typing", specifier = ">=0.8.1" },
 ]
 
 [package.metadata.requires-dev]
@@ -661,6 +658,7 @@ dev = [
     { name = "pytest", specifier = ">=8.0" },
     { name = "ruff", specifier = ">=0.5" },
     { name = "tanny", specifier = ">=0.5.0" },
+    { name = "temporal-typing", specifier = ">=0.8.1" },
     { name = "types-markdown", specifier = ">=3.7" },
     { name = "types-psutil", specifier = ">=7.2.2.20260906" },
 ]
