@@ -1,8 +1,9 @@
 """External MCP client (`rio.mcp_client.McpClient`): lazy connect and closed-down cleanup.
 
 External servers are only started when codemode calls `mcp_tools` or `mcp_call`.
-Unknown servers can never be connected. Once `close()` runs, every open
-connection is closed and no further connection can be established.
+Unknown servers can never be connected. A server that dies is dropped and reconnected
+on its next call. Once `close()` runs, every open connection is closed and no further
+connection can be established.
 
 Expected:
     mcp_client_model: PASS
@@ -61,6 +62,15 @@ class McpClientSpec(Protocol):
             )
         ),
         Modifies("called", "connected"),
+    ]: ...
+
+    def server_dies(
+        self, name: ServerName
+    ) -> Annotated[
+        None,
+        Requires(lambda s, name: not s.closed and name in s.connected),
+        Action(lambda s, name: prime(s.connected) == s.connected - {name}),
+        Modifies("connected"),
     ]: ...
 
     def close(

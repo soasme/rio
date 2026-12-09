@@ -64,4 +64,4 @@ Each active run stores events in a private `0600` append-only NDJSON file at `~/
 
 - **Allowed enums**: `source` in `{"human", "agent", "mcp", "system"}`; `kind` in `{"steer", "notify", "mcp_notification"}`; `priority` in `{"normal", "high", "interrupt"}`.
 - **Bounds**: `run_id` matches `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`, `body` is capped at 16,384 characters, and stale `run.json` entries from dead PIDs are ignored.
-- **Cross-workspace isolation**: peer steering defaults to runs sharing the same `cwd` unless `"inbox": {"allow_cross_workspace_peers": true}` is set in `~/.rio/config.json`.
+- **Cross-workspace isolation**: peer steering defaults to runs sharing the same `cwd` unless `"inbox": {"cross_workspace_peers": true}` is set in `~/.rio/config.json`.

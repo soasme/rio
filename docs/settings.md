@@ -40,7 +40,7 @@ In `~/.rio/mcp.json`, `${VAR}` references inside `env`, `headers`, and `oauth` s
 
 Commands submitted to `/cmd` run with a filtered copy of the host environment so host API keys, secrets, and tokens do not leak to untrusted repository scripts or build tools.
 
-By default (`inherit: "all"`), Rio drops any variable matching `*KEY*`, `*SECRET*`, or `*TOKEN*` (case-insensitive), including `RIO_MCP_SOCKET_TOKEN`. You can customize this policy only in user-owned `~/.rio/config.json`:
+By default (`inherit: "all"`), Rio drops any variable matching `*KEY*`, `*SECRET*`, `*TOKEN*`, `*PASS*`, `*PWD*`, `*CREDENTIAL*`, `*AUTH*`, `*COOKIE*`, `*PRIVATE*`, `SSH_AUTH_SOCK`, `GPG_AGENT_INFO`, `KUBECONFIG`, `DATABASE_URL`, or `REDIS_URL` (case-insensitive), plus `RIO_MCP_SOCKET_TOKEN`. Git identity (`GIT_AUTHOR_*`, `GIT_COMMITTER_*`), `PWD`, and `OLDPWD` are kept. You can customize this policy only in user-owned `~/.rio/config.json`:
 
 ```json
 {
@@ -59,7 +59,7 @@ By default (`inherit: "all"`), Rio drops any variable matching `*KEY*`, `*SECRET
 | Field | Default | Behavior |
 | --- | --- | --- |
 | `inherit` | `"all"` | `"all"` inherits host env; `"core"` keeps only minimal POSIX/macOS vars (`HOME`, `LANG`, `LC_ALL`, `LC_CTYPE`, `LOGNAME`, `PATH`, `SHELL`, `TERM`, `TMPDIR`, `USER`, `TZ`); `"none"` starts empty. |
-| `drop_secrets` | `true` | When `true`, prepends `*KEY*`, `*SECRET*`, `*TOKEN*` to the exclude list (dropping `RIO_MCP_SOCKET_TOKEN` and host API secrets). |
+| `drop_secrets` | `true` | When `true`, drops the default secret patterns above (dropping `RIO_MCP_SOCKET_TOKEN` and host API secrets). Your `exclude` patterns always apply. |
 | `exclude` | `[]` | Additional case-insensitive glob patterns removed after inheritance. |
 | `include_only` | `[]` | When non-empty, keeps only matching variable names (still filtered by `drop_secrets` and `exclude`). |
 | `set` | `{}` | Explicit literal key/value overrides applied last. |
