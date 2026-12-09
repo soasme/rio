@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 
-from rio import tools
+from rio import mcp, tools
 from rio.mcp import Server, serve
 
 
@@ -162,3 +162,16 @@ def test_long_output_keeps_head_and_tail(tmp_path: Path) -> None:
     text = tools.truncate_middle(path, 20)
     assert text.startswith("a" * 10 + "\n[80 bytes omitted; full output: ")
     assert text.endswith("]\n" + "b" * 10)
+
+
+def test_oversized_line_yields_one_error_and_serving_continues(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(mcp, "MAX_MCP_LINE_BYTES", 64)
+    ping = json.dumps({"jsonrpc": "2.0", "id": 2, "method": "ping"})
+    reader = io.StringIO("x" * 200 + "\n" + ping + "\n")
+    writer = io.StringIO()
+    mcp.serve(mcp.Server(tmp_path, tmp_path / "out", servers={}), reader, writer)
+    replies = [json.loads(line) for line in writer.getvalue().splitlines()]
+    assert [r.get("id") for r in replies] == [None, 2]
+    assert replies[0]["error"]["code"] == -32600

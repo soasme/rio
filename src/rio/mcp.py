@@ -484,6 +484,9 @@ def serve(server: Server, reader: TextIO = sys.stdin, writer: TextIO = sys.stdou
                 clean = True
                 break
             if len(line) > MAX_MCP_LINE_BYTES:
+                # Discard the rest of this message so its tail is not parsed as new ones.
+                while line and not line.endswith("\n"):
+                    line = reader.readline(MAX_MCP_LINE_BYTES)
                 send(_error(None, -32600, "MCP message exceeds 16 MiB."))
                 continue
             if not line.strip():
