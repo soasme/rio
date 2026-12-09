@@ -81,8 +81,8 @@ def test_pre_cmd_hook_blocks_before_spawn_and_surfaces_stderr_in_small_python(
                     "name": "python",
                     "arguments": {
                         "code": (
-                            'with open("/cmd", "r+") as f:\n'
-                            f'    f.write("touch {marker}")\n'
+                            'with open("/cmd/clone", "r+") as f:\n'
+                            f'    f.write("exec touch {marker}")\n'
                             "    print(f.read())\n"
                         )
                     },
@@ -93,7 +93,8 @@ def test_pre_cmd_hook_blocks_before_spawn_and_surfaces_stderr_in_small_python(
         text = reply["result"]["content"][0]["text"]
         assert "Extension before_cmd blocked: pre_cmd hook: rm is forbidden" in text
         assert not marker.exists()
-        assert server.cmd_manager.list_jobs() == []
+        assert server.cmd_manager.info("0").state == "Open"
+        assert server.cmd_manager.info("0").pid == 0
     finally:
         server.close()
 
@@ -112,9 +113,10 @@ def test_pre_cmd_and_post_cmd_hooks_receive_json_payload(tmp_path: Path) -> None
     )
     mgr = CmdManager(tmp_path, tmp_path / "out", **_hooked(tmp_path, hooks))
     try:
-        job_path = mgr.submit("echo hook-ran")
-        out = mgr.wait(job_path.rsplit("/", 1)[-1])
-        assert "hook-ran" in out
+        n = mgr.clone()
+        mgr.ctl(n, "exec echo hook-ran")
+        assert mgr.wait(n).endswith(" ''\n")
+        assert mgr.data(n) == "hook-ran\n"
     finally:
         mgr.close()
 
@@ -130,7 +132,7 @@ def test_pre_cmd_hook_timeout_blocks_execution(tmp_path: Path) -> None:
     mgr = CmdManager(tmp_path, tmp_path / "out", **_hooked(tmp_path, hooks))
     try:
         with pytest.raises(ExtensionBlockedError, match="timed out"):
-            mgr.submit("echo never")
+            mgr.ctl(mgr.clone(), "exec echo never")
     finally:
         mgr.close()
 

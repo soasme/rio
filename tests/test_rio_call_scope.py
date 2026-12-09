@@ -20,10 +20,10 @@ from rio._util import terminate_process_group
 from rio.net import NetManager
 
 SUBMIT_AND_WAIT = """
-with open("/cmd", "r+") as f:
-    f.write('{"command": "sleep 30", "timeout_s": 600}')
-    job = f.read().strip()
-print(open(job + "/wait").read())
+with open("/cmd/clone", "r+") as f:
+    f.write("exec sleep 30")
+    n = f.read().strip()
+print(open("/cmd/" + n + "/wait").read())
 """
 
 
@@ -31,7 +31,7 @@ def test_timeout_bounds_blocking_cmd_wait(tmp_path: Path) -> None:
     started = time.monotonic()
     out = tools.run_code(SUBMIT_AND_WAIT, 1, tmp_path, tmp_path / "out" / "0001.txt")
     assert time.monotonic() - started < 10
-    assert "TimeoutError: /cmd/0001/wait: still pending" in out
+    assert "TimeoutError: /cmd/0/wait: still pending" in out
 
 
 def test_cancel_stops_running_code(tmp_path: Path) -> None:
@@ -58,6 +58,7 @@ def test_workspace_under_oafs_root_is_not_virtual(tmp_path: Path) -> None:
         runtime.mount(str(tmp_path), "/mnt/c/proj")
         runtime.define("__rio_read__", lambda path: f"vfs:{path}")
         runtime.define("__rio_exec__", lambda path, payload: "")
+        runtime.define("__rio_list__", lambda path: "")
         runtime["__rio_cwd__"] = "/mnt/c/proj"
         runtime.exec(tools._OPEN_BOOTSTRAP, "<rio-bootstrap>")
         assert runtime.eval('open("/mnt/c/proj/x.txt").read()') == "workspace"
@@ -133,10 +134,9 @@ def test_rio_mcp_sigterm_reaps_cmd_jobs(tmp_path: Path) -> None:
     )
     assert proc.stdin is not None and proc.stdout is not None
     code = (
-        'with open("/cmd", "r+") as f:\n'
-        '    f.write("sleep 60")\n'
-        "    job = f.read().strip()\n"
-        'print(open(job).read().split("pid: ")[1].split()[0])\n'
+        'with open("/cmd/clone", "r+") as f:\n'
+        '    f.write("exec echo $$ > pid.txt; sleep 60")\n'
+        "    print(f.read().strip())\n"
     )
     call = {
         "jsonrpc": "2.0",
@@ -147,7 +147,13 @@ def test_rio_mcp_sigterm_reaps_cmd_jobs(tmp_path: Path) -> None:
     proc.stdin.write(json.dumps(call) + "\n")
     proc.stdin.flush()
     text = json.loads(proc.stdout.readline())["result"]["content"][0]["text"]
-    job_pid = int(text.splitlines()[0])
+    assert text.splitlines()[0] == "0"
+    pid_file = tmp_path / "pid.txt"
+    deadline = time.monotonic() + 5
+    while not (pid_file.exists() and pid_file.read_text().strip()):
+        assert time.monotonic() < deadline
+        time.sleep(0.05)
+    job_pid = int(pid_file.read_text())
     os.kill(job_pid, 0)  # the job is running
     proc.send_signal(signal.SIGTERM)
     proc.wait(timeout=15)

@@ -27,11 +27,11 @@ A sole Markdown file argument is read as the task. Rio exits with the CLI's exit
 
 | Mode | Command | Use |
 | --- | --- | --- |
-| **Headless CLI** | `rio run` | Run Claude Code, Codex, Gemini CLI, or Antigravity with a 4-line Plan 9 prompt and `rio mcp`. |
+| **Headless CLI** | `rio run` | Run Claude Code, Codex, Gemini CLI, or Antigravity with a short prompt and `rio mcp`. |
 | **MCP Server** | `rio mcp` | Serve `python`, `ext-tasks`, and `ext-skills` over stdio JSON-RPC for any MCP client. |
 | **ACP v1 (Editors)** | `rio acp` | Connect Zed, JetBrains, or any [ACP v1](https://agentclientprotocol.com/) client with model/agent/thinking selection and per-session `mcpServers`. |
 | **Extensions** | `rio ext` | Load and run Python extensions with lifecycle hooks, custom `/mnt/<ns>/` mounts, tools, and workflow commands. |
-| **Steering & Snapshots** | `rio steer` / `rio snapshot` | Steer active runs live via `/mnt/inbox/` and capture conflict-checked workspace snapshots. |
+| **Steering & Snapshots** | `rio steer` / `rio snapshot` | Steer active runs live and capture conflict-checked workspace snapshots. |
 
 Connect from any MCP client:
 
@@ -47,25 +47,21 @@ Connect from an ACP v1 editor (Zed, JetBrains):
 
 ## Plan 9 Open Agent File System (OAFS v1)
 
-Every `python` call runs in a fresh Small Python worker (`std=False`, zero custom globals, no stdlib imports). Everything is a file via `open()`:
+Every `python` call runs in a fresh Small Python worker: core language and builtins, no imports. Everything is a file, as in Plan 9; reading a directory lists it; a write is one message whose reply is read from the same open file.
 
 ```text
 /
-├── fs/         workspace directory listings inside cwd (relative open() reads/writes files)
-├── dev/        Plan 9 cons(3) devices: null (rw), time, random, pid, user, sysname, wd, osversion
-├── env/        Plan 9 env(3) read-only secret-scrubbed session environment
-├── cmd/        async commands: /cmd (submit) -> /cmd/<id>/{status,output,wait,ctl}
-├── proc/       Plan 9 proc(3) session processes: /proc/<pid>/{status,args,cwd,fd,output,wait,ctl,note,notepg}
-├── net/        Plan 9 ip(3)/ndb(8) networking: /net/{cs,dns,tcp,udp,tls}
-├── srv/        Plan 9 srv(3) service registry (/srv/oafs JSON capability manifest)
-├── mnt/        mounted services: /mnt/mcp/, /mnt/skills/, /mnt/inbox/, /mnt/ext/, /mnt/<custom>/
-├── doc/        bundled Markdown documentation (open("/doc/oafs").read())
-└── tmp/        per-call ephemeral scratch directory
+├── dev/   cons(3): null pid random sysname time user
+├── env/   env(3): one file per variable, secrets filtered
+├── cmd/   Inferno cmd(3): clone, n/{ctl,data,stderr,wait,status}
+├── net/   ip(3), ndb(8): cs dns tcp/ udp/
+├── mnt/   mcp/ skills/ inbox, extension mounts
+└── tmp/   per-call scratch
 ```
 
 ## Documentation
 
-Full site at [soasme.github.io/rio](https://soasme.github.io/rio/) and bundled in-runtime at `/doc/`:
+Full site at [soasme.github.io/rio](https://soasme.github.io/rio/):
 
 | Guide | Topic |
 | --- | --- |

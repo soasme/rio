@@ -57,7 +57,7 @@ Pass `-m MODEL` in `args` to select a specific model for the underlying agent CL
 | `session/prompt` | Request | Validates `sessionId` and content blocks (`text`, `resource_link`, text `resource`). Rejects concurrent prompts on the same session (`-32000`). Runs the agent CLI with `rio mcp`, streams `session/update` notifications (`tool_call`, `tool_call_update`, and `agent_message_chunk`), and returns `{"stopReason": "end_turn"}` or `{"stopReason": "cancelled"}`. |
 | `session/cancel` | Notification | Cancels the active prompt: sends `SIGTERM` to its subprocess group so `rio mcp` can stop `/cmd/` jobs, sockets, and external MCP servers, then `SIGKILL` after 5 seconds. |
 | `session/close` | Request | Cancels any running prompt and releases the session (broker socket, threads). Idempotent: unknown sessions also return `{}`. Advertised as `agentCapabilities.sessionCapabilities.close`. |
-| `_rio/steer` | Request or Notification | Appends a human or peer steering message (`sessionId`, `body`/`message`, optional `sender`/`source`/`priority`) to the session's `inbox/` Maildir so the running agent picks it up on its next tool result or `/mnt/inbox/wait` without cancelling the turn. |
+| `_rio/steer` | Request or Notification | Appends a human steering message (`sessionId`, `body`/`message`, optional `sender`/`source`/`priority`) to the session's `inbox/` Maildir so the running agent picks it up on its next tool result or `/mnt/inbox` read without cancelling the turn. |
 
 ## Session Config Options (`agent`, `model`, `thought_level`, `snapshots`, `ext:*`)
 

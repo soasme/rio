@@ -1,13 +1,13 @@
 """Steering & live MCP event inbox (`rio.inbox`, `rio.mcp_client`, `rio.mcp`):
 
-Models one steering/notification event's lifecycle across human steering,
-peer-agent steering, and live MCP server notifications:
+Models one steering/notification event's lifecycle across human steering
+and live MCP server notifications:
 - An event cannot be delivered before it is queued.
 - Each queued event is piggybacked onto a `python` tool result at most once
   (preventing duplicate delivery spam across turns).
-- Acknowledging an event marks it both delivered and acked.
+- Reading `/mnt/inbox` delivers queued events the same way.
 - Closing the MCP server unregisters the active run metadata (`run.json`).
-- Event phase lives on disk (Maildir `new/`, `cur/:2,`, `cur/:2,S`), so a
+- Event phase lives on disk (Maildir `new/`, `cur/:2,`), so a
   restarted inbox on the same run dir (one per ACP turn) keeps the phase and
   never re-delivers an event.
 - Under weak fairness on `deliver_piggyback`, every queued event is eventually
@@ -38,7 +38,7 @@ from temporal_typing import (
     weak_fairness,
 )
 
-EventPhase = Literal["empty", "unread", "delivered", "acked"]
+EventPhase = Literal["empty", "unread", "delivered"]
 EventOrigin = Literal["human", "agent", "mcp"]
 
 
@@ -48,14 +48,14 @@ EventOrigin = Literal["human", "agent", "mcp"]
     ),
     piggyback_at_most_once=Invariant(lambda s: s.piggyback_count <= 1),
     delivered_matches_phase=Invariant(
-        lambda s: implies(s.piggyback_count > 0, s.phase in ("delivered", "acked"))
+        lambda s: implies(s.piggyback_count > 0, s.phase == "delivered")
     ),
     closed_unregisters=Invariant(lambda s: implies(s.closed, not s.registered)),
     fair=Fairness(lambda s: weak_fairness(s.deliver_piggyback())),
     unread_eventually_delivered=Property(
         lambda s: leads_to(
             s.phase == "unread" and not s.closed,
-            s.phase in ("delivered", "acked") or s.closed,
+            s.phase == "delivered" or s.closed,
         )
     ),
 )
@@ -85,15 +85,6 @@ class InboxEventsSpec(Protocol):
             )
         ),
         Modifies("phase", "piggyback_count"),
-    ]: ...
-
-    def ack(
-        self,
-    ) -> Annotated[
-        None,
-        Requires(lambda s: not s.closed and s.phase in ("unread", "delivered")),
-        Action(lambda s: prime(s.phase) == "acked"),
-        Modifies("phase"),
     ]: ...
 
     def close(

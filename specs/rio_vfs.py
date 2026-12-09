@@ -1,7 +1,7 @@
 """Plan 9 Open Agent File System (`rio.vfs.RioVfs`, `open('/...')`).
 
-Models progressive disclosure, lazy MCP connection, read-only path gating across
-all OAFS namespaces (including rejected writes), and write-then-read RPC semantics.
+Models lazy MCP connection, read-only path gating across all OAFS namespaces
+(including rejected writes), and the reply to a written message.
 
 Expected:
     rio_vfs_model: PASS
@@ -26,40 +26,31 @@ from temporal_typing import (
 
 PathKind = Literal[
     "root",
-    "fs",
+    "dir_listing",
     "dev_read",
     "dev_null_write",
     "env_read",
-    "cmd_submit",
+    "cmd_clone",
     "cmd_ctl",
     "cmd_read",
-    "proc_read",
-    "proc_ctl",
-    "proc_note",
     "net_read",
     "net_write",
-    "srv_read",
     "mnt_index",
     "mcp_index",
     "mcp_server",
     "mcp_tool",
     "skills",
-    "doc",
-    "inbox_read",
-    "inbox_write",
+    "inbox",
     "ext_read",
     "ext_write",
 ]
 
 WRITABLE_KINDS = (
     "dev_null_write",
-    "cmd_submit",
+    "cmd_clone",
     "cmd_ctl",
-    "proc_ctl",
-    "proc_note",
     "net_write",
     "mcp_tool",
-    "inbox_write",
     "ext_write",
 )
 
@@ -93,18 +84,15 @@ class RioVfsSpec(Protocol):
         self,
         kind: Literal[
             "root",
-            "fs",
+            "dir_listing",
             "dev_read",
             "env_read",
             "cmd_read",
-            "proc_read",
             "net_read",
-            "srv_read",
             "mnt_index",
             "mcp_index",
             "skills",
-            "doc",
-            "inbox_read",
+            "inbox",
             "ext_read",
         ],
     ) -> Annotated[

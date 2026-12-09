@@ -15,7 +15,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any, NoReturn, get_args
 
-from rio import acp, mcp, ninep
+from rio import acp, mcp
 from rio._util import ensure_private_dir, stage_launch_files
 from rio.acp_broker import emit_session_event, fetch_session_servers
 from rio.agents import AGENTS, THINKING_LABELS, Launch, Run, resolve_launch, validate_agent_thinking
@@ -157,17 +157,6 @@ def build_parser(*, extra_flags: Sequence[FlagDefinition] = ()) -> argparse.Argu
     )
     _add_extension_arg(mcp_parser)
     mcp_parser.set_defaults(handler=_mcp)
-
-    ninep_parser = commands.add_parser(
-        "9p",
-        help="serve the OAFS tree over 9P2000 on a Unix socket",
-        description="Serve the OAFS tree over 9P2000 on a private Unix domain socket.",
-    )
-    ninep_parser.add_argument("--cwd", type=Path, help="Working directory.")
-    ninep_parser.add_argument(
-        "--socket", type=Path, help="Socket path (default: <run dir>/9p.sock); dir must be 0700."
-    )
-    ninep_parser.set_defaults(handler=_ninep)
 
     acp_parser = commands.add_parser(
         "acp",
@@ -514,32 +503,6 @@ def _mcp(args: argparse.Namespace) -> None:
                 extensions=runtime if runtime.loaded_extensions() else None,
             )
         )
-
-
-def _ninep(args: argparse.Namespace) -> None:
-    cwd = _resolve_cwd(args.cwd)
-    run_dir = runs_dir() / uuid.uuid4().hex
-    sock_path = (args.socket or run_dir / "9p.sock").absolute()
-    server = mcp.Server(cwd, run_dir / "out", servers=load_servers())
-    try:
-        listener = ninep.NinepServer(server.vfs, sock_path)
-    except OSError as exc:
-        server.close()
-        _die(exc)
-
-    def _exit(signum: int, _frame: Any) -> None:
-        raise SystemExit(128 + signum)
-
-    signal.signal(signal.SIGTERM, _exit)
-    signal.signal(signal.SIGHUP, _exit)
-    print(sock_path, flush=True)
-    try:
-        listener.serve_forever()
-    except KeyboardInterrupt:
-        pass
-    finally:
-        listener.close()
-        server.close()
 
 
 def _acp(args: argparse.Namespace) -> None:

@@ -21,8 +21,7 @@ inductive Reply where
 
 def methods : List String :=
   ["initialize", "server/discover", "ping", "tools/list", "tools/call",
-   "skills/list", "skills/get", "resources/list", "resources/templates/list", "resources/read",
-   "resources/directory/read",
+   "skills/list", "skills/get", "resources/list", "resources/read", "resources/directory/read",
    "rio/steer"]
 
 def reply : Message → Reply
@@ -128,61 +127,53 @@ def dirReadAllowed (skillsCap dirCap : Bool) : Bool := skillsCap && dirCap
 theorem dir_read_requires_flag (skillsCap : Bool) :
     dirReadAllowed skillsCap false = false := by cases skillsCap <;> rfl
 
-/-- Plan 9 OAFS v1 virtual paths: only `/dev/null`, `/cmd`, `/cmd/<id>/ctl`,
-    `/proc/<pid>/{ctl,note,notepg}`, `/net/{cs,dns,<proto>/clone,<proto>/<id>/{ctl,data}}`,
-    `/mnt/mcp/<server>/<tool>`, `/mnt/inbox*`, and `/mnt/ext/<tool>` are writable;
-    all discovery, dev (except null), env, srv, mnt index, status, output, wait,
-    proc/net inspection, inbox reads, doc, and skill paths are read-only. -/
+/-- OAFS virtual paths: a write is a message only to `/dev/null`, `/cmd/clone`,
+    `/cmd/<n>/ctl`, `/net/{cs,dns,<proto>/clone,<proto>/<n>/{ctl,data}}`,
+    `/mnt/mcp/<server>/<tool>`, and `/mnt/ext/<tool>`; every other path is read-only. -/
 inductive VfsPath where
-  | root | fs | devRead | devNullWrite | envRead | cmdRead | cmdSubmit | cmdCtl
-  | procRead | procCtl | procNote | netRead | netWrite | srvRead | mntIndex
-  | mcpIndex | mcpServer | mcpTool | skills | doc
-  | inboxRead | inboxWrite | extRead | extWrite
+  | root | dirListing | devRead | devNullWrite | envRead | cmdRead | cmdClone | cmdCtl
+  | netRead | netWrite | mntIndex | mcpIndex | mcpServer | mcpTool | skills
+  | inbox | extRead | extWrite
   deriving DecidableEq, Repr
 
 def vfsWritable : VfsPath → Bool
   | .devNullWrite => true
-  | .cmdSubmit => true
+  | .cmdClone => true
   | .cmdCtl => true
-  | .procCtl => true
-  | .procNote => true
   | .netWrite => true
   | .mcpTool => true
-  | .inboxWrite => true
   | .extWrite => true
   | _ => false
 
 theorem only_writable_vfs_paths :
     vfsWritable .root = false ∧
-    vfsWritable .fs = false ∧
+    vfsWritable .dirListing = false ∧
     vfsWritable .devRead = false ∧
     vfsWritable .envRead = false ∧
     vfsWritable .cmdRead = false ∧
-    vfsWritable .procRead = false ∧
     vfsWritable .netRead = false ∧
-    vfsWritable .srvRead = false ∧
     vfsWritable .mntIndex = false ∧
     vfsWritable .mcpIndex = false ∧
     vfsWritable .mcpServer = false ∧
     vfsWritable .skills = false ∧
-    vfsWritable .doc = false ∧
-    vfsWritable .inboxRead = false ∧
+    vfsWritable .inbox = false ∧
     vfsWritable .extRead = false ∧
     vfsWritable .devNullWrite = true ∧
-    vfsWritable .cmdSubmit = true ∧
+    vfsWritable .cmdClone = true ∧
     vfsWritable .cmdCtl = true ∧
-    vfsWritable .procCtl = true ∧
-    vfsWritable .procNote = true ∧
     vfsWritable .netWrite = true ∧
     vfsWritable .mcpTool = true ∧
-    vfsWritable .inboxWrite = true ∧
     vfsWritable .extWrite = true := by decide
 
-/-- Plan 9 `/proc/` isolation: only session-owned PIDs may be inspected or controlled. -/
-def procPidAllowed (sessionPids : List Nat) (pid : Nat) : Bool := pid ∈ sessionPids
+/-- Directory reads list only paths inside their root (workspace or per-call `/tmp`). -/
+def listAllowed (root target : List String) : Bool := root.isPrefixOf target
 
-theorem foreign_pid_is_rejected : procPidAllowed [101, 102] 1 = false := by decide
-theorem owned_pid_is_allowed : procPidAllowed [101, 102] 101 = true := by decide
+theorem list_outside_root_is_rejected :
+    listAllowed ["w"] ["etc"] = false ∧ listAllowed ["w"] ["w", "src"] = true := by decide
+
+/-- Inferno `cmd(3)` `dir`: a command's working directory stays inside the workspace. -/
+theorem cmd_dir_outside_workspace_is_rejected :
+    listAllowed ["home", "u", "proj"] ["home", "u"] = false := by decide
 
 /-- Plan 9 `/net/` policy: disabled networking or metadata targets (without opt-in) are blocked. -/
 def netTargetAllowed (enabled allowMetadata isMetadata : Bool) : Bool :=
@@ -196,33 +187,30 @@ theorem net_disabled_blocks_all (allowMeta isMeta : Bool) :
 /-- Steering & MCP event inbox: an unread event is piggybacked onto a tool result once
     (`unread → delivered`), and subsequent drains do not re-emit already-delivered events. -/
 inductive EventPhase where
-  | unread | delivered | acked
+  | unread | delivered
   deriving DecidableEq, Repr
 
 def piggybackStep : EventPhase → (Bool × EventPhase)
   | .unread => (true, .delivered)
   | .delivered => (false, .delivered)
-  | .acked => (false, .acked)
 
 theorem piggyback_delivers_once :
     (piggybackStep .unread).1 = true ∧
     (piggybackStep (piggybackStep .unread).2).1 = false := by decide
 
-/-- The phase is stored in the Maildir: `new/` is unread, `cur/<name>:2,` delivered,
-    `cur/<name>:2,S` acked. A fresh inbox on the same run dir reads the phase back. -/
+/-- The phase is stored in the Maildir: `new/` is unread, `cur/<name>:2,` delivered.
+    A fresh inbox on the same run dir reads the phase back. -/
 inductive MaildirEntry where
-  | new | cur (seen : Bool)
+  | new | cur
   deriving DecidableEq, Repr
 
 def phaseOf : MaildirEntry → EventPhase
   | .new => .unread
-  | .cur false => .delivered
-  | .cur true => .acked
+  | .cur => .delivered
 
 def entryOf : EventPhase → MaildirEntry
   | .unread => .new
-  | .delivered => .cur false
-  | .acked => .cur true
+  | .delivered => .cur
 
 theorem restarted_inbox_does_not_redeliver (p : EventPhase) :
     (piggybackStep (phaseOf (entryOf (piggybackStep p).2))).1 = false := by
@@ -272,20 +260,17 @@ theorem ext_never_loads_from_repo (user repo₁ repo₂ explicit : List String) 
     loadUserExtensionsOnly user repo₁ explicit = loadUserExtensionsOnly user repo₂ explicit := rfl
 
 def reservedVfsNamespaces : List String :=
-  ["fs", "dev", "env", "cmd", "proc", "net", "srv", "mnt", "doc", "mcp", "skills", "inbox", "ext"]
+  ["dev", "env", "cmd", "net", "mnt", "tmp", "mcp", "skills", "inbox", "ext"]
 
 def canMountVfs (ns : String) : Bool := !(ns ∈ reservedVfsNamespaces)
 
 theorem ext_reserved_vfs_protected :
-    canMountVfs "fs" = false ∧
     canMountVfs "dev" = false ∧
     canMountVfs "env" = false ∧
     canMountVfs "cmd" = false ∧
-    canMountVfs "proc" = false ∧
     canMountVfs "net" = false ∧
-    canMountVfs "srv" = false ∧
     canMountVfs "mnt" = false ∧
-    canMountVfs "doc" = false ∧
+    canMountVfs "tmp" = false ∧
     canMountVfs "mcp" = false ∧
     canMountVfs "skills" = false ∧
     canMountVfs "inbox" = false ∧
@@ -334,7 +319,7 @@ theorem agy_keeps_its_builtins : (launchFor "agy").builtinsOff = false := rfl
 Paths are modelled as segment lists. A path under `cwd` always reaches the workspace,
 even when `cwd` itself sits under an OAFS root (WSL `/mnt/c/...`). -/
 
-def oafsRoots : List String := ["fs", "dev", "env", "cmd", "proc", "net", "srv", "mnt", "doc"]
+def oafsRoots : List String := ["dev", "env", "cmd", "net", "mnt"]
 
 def routesToVfs (cwd path : List String) : Bool :=
   if cwd ≠ [] ∧ cwd.isPrefixOf path then false
@@ -356,32 +341,5 @@ theorem wsl_workspace_and_mnt :
     routesToVfs ["mnt", "c", "proj"] ["mnt", "mcp"] = true ∧
     routesToVfs ["home", "u"] ["cmd"] = true := by
   decide
-
-/-! ## 9P2000 walk (`rio.ninep.Session.t_walk`)
-
-A walk binds the longest prefix of names that are not `""`, `.`, `..`, or contain `/`,
-so a walked fid never names a traversal segment. -/
-
-def walkNameOk (name : String) : Bool :=
-  name ≠ "" && name ≠ "." && name ≠ ".." && !name.contains '/'
-
-def walked (names : List String) : List String := names.takeWhile walkNameOk
-
-theorem walked_names_are_clean (names : List String) :
-    ∀ n ∈ walked names, walkNameOk n = true := by
-  induction names with
-  | nil => simp [walked]
-  | cons x xs ih =>
-    intro n h
-    unfold walked at h ih
-    by_cases hx : walkNameOk x = true
-    · simp only [List.takeWhile, hx, List.mem_cons] at h
-      rcases h with rfl | h
-      · exact hx
-      · exact ih n h
-    · simp [List.takeWhile, hx] at h
-
-theorem walk_stops_at_dotdot :
-    walked ["fs", "..", "etc"] = ["fs"] := by simp [walked, walkNameOk, List.takeWhile]
 
 end RioAgent

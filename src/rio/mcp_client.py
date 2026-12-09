@@ -809,18 +809,6 @@ class McpClient:
             self.connections[name] = conn
             return conn
 
-    def listen(self, server_name: str) -> None:
-        """Connect to ``server_name`` so server-initiated notifications flow into the inbox."""
-        self._connect(server_name)
-
-    def subscribe(self, server_name: str, uri: str) -> dict[str, Any]:
-        """Subscribe to live updates for ``uri`` via MCP ``resources/subscribe``."""
-        return self._connect(server_name).request("resources/subscribe", {"uri": uri})
-
-    def unsubscribe(self, server_name: str, uri: str) -> dict[str, Any]:
-        """Unsubscribe from updates for ``uri`` via MCP ``resources/unsubscribe``."""
-        return self._connect(server_name).request("resources/unsubscribe", {"uri": uri})
-
     def server_tools(self, server_name: str) -> list[dict[str, Any]]:
         """Return raw tool definitions from one external MCP server."""
         return self._connect(server_name).tools()

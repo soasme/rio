@@ -1,4 +1,4 @@
-"""Plan-9 virtual filesystem via open('/fs/...') inside Small Python codemode."""
+"""Plan 9-style virtual filesystem via open() inside Small Python codemode."""
 
 from __future__ import annotations
 
@@ -54,23 +54,52 @@ def test_only_builtins_zero_custom_globals(tmp_path: Path) -> None:
     assert out.startswith("['open']\n[exit 0, ")
 
 
-def test_progressive_disclosure_root_and_fs(tmp_path: Path) -> None:
+def test_directory_reads_list_workspace_and_tmp(tmp_path: Path) -> None:
     proj = tmp_path / "proj"
     (proj / "sub").mkdir(parents=True)
+    (proj / "empty").mkdir()
     (proj / "sub" / "nested.py").write_text("x = 1\n")
     (proj / "alpha.txt").write_text("ok\n")
     out = tools.run_code(
         'root = open("/").read()\n'
-        'assert "/fs/" in root and "/cmd/" in root and "/mnt/mcp/" in root\n'
-        'assert "/mnt/skills/" in root\n'
-        'print("ROOT:", open("/fs/").read().strip().replace("\\n", ","))\n'
-        'print("SUB:", open("/fs/sub").read().strip())\n'
+        'assert root == "dev/\\nenv/\\ncmd/\\nnet/\\nmnt/\\ntmp/\\n", root\n'
+        'print("WS:", open(".").read().strip().replace("\\n", ","))\n'
+        'print("SUB:", open("sub").read().strip())\n'
+        'print("ABS:", open("' + str(proj.resolve()) + '/sub/").read().strip())\n'
+        'assert open("empty").read() == ""\n'
+        'assert open("/tmp").read() == ""\n'
+        'for name in ("b.txt", "a.txt"):\n'
+        '    with open("/tmp/" + name, "w") as f:\n'
+        '        f.write("t")\n'
+        'print("TMP:", open("/tmp/").read().strip().replace("\\n", ","))\n'
         'print("FILE:", open("alpha.txt").read().strip())\n',
         5,
         proj,
         tmp_path / "o.txt",
     )
-    assert out.startswith("ROOT: sub/,alpha.txt\nSUB: nested.py\nFILE: ok\n[exit 0, ")
+    assert out.startswith(
+        "WS: alpha.txt,empty/,sub/\nSUB: nested.py\nABS: nested.py\n"
+        "TMP: a.txt,b.txt\nFILE: ok\n[exit 0, "
+    ), out
+
+
+def test_directory_listing_rejects_traversal_outside_workspace(tmp_path: Path) -> None:
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    (tmp_path / "secret").mkdir()
+    out = tools.run_code(
+        'for bad in ("..", "../secret", "/tmp/..", "/tmp/../../"):\n'
+        "    try:\n"
+        "        open(bad).read()\n"
+        '        raise AssertionError("should fail: " + bad)\n'
+        "    except PermissionError:\n"
+        "        pass\n"
+        'print("traversal-ok")\n',
+        5,
+        proj,
+        tmp_path / "o.txt",
+    )
+    assert out.startswith("traversal-ok\n[exit 0, "), out
 
 
 def test_mcp_progressive_disclosure_and_rpc_via_open(tmp_path: Path) -> None:
@@ -80,8 +109,7 @@ def test_mcp_progressive_disclosure_and_rpc_via_open(tmp_path: Path) -> None:
     try:
         out = tools.run_code(
             'assert open("/mnt/mcp/").read().strip() == "calc/"\n'
-            'listing = open("/mnt/mcp/calc/").read()\n'
-            'assert "add\\tAdd two integers" in listing\n'
+            'assert open("/mnt/mcp/calc/").read() == "add\\n"\n'
             'spec = open("/mnt/mcp/calc/add").read()\n'
             'assert "input_schema:" in spec\n'
             'with open("/mnt/mcp/calc/add", "r+") as f:\n'
@@ -122,13 +150,13 @@ def test_local_skills_via_open(tmp_path: Path) -> None:
 
 def test_vfs_rejects_traversal_and_readonly_writes(tmp_path: Path) -> None:
     out = tools.run_code(
-        'for bad in ("/fs/../etc", "/mnt/mcp/../fs"):\n'
+        'for bad in ("/dev/../etc", "/mnt/mcp/../dev"):\n'
         "    try:\n"
         "        open(bad).read()\n"
         '        raise AssertionError("should fail")\n'
         "    except PermissionError:\n"
         "        pass\n"
-        'for ro in ("/", "/fs/", "/mnt/mcp/", "/mnt/skills/"):\n'
+        'for ro in ("/", "/dev/", "/cmd/", "/mnt/mcp/", "/mnt/skills/", "/mnt/inbox"):\n'
         "    try:\n"
         '        with open(ro, "r+") as f:\n'
         '            f.write("{}")\n'
@@ -149,37 +177,96 @@ def test_vfs_rejects_traversal_and_readonly_writes(tmp_path: Path) -> None:
     assert out.startswith("guard-ok\n[exit 0, ")
 
 
-def test_async_cmd_parallel_submit_wait_and_timeout(tmp_path: Path) -> None:
+def test_cmd_clone_exec_data_stderr_wait_and_status(tmp_path: Path) -> None:
     proj = tmp_path / "proj"
-    proj.mkdir()
+    (proj / "sub").mkdir(parents=True)
     out = tools.run_code(
-        'with open("/cmd", "r+") as f:\n'
-        '    f.write("echo one; exit 0")\n'
-        "    j1 = f.read().strip()\n"
-        'with open("/cmd", "r+") as f:\n'
-        '    f.write("echo err >&2; exit 3")\n'
-        "    j2 = f.read().strip()\n"
-        'assert j1 == "/cmd/0001" and j2 == "/cmd/0002"\n'
-        'w1 = open(j1 + "/wait").read()\n'
-        'w2 = open(j2 + "/wait").read()\n'
-        'assert w1.startswith("one\\n[exit 0, ")\n'
-        'assert w2.startswith("err\\n[exit 3, ")\n'
-        'listing = open("/cmd/").read()\n'
-        'assert "0001\\texited 0" in listing and "0002\\texited 3" in listing\n'
-        'with open("/cmd", "r+") as f:\n'
-        '    f.write(repr({"command": "echo start; sleep 30", "timeout_s": 1}))\n'
-        "    j3 = f.read().strip()\n"
-        'w3 = open(j3 + "/wait").read()\n'
-        'assert w3 == "start\\n[killed after 1s timeout]\\n"\n'
+        'assert open("/cmd/").read() == "clone\\n"\n'
+        'n0 = open("/cmd/clone").read()\n'
+        'assert n0 == "0\\n", n0\n'
+        'assert open("/cmd/0/").read() == "ctl\\ndata\\nstderr\\nstatus\\nwait\\n"\n'
+        'assert open("/cmd/0/status").read().split()[:3] == ["cmd/0", "0", "Open"]\n'
+        'with open("/cmd/0/ctl", "w") as f:\n'
+        '    f.write("dir sub\\nexec pwd; echo err >&2")\n'
+        'with open("/cmd/clone", "r+") as f:\n'
+        '    f.write("exec echo two; exit 3")\n'
+        "    n1 = f.read().strip()\n"
+        'assert n1 == "1", n1\n'
+        'assert open("/cmd/0/data").read().strip().endswith("/sub")\n'
+        'assert open("/cmd/0/stderr").read() == "err\\n"\n'
+        'w0 = open("/cmd/0/wait").read()\n'
+        "assert w0.endswith(\" ''\\n\"), w0\n"
+        'assert open("/cmd/1/data").read() == "two\\n"\n'
+        'assert open("/cmd/1/stderr").read() == ""\n'
+        'w1 = open("/cmd/1/wait").read()\n'
+        'assert w1.split()[1:3] == ["0", "0"] and w1.endswith(" \'exit 3\'\\n"), w1\n'
+        'st = open("/cmd/1/status").read().split()\n'
+        'assert st[0] == "cmd/1" and st[2] == "Done" and st[4] == "echo", st\n'
+        'assert open("/cmd/").read() == "clone\\n0/\\n1/\\n"\n'
         'print("cmd-ok")\n',
         10,
         proj,
         tmp_path / "o.txt",
     )
-    assert out.startswith("cmd-ok\n[exit 0, ")
+    assert out.startswith("cmd-ok\n[exit 0, "), out
 
 
-def test_async_cmd_persists_across_mcp_calls_and_can_be_cancelled(tmp_path: Path) -> None:
+def test_cmd_dir_outside_workspace_and_bad_ctl_are_rejected(tmp_path: Path) -> None:
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    out = tools.run_code(
+        'n = open("/cmd/clone").read().strip()\n'
+        'for msg in ("dir ..", "dir /etc"):\n'
+        "    try:\n"
+        '        with open("/cmd/" + n + "/ctl", "w") as f:\n'
+        "            f.write(msg)\n"
+        '        raise AssertionError("should fail: " + msg)\n'
+        "    except PermissionError:\n"
+        "        pass\n"
+        "try:\n"
+        '    open("/cmd/" + n + "/wait").read()\n'
+        '    raise AssertionError("wait before exec should fail")\n'
+        "except OSError:\n"
+        "    pass\n"
+        "try:\n"
+        '    with open("/cmd/" + n + "/ctl", "w") as f:\n'
+        '        f.write("frob")\n'
+        '    raise AssertionError("unknown verb should fail")\n'
+        "except ValueError:\n"
+        "    pass\n"
+        'for ro in ("/cmd/" + n + "/data", "/cmd/" + n + "/status"):\n'
+        "    try:\n"
+        '        with open(ro, "w") as f:\n'
+        '            f.write("x")\n'
+        '        raise AssertionError("ro write should fail")\n'
+        "    except PermissionError:\n"
+        "        pass\n"
+        'print("guard-ok")\n',
+        5,
+        proj,
+        tmp_path / "o.txt",
+    )
+    assert out.startswith("guard-ok\n[exit 0, "), out
+
+
+def test_cmd_wait_is_bounded_by_call_timeout(tmp_path: Path) -> None:
+    out = tools.run_code(
+        'with open("/cmd/clone", "r+") as f:\n'
+        '    f.write("exec sleep 30")\n'
+        "    n = f.read().strip()\n"
+        "try:\n"
+        '    open("/cmd/" + n + "/wait").read()\n'
+        '    raise AssertionError("wait should time out")\n'
+        "except TimeoutError as e:\n"
+        '    print("TIMEOUT", "read it again later" in str(e))\n',
+        1,
+        tmp_path,
+        tmp_path / "o.txt",
+    )
+    assert out.startswith("TIMEOUT True\n"), out
+
+
+def test_cmd_persists_across_mcp_calls_and_can_be_killed(tmp_path: Path) -> None:
     from rio.mcp import Server
 
     server = Server(tmp_path, tmp_path / "out")
@@ -193,8 +280,8 @@ def test_async_cmd_persists_across_mcp_calls_and_can_be_cancelled(tmp_path: Path
                     "name": "python",
                     "arguments": {
                         "code": (
-                            'with open("/cmd", "r+") as f:\n'
-                            '    f.write("sleep 30")\n'
+                            'with open("/cmd/clone", "r+") as f:\n'
+                            '    f.write("exec sleep 30")\n'
                             "    print(f.read().strip())\n"
                         )
                     },
@@ -202,8 +289,8 @@ def test_async_cmd_persists_across_mcp_calls_and_can_be_cancelled(tmp_path: Path
             }
         )
         assert r1 is not None
-        job_path = r1["result"]["content"][0]["text"].splitlines()[0]
-        assert job_path == "/cmd/0001"
+        n = r1["result"]["content"][0]["text"].splitlines()[0]
+        assert n == "0"
 
         r2 = server.handle(
             {
@@ -214,172 +301,20 @@ def test_async_cmd_persists_across_mcp_calls_and_can_be_cancelled(tmp_path: Path
                     "name": "python",
                     "arguments": {
                         "code": (
-                            f'assert open("{job_path}/status").read().strip() == "running"\n'
-                            f'with open("{job_path}/ctl", "w") as f:\n'
+                            f'assert open("/cmd/{n}/status").read().split()[2] == "Execute"\n'
+                            f'with open("/cmd/{n}/ctl", "w") as f:\n'
                             '    f.write("kill")\n'
-                            f'print(open("{job_path}/status").read().strip())\n'
+                            f'print(open("/cmd/{n}/wait").read().split(" ", 4)[4].strip())\n'
+                            f'print(open("/cmd/{n}/status").read().split()[2])\n'
                         )
                     },
                 },
             }
         )
         assert r2 is not None
-        assert r2["result"]["content"][0]["text"].startswith("cancelled\n[exit 0, ")
+        assert r2["result"]["content"][0]["text"].startswith("'killed'\nDone\n[exit 0, ")
     finally:
         server.close()
-
-
-def test_vfs_docs_progressive_disclosure_and_readonly(tmp_path: Path) -> None:
-    out = tools.run_code(
-        'root = open("/").read()\n'
-        'assert "/doc/" in root, root\n'
-        'index = open("/doc/").read()\n'
-        'assert "extensions.md\\tExtensions API (v1)" in index, index\n'
-        'assert "codemode.md\\tSmall Python Codemode" in index, index\n'
-        'assert "oafs.md\\tOpen Agent File System (OAFS v1)" in index, index\n'
-        'assert "skills.md\\tSkills" in index, index\n'
-        'assert "sdk.md\\tPython SDK" in index, index\n'
-        'full = open("/doc/extensions.md").read()\n'
-        'shorthand = open("/doc/extensions").read()\n'
-        "assert full == shorthand\n"
-        'assert "ExtensionAPI" in full\n'
-        'for bad in ("/doc/../README.md", "/doc/../../pyproject.toml"):\n'
-        "    try:\n"
-        "        open(bad).read()\n"
-        '        raise AssertionError("traversal should fail")\n'
-        "    except PermissionError:\n"
-        "        pass\n"
-        "try:\n"
-        '    with open("/doc/extensions", "w") as f:\n'
-        '        f.write("nope")\n'
-        '    raise AssertionError("write should fail")\n'
-        "except PermissionError:\n"
-        "    pass\n"
-        'print("docs-ok")\n',
-        5,
-        tmp_path,
-        tmp_path / "o.txt",
-    )
-    assert out.startswith("docs-ok\n[exit 0, ")
-
-
-def test_vfs_plan9_proc_inspect_stop_start_and_wait(tmp_path: Path) -> None:
-    cwd_str = str(tmp_path.resolve())
-    code = (
-        'assert "/proc/" in open("/").read()\n'
-        'assert "(no processes)" in open("/proc/").read()\n'
-        # Start a short-lived job and inspect via Plan 9 /proc/<pid>/
-        'with open("/cmd", "r+") as f:\n'
-        '    f.write("echo hello-proc; exit 0")\n'
-        "    job = f.read().strip()\n"
-        "summary = open(job).read()\n"
-        "pid = [x[5:] for x in summary.splitlines() if x.startswith('pid: ')][0]\n"
-        'assert f"/proc/{pid}/" in summary\n'
-        'listing = open("/proc/").read()\n'
-        "assert pid in listing\n"
-        'files = open(f"/proc/{pid}/").read().splitlines()\n'
-        'for name in ("args", "ctl", "cwd", "fd", "note", "notepg", "output", "status", "wait"):\n'
-        "    assert name in files, files\n"
-        'wait_line = open(f"/proc/{pid}/wait").read().strip()\n'
-        "parts = wait_line.split(' ', 2)\n"
-        "assert parts[0] == pid and parts[2] == \"''\", wait_line\n"
-        'status_fields = open(f"/proc/{pid}/status").read().strip().split()\n'
-        "assert len(status_fields) == 7, status_fields\n"
-        'assert status_fields[2] == "Exited", status_fields\n'
-        'assert status_fields[5] == pid and status_fields[6] == "0001"\n'
-        'assert open(f"/proc/{pid}/args").read().strip() == "echo hello-proc; exit 0"\n'
-        f'assert open(f"/proc/{{pid}}/cwd").read().strip() == {cwd_str!r}\n'
-        'fd_text = open(f"/proc/{pid}/fd").read()\n'
-        'assert "0 r " in fd_text and "1 w " in fd_text and "2 w " in fd_text\n'
-        'assert "hello-proc" in open(f"/proc/{pid}/output").read()\n'
-        # Non-zero exit wait record
-        'with open("/cmd", "r+") as f:\n'
-        '    f.write("exit 7")\n'
-        "    job2 = f.read().strip()\n"
-        "pid2 = [x[5:] for x in open(job2).read().splitlines() if x.startswith('pid: ')][0]\n"
-        'assert open(f"/proc/{pid2}/wait").read().strip().endswith("\'exit 7\'")\n'
-        # Stop / waitstop / start / killgrp via /proc/<pid>/ctl
-        'with open("/cmd", "r+") as f:\n'
-        '    f.write("sleep 30")\n'
-        "    job3 = f.read().strip()\n"
-        "pid3 = [x[5:] for x in open(job3).read().splitlines() if x.startswith('pid: ')][0]\n"
-        'with open(f"/proc/{pid3}/ctl", "r+") as f:\n'
-        '    f.write("stop")\n'
-        '    assert f.read().strip() == "Stopped"\n'
-        'assert open(f"/proc/{pid3}/status").read().split()[2] == "Stopped"\n'
-        'with open(f"/proc/{pid3}/ctl", "r+") as f:\n'
-        '    f.write("waitstop")\n'
-        '    assert f.read().strip() == "Stopped"\n'
-        'with open(f"/proc/{pid3}/ctl", "r+") as f:\n'
-        '    f.write("start")\n'
-        '    assert f.read().strip() == "Running"\n'
-        'with open(f"/proc/{pid3}/ctl", "r+") as f:\n'
-        '    f.write("killgrp")\n'
-        '    assert f.read().strip() == "Cancelled"\n'
-        'assert "\'killed\'" in open(f"/proc/{pid3}/wait").read()\n'
-        'print("proc-ctl-ok")\n'
-    )
-    out = tools.run_code(code, 10, tmp_path, tmp_path / "o.txt")
-    assert out.startswith("proc-ctl-ok\n[exit 0, "), out
-
-
-def test_vfs_plan9_proc_notes_isolation_and_permissions(tmp_path: Path) -> None:
-    import os
-
-    from rio.extensions.runtime import ExtensionRuntime
-    from rio.extensions.types import ExtensionError
-
-    # Extensions cannot mount reserved /proc/ namespace.
-    rt = ExtensionRuntime()
-    with pytest.raises(ExtensionError, match="reserved OAFS namespace"):
-        rt.load_setup(
-            "bad_proc",
-            lambda rio: rio.register_vfs("proc", description="hijack", read=lambda *_: ""),
-        )
-
-    foreign_pid = os.getpid()
-    code = (
-        # Deliver SIGTERM via /proc/<pid>/notepg to a trapping script
-        'with open("/cmd", "r+") as f:\n'
-        "    f.write(\"trap 'echo GOT_TERM; exit 42' TERM; echo READY; sleep 30 & wait $!\")\n"
-        "    job = f.read().strip()\n"
-        "pid = [x[5:] for x in open(job).read().splitlines() if x.startswith('pid: ')][0]\n"
-        # Wait briefly until bash installs trap and prints READY
-        "for _ in range(200):\n"
-        '    if "READY" in open(f"/proc/{pid}/output").read():\n'
-        "        break\n"
-        'with open(f"/proc/{pid}/notepg", "r+") as f:\n'
-        '    f.write("terminate")\n'
-        "    posted = f.read().strip()\n"
-        'assert posted.startswith("posted terminate to pgrp "), posted\n'
-        'wait_out = open(f"/proc/{pid}/wait").read().strip()\n'
-        "assert \"'exit 42'\" in wait_out or \"'killed'\" in wait_out, wait_out\n"
-        'assert "terminate" in open(f"/proc/{pid}/note").read()\n'
-        # Foreign host PIDs must never be visible or controllable
-        f'for bad_pid in ("1", "{foreign_pid}", "notapid"):\n'
-        "    try:\n"
-        '        open(f"/proc/{bad_pid}/status").read()\n'
-        '        raise AssertionError("foreign pid should fail")\n'
-        "    except FileNotFoundError:\n"
-        "        pass\n"
-        # Read-only files reject writes; write-only ctl/notepg reject reads
-        'for ro in ("/proc", f"/proc/{pid}/status", f"/proc/{pid}/args"):\n'
-        "    try:\n"
-        '        with open(ro, "w") as f:\n'
-        '            f.write("x")\n'
-        '        raise AssertionError("ro write should fail")\n'
-        "    except PermissionError:\n"
-        "        pass\n"
-        'for wo in (f"/proc/{pid}/ctl", f"/proc/{pid}/notepg"):\n'
-        "    try:\n"
-        "        open(wo).read()\n"
-        '        raise AssertionError("wo read should fail")\n'
-        "    except PermissionError:\n"
-        "        pass\n"
-        'print("proc-notes-ok")\n'
-    )
-    out = tools.run_code(code, 10, tmp_path, tmp_path / "o.txt")
-    assert out.startswith("proc-notes-ok\n[exit 0, "), out
 
 
 def test_vfs_plan9_net_tcp_udp_cs_dns_and_http(tmp_path: Path) -> None:
@@ -404,7 +339,7 @@ def test_vfs_plan9_net_tcp_udp_cs_dns_and_http(tmp_path: Path) -> None:
     thread.start()
     try:
         code = (
-            'assert "/net/" in open("/").read()\n'
+            'assert "net/" in open("/").read()\n'
             'assert "tcp/" in open("/net/").read()\n'
             # Plan 9 cs and dns lookups
             'with open("/net/cs", "r+") as f:\n'

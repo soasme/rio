@@ -37,21 +37,7 @@ if TYPE_CHECKING:
 API_VERSION = 1
 MAX_CONTINUATIONS = 8
 RESERVED_VFS_NAMESPACES = frozenset(
-    {
-        "fs",
-        "dev",
-        "env",
-        "cmd",
-        "proc",
-        "net",
-        "srv",
-        "mnt",
-        "doc",
-        "mcp",
-        "skills",
-        "inbox",
-        "ext",
-    }
+    {"dev", "env", "cmd", "net", "mnt", "tmp", "mcp", "skills", "inbox", "ext"}
 )
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 

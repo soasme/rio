@@ -22,12 +22,8 @@ from rio.tools import MAX_TIMEOUT_S
 AgentName = Literal["claude", "codex", "gemini", "agy"]
 ThinkingLevel = Literal["low", "medium", "high", "xhigh", "max"]
 
-PROMPT = """You are a coding agent in a Plan 9-style Open Agent File System (OAFS) environment. \
-Nothing else is prescribed; manage your approach and context as you see fit.
-
-Tool: python (core Python 3 language features and builtins only; no stdlib imports; model-chosen \
-timeout_s). Everything is a file via open(): workspace files in {cwd}, ephemeral /tmp, and the \
-Plan 9 tree at / (read open("/").read() to discover namespaces). {mcp_note}
+PROMPT = """You are a coding agent working in {cwd}. Your tool is python; its description \
+says how to reach files, commands, and services. {mcp_note}
 
 When the task is done, reply without calling a tool: that reply ends the task, so say what \
 was produced and where.
@@ -159,9 +155,9 @@ class Run:
             return self.system_override
         notes: list[str] = []
         if self.mcp_servers:
-            notes.append(f"Configured MCP servers under /mnt/mcp/: {', '.join(self.mcp_servers)}. ")
+            notes.append(f"MCP servers: /mnt/mcp/{{{','.join(self.mcp_servers)}}}/. ")
         if self.extensions:
-            notes.append("Extension tools and mounts are discoverable under /mnt/ext/ and /mnt/. ")
+            notes.append("Extensions add services under /mnt/. ")
         return PROMPT.format(cwd=self.cwd, mcp_note="".join(notes))
 
     @property

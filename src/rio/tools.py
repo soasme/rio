@@ -44,23 +44,23 @@ IMPORT_HINT = (
 
 # Closure-wrapped `open()` bootstrap: leaves zero custom globals in the runtime.
 _OPEN_BOOTSTRAP = """
-def __rio_make_open(_builtin_open, _read, _exec, _cwd):
+def __rio_make_open(_builtin_open, _read, _exec, _list, _cwd):
     class _RioFile:
         def __init__(self, path, mode="r"):
             self._path = path
             self._mode = mode
-            self._buf = []
             self._data = None
             self._pos = 0
             self._writable = ("w" in mode) or ("a" in mode) or ("+" in mode)
 
         def write(self, data):
+            # Plan 9: each write is one message; a following read returns its reply.
             if not self._writable:
                 raise PermissionError("Virtual file is not open for writing: " + self._path)
             if not isinstance(data, str):
                 raise TypeError("write() argument must be str")
-            self._buf.append(data)
-            self._data = None
+            self._data = _exec(self._path, data)
+            self._pos = 0
             return len(data)
 
         def flush(self):
@@ -72,12 +72,7 @@ def __rio_make_open(_builtin_open, _read, _exec, _cwd):
 
         def _load(self):
             if self._data is None:
-                if self._buf or self._writable:
-                    payload = "".join(self._buf)
-                    self._buf = []
-                    self._data = _exec(self._path, payload)
-                else:
-                    self._data = _read(self._path)
+                self._data = _read(self._path)
                 self._pos = 0
             return self._data
 
@@ -98,10 +93,7 @@ def __rio_make_open(_builtin_open, _read, _exec, _cwd):
             return iter(self.readlines())
 
         def close(self):
-            if self._buf and self._data is None:
-                payload = "".join(self._buf)
-                self._buf = []
-                self._data = _exec(self._path, payload)
+            pass
 
         def __enter__(self):
             return self
@@ -110,7 +102,7 @@ def __rio_make_open(_builtin_open, _read, _exec, _cwd):
             self.close()
             return False
 
-    _VFS_PREFIXES = ("/fs", "/dev", "/env", "/cmd", "/proc", "/net", "/srv", "/mnt", "/doc")
+    _VFS_PREFIXES = ("/dev", "/env", "/cmd", "/net", "/mnt")
 
     def _is_vfs(path):
         if not isinstance(path, str):
@@ -128,23 +120,55 @@ def __rio_make_open(_builtin_open, _read, _exec, _cwd):
     def open(path, mode="r", *args, **kwargs):
         if _is_vfs(path):
             return _RioFile(path, mode)
-        return _builtin_open(path, mode, *args, **kwargs)
+        try:
+            return _builtin_open(path, mode, *args, **kwargs)
+        except (IsADirectoryError, PermissionError, FileNotFoundError) as err:
+            if mode not in ("r", "rt"):
+                raise
+            # Plan 9: reading a directory lists it.
+            try:
+                data = _list(path)
+            except PermissionError:
+                raise
+            except Exception:
+                raise err
+            listing = _RioFile(path, "r")
+            listing._data = data
+            return listing
 
     return open
 
-open = __rio_make_open(open, __rio_read__, __rio_exec__, __rio_cwd__)
-del __rio_make_open, __rio_read__, __rio_exec__, __rio_cwd__
+open = __rio_make_open(open, __rio_read__, __rio_exec__, __rio_list__, __rio_cwd__)
+del __rio_make_open, __rio_read__, __rio_exec__, __rio_list__, __rio_cwd__
 """
+
+
+def list_dir(path: str, cwd: Path, scratch: Path) -> str:
+    """List a workspace or ``/tmp`` directory, one name per line, ``/`` after directories."""
+    raw = Path(path)
+    # The workspace wins when cwd itself sits under /tmp.
+    if raw.parts[:2] == ("/", "tmp") and not raw.resolve().is_relative_to(cwd):
+        target, root = scratch.joinpath(*raw.parts[2:]), scratch
+    else:
+        target, root = cwd / raw, cwd
+    target = target.resolve()
+    if not target.is_relative_to(root.resolve()):
+        raise PermissionError(f"Permission denied: {path!r}")
+    if not target.is_dir():
+        raise FileNotFoundError(f"No such directory: {path!r}")
+    names = sorted(c.name + "/" if c.is_dir() else c.name for c in target.iterdir())
+    return "".join(f"{name}\n" for name in names)
+
 
 PYTHON = {
     "name": "python",
     "description": (
-        "Run Python 3 code in Small Python (core Python 3 language features and builtins only; "
-        "no stdlib imports). Everything is a file via open(): files in cwd, per-call /tmp, and "
-        "a Plan 9-style Open Agent File System (OAFS v1) at / (read open('/').read() to "
-        "discover /fs, /dev, /env, /cmd, /proc, /net, /srv, /mnt, /doc). Execution stops after "
-        "timeout_s seconds (default 120). Long output shows its head and tail with the path of "
-        "the full output."
+        "Run Python 3 code in Small Python: core language and builtins, no imports. "
+        "Everything is a file, as in Plan 9: open() reaches the workspace, a per-call /tmp, "
+        "and /dev (cons(3)), /env (env(3)), /cmd (Inferno cmd(3)), /net (ip(3)), and /mnt "
+        "(MCP tools, skills, inbox). Reading a directory lists it. A write is one message; "
+        "reading the same open file returns the reply. Execution stops after timeout_s "
+        "seconds (default 120); long output shows its head and tail and the full-output path."
     ),
     "inputSchema": {
         "type": "object",
@@ -268,6 +292,9 @@ def run_code(
                     runtime.define("__rio_read__", lambda path: rvfs.read(path, scope))
                     runtime.define(
                         "__rio_exec__", lambda path, payload: rvfs.exec_write(path, payload, scope)
+                    )
+                    runtime.define(
+                        "__rio_list__", lambda path: list_dir(path, cwd.resolve(), Path(scratch))
                     )
                     runtime["__rio_cwd__"] = str(cwd.resolve())
                     runtime.exec(_OPEN_BOOTSTRAP, "<rio-bootstrap>")

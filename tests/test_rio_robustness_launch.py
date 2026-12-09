@@ -142,9 +142,10 @@ def test_slow_post_cmd_hook_does_not_delay_wait(tmp_path: Path) -> None:
     ctx = ExtensionContext(cwd=tmp_path, run_dir=tmp_path, run_id="t", mode="mcp", runtime=runtime)
     cmds = CmdManager(tmp_path, tmp_path / "out", extensions=runtime, ext_ctx=ctx)
     try:
-        job = cmds.submit("true", 10)
+        n = cmds.clone()
+        cmds.ctl(n, "exec true")
         started = time.monotonic()
-        cmds.wait(job.removeprefix("/cmd/"))
+        cmds.wait(n)
         assert time.monotonic() - started < 3
     finally:
         cmds.close()
