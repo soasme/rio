@@ -32,14 +32,14 @@ with open("/mnt/inbox/3f9c2a7b1d04/ack", "w") as f:
 # Discover sibling Rio runs and send peer steering
 print(open("/mnt/inbox/peers").read())
 with open("/mnt/inbox", "w") as f:
-    f.write(repr({"to": "20261209-120000-abc123", "body": "API schema changed; rebase."}))
+    f.write(repr({"to": "<run_id>", "body": "API schema changed; rebase."}))
 
 # Subscribe to live MCP notifications
 with open("/mnt/inbox/subscribe", "w") as f:
     f.write(repr({"server": "ci", "uri": "ci://builds/latest"}))
 ```
 
-## Exactly-Once Piggybacking
+## At-Most-Once Piggybacking
 
 Undelivered (`unread`) events are piggybacked once onto the end of the next `python` tool response above `[exit N, Ts]` and transition from `unread` to `delivered`. They remain visible under `/mnt/inbox/unread` until explicitly acknowledged (`acked`) via `/mnt/inbox/<id>/ack` or `/mnt/inbox/ack`.
 

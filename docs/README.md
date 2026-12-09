@@ -28,7 +28,7 @@ Published site: [soasme.github.io/rio](https://soasme.github.io/rio/) · Bundled
 ## Architecture & Verification
 
 - [Architecture](architecture.md) — module boundaries, data flow, run directories, and safety model.
-- [Formal Verification](verification.md) — 21 Temporal Typing models checked by Tanny and Lean 4 behavior proofs.
+- [Formal Verification](verification.md) — Temporal Typing models checked by Tanny and Lean 4 behavior proofs.
 - [Evaluations](../evals/README.md) — isolated Docker coding evaluations and grader calibration.
 
 ## Examples & Packages

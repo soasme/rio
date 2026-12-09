@@ -10,7 +10,7 @@ Rio validates its runtime contracts, protocol state machines, and grading invari
 uv run tanny check src/rio/tools.py specs
 ```
 
-Tanny explores every reachable state of all 20 models without executing user code:
+Tanny explores every reachable state of all models without executing user code:
 
 | Model | Target | Checked invariants & liveness properties |
 | --- | --- | --- |

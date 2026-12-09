@@ -123,6 +123,7 @@ Control `/net/` networking (TCP, UDP, TLS, `cs`, `dns`) under `"net_policy"` in 
 
 - Cloud metadata and link-local addresses (`169.254.169.254`, `fd00:ec2::254`, `169.254.0.0/16`, `fe80::/10`, `metadata.google.internal`) are blocked unless `"allow_metadata": true`.
 - `announce` binds only to loopback (`127.0.0.1` / `::1`; `*` maps to `127.0.0.1`) unless `"allow_non_loopback_bind": true`.
+- **Scope**: `net_policy` governs `/net/` only. `/cmd/` subprocesses (for example `curl`) keep your normal network access, so this is not an egress firewall. For enforced egress control, run Rio in a container or VM with a network policy.
 
 ## ACP Model Catalog (`~/.rio/config.json`)
 

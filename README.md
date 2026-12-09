@@ -82,7 +82,7 @@ Full site at [soasme.github.io/rio](https://soasme.github.io/rio/) and bundled i
 | [Settings](docs/settings.md) | `~/.rio/config.json`, `~/.rio/mcp.json`, `env_policy`, `net_policy`, hooks, and snapshots |
 | [Agent CLIs](docs/agents.md) | Claude Code, Codex, Gemini CLI, and Antigravity headless wiring |
 | [Architecture](docs/architecture.md) | Module boundaries, data flow, run directories, and safety model |
-| [Formal Verification](docs/verification.md) | 21 Temporal Typing (Tanny) models and Lean 4 behavior proofs |
+| [Formal Verification](docs/verification.md) | Temporal Typing (Tanny) models and Lean 4 behavior proofs |
 
 See [examples/extensions/](examples/extensions/) and [examples/sdk/](examples/sdk/) for runnable examples.
 
@@ -94,21 +94,4 @@ make check
 
 Runs `ruff check`, `ruff format --check`, `ty check`, `pytest`, `tanny check src/rio/tools.py specs`, `make build-docs`, and `lake build` in `tests/lean`. See [docs/verification.md](docs/verification.md) and [tests/lean/README.md](tests/lean/README.md) for verification scope.
 
-### Modules
-
-- [rio.tools](src/rio/tools.py) — Small Python codemode execution with `temporal_typing` fallback stub.
-- [rio.vfs](src/rio/vfs.py) — Plan 9-style [Open Agent File System (OAFS v1)](docs/oafs.md) mounted at `/`.
-- [rio.cmd](src/rio/cmd.py) — Asynchronous `/cmd/<id>` jobs and Plan 9 `/proc/` process control.
-- [rio.net](src/rio/net.py) — Plan 9 `/net/` networking (`tcp`, `udp`, `tls`, `cs`, `dns`) with metadata SSRF protection.
-- [rio.shellenv](src/rio/shellenv.py) — Secret filtering for `/env/` and `/cmd/` subprocesses.
-- [rio.hooks](src/rio/hooks.py) — User-configured `pre_cmd` / `post_cmd` / `pre_mcp` / `post_mcp` hooks.
-- [rio.snapshots](src/rio/snapshots.py) — Git-safe out-of-repo workspace snapshots with conflict-checked rollback.
-- [rio.inbox](src/rio/inbox.py) — Human steering, peer-agent steering, and live MCP notifications (`/mnt/inbox/`).
-- [rio.extensions](src/rio/extensions/__init__.py) — Stable Extension API (v1) for workflows, tools, `/mnt/` VFS mounts, and hooks.
-- [rio.mcp](src/rio/mcp.py) — Stdio MCP server (`python`, `ext-skills`).
-- [rio.mcp_client](src/rio/mcp_client.py) — External stdio and Streamable HTTP MCP client (polls `ext-tasks` results).
-- [rio.mcp_oauth](src/rio/mcp_oauth.py) — MCP OAuth Client Credentials (`client_secret_*`, `private_key_jwt`).
-- [rio.mcp_skills](src/rio/mcp_skills.py) — MCP Skills extension (`io.modelcontextprotocol/skills`).
-- [rio.acp](src/rio/acp.py) — Agent Client Protocol v1 server (`rio acp`).
-- [rio.agents](src/rio/agents.py) — Headless launchers and lean Plan 9 prompt for each agent CLI.
-- [rio.cli](src/rio/cli/README.md) — CLI entrypoint (`rio run`, `mcp`, `acp`, `ext`, `snapshot`, `steer`, `version`).
+Module boundaries are in [docs/architecture.md](docs/architecture.md#modules).
