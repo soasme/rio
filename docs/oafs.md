@@ -231,6 +231,38 @@ Reading `/mnt/` lists all active mounts under `/mnt/`.
 
 Clients that do not run code can read the same tree as standard [MCP resources](https://modelcontextprotocol.io/specification/2025-06-18/server/resources). `rio mcp` lists `oafs:///` in `resources/list`, offers the template `oafs:///{+path}` in `resources/templates/list`, and serves `resources/read` for any `oafs:///<path>` (for example `oafs:///srv/oafs`, `oafs:///cmd/0001/status`, `oafs:///doc/oafs`). Resources are read-only; writes (`/cmd`, `ctl`, RPC) stay behind `open()`. Blocking reads end after 30 seconds. Errors: unknown path `-32002`, invalid or forbidden path `-32602`, other failures `-32603`.
 
+## Serving OAFS over 9P
+
+`rio 9p` serves the same tree over [9P2000](http://9p.io/sys/man/5/INDEX.html) on a
+private Unix domain socket (no TCP), so standard 9P clients can mount it:
+
+```sh
+rio 9p --socket ~/.rio/9p/rio.sock &
+9p -a 'unix!'$HOME/.rio/9p/rio.sock read srv/oafs              # plan9port
+sudo mount -t 9p -o trans=unix,version=9p2000 ~/.rio/9p/rio.sock /mnt/rio   # Linux v9fs
+```
+
+- **Directories.** A node is a directory if it is `/`, a top-level namespace, or its
+  parent's listing names it with a trailing `/`. Listings are the text read at
+  `<dir>/`; the first token of each line is a name, and help lines (`word:`), notes
+  (`(...)`), and nested keys (`a/b`) are skipped. `/cmd/<id>` and `/proc/<pid>` are
+  directories; `/net` lists `cs`, `dns`, `tcp/`, `udp/`, `tls/`; `/cmd` also lists `new`.
+- **Files** follow the open modes above. Writes buffer. The first read of a fid opened
+  for writing dispatches the write once and returns the response (`"r+"`); a plain read
+  reads once. Clunking a fid with unread writes dispatches them (`echo kill > ctl`).
+  Later reads slice the cached bytes, so file length is reported as `0`.
+- **Walk is lazy.** Any name walks; a missing path fails at read. `.`, `..`, and names
+  with `/` are rejected with `permission denied`.
+- **Errors.** `FileNotFoundError` is `file does not exist`, `PermissionError` is
+  `permission denied`; other errors keep their message. Create and remove are denied;
+  wstat is accepted and ignored. Permission bits are advisory: the VFS enforces access.
+- **Limits.** `msize` is at most 64 KiB, a fid buffers at most 1 MiB of writes, and each
+  read runs with a 60 s deadline. A connection answers one request at a time, so a
+  blocking read (`wait`, `listen`) stalls that connection until it ends.
+
+Write a command and read its job in one `ORDWR` fid of `/cmd`, or write to `/cmd/new`
+and list `/cmd/` (Linux will not open a directory for writing).
+
 ## Minimal System Prompt Specification
 
 Because Plan 9 file conventions are self-describing and already familiar to frontier models, an OAFS v1 harness needs no workflow instructions, no tool parameter catalogs, and no harness-specific rules in the system prompt.
