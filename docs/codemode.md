@@ -9,8 +9,8 @@ Each `python` call runs in a fresh, isolated Small Python worker process configu
 - **Core Python 3 + builtins only**: no `os`, `sys`, `subprocess`, `socket`, or other standard library imports, and no custom host functions in `globals()`.
 - **One capability boundary (`open()`)**: `open()` accesses files in `cwd`, a fresh per-call `/tmp` scratch directory, and Rio's virtual `/` namespace for progressive disclosure and MCP RPC.
 - **Ephemeral scratch space**: `/tmp` is automatically removed when the call finishes, fails, or times out.
-- **Model-chosen timeout**: every call chooses its own `timeout_s` (`1` to `86400`, default `120`). The timeout also bounds blocking reads such as `/cmd/<id>/wait`, `/proc/<pid>/wait`, `/mnt/inbox/wait`, and `/net` `listen`/`data`: when it runs out they raise `TimeoutError` and the job keeps running, so read it again in a later call.
-- **Cancellation**: MCP `notifications/cancelled` and `tasks/cancel` stop a running call (including one blocked in a `/` read); a cancelled `tools/call` gets no response.
+- **Model-chosen timeout**: every call chooses its own `timeout_s` (`1` to `86400`, default `120`). The timeout also bounds blocking reads such as `/cmd/<id>/wait`, `/proc/<pid>/wait`, `/mnt/inbox/wait`, and `/net` `listen`/`data`: when it runs out they raise `TimeoutError` and the job keeps running, so read it again in a later call. A `/mnt/mcp/<server>/<tool>` call waits for the external server until the timeout, then rio sends it `notifications/cancelled` (or `tasks/cancel` for a task) and raises `OSError`.
+- **Cancellation**: MCP `notifications/cancelled` stops a running call (including one blocked in a `/` read); a cancelled `tools/call` gets no response.
 
 ## Tool Schema
 

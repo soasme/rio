@@ -1,10 +1,14 @@
 # MCP Extensions
 
-In addition to core stdio MCP (`initialize`, `ping`, `tools/list`, `tools/call`), Rio implements three official Model Context Protocol extensions.
+In addition to core stdio MCP (`initialize`, `ping`, `tools/list`, `tools/call`), Rio implements parts of three official Model Context Protocol extensions.
+
+## Protocol Version
+
+Rio speaks MCP `2025-06-18` as server (`rio mcp`) and client (`McpClient`); it also accepts `2025-03-26` and `2024-11-05` from clients. It does not implement the `2026-06-30` base protocol. The extension shapes below (`server/discover`, `resultType`, `ttlMs`, per-request `clientCapabilities`) come from the extension drafts and are used on top of `2025-06-18`.
 
 ## Capability Advertisement
 
-`rio mcp` advertises its supported extensions in `initialize` and `server/discover`:
+`rio mcp` advertises its supported extensions in `initialize` and `server/discover` (an alias of `initialize`):
 
 ```json
 {
@@ -12,7 +16,6 @@ In addition to core stdio MCP (`initialize`, `ping`, `tools/list`, `tools/call`)
     "tools": {},
     "resources": {},
     "extensions": {
-      "io.modelcontextprotocol/tasks": {},
       "io.modelcontextprotocol/skills": {
         "directoryRead": true
       }
@@ -41,17 +44,17 @@ A stdio server that exits or breaks the protocol is reconnected on the next call
 
 ## Tasks (`ext-tasks`)
 
-**Extension ID**: `io.modelcontextprotocol/tasks` (`src/rio/mcp_tasks.py`, `src/rio/mcp.py`, `src/rio/mcp_client.py`)
+**Extension ID**: `io.modelcontextprotocol/tasks`, [2026-07-28 revision](https://github.com/modelcontextprotocol/ext-tasks/blob/main/specification/2026-07-28/tasks.md) (`src/rio/mcp_client.py`). Client side only.
 
-Enables server-directed asynchronous task handles for long-running `tools/call` operations (2026-07-28 revision):
+- **Server**: `rio mcp` does not advertise the extension, never returns `CreateTaskResult`, and answers `tasks/*` with `-32601`. The extension is not defined under `2025-06-18`, and over stdio a long `tools/call` already runs while `ping` and `notifications/cancelled` are read.
+- **Client**: `McpClient` declares the extension in `initialize` capabilities and in each `tools/call`'s `params._meta["io.modelcontextprotocol/clientCapabilities"]`. Servers that follow the extension strictly will not create tasks for a `2025-06-18` session; for servers that do, `/mnt/mcp/<server>/<tool>` polls `tasks/get` (honouring `pollIntervalMs`) until `completed`, `failed`, or `cancelled`.
+- **Giving up**: polling ends at the codemode call's `timeout_s` (300 s outside codemode) or on cancel. `input_required` fails at once, because rio does not answer server requests (`tasks/update` is never sent). In each case rio sends `tasks/cancel`.
+- **HTTP headers**: over Streamable HTTP every message carries `Mcp-Method`; `tools/call`, `resources/read`, and `tasks/get` / `tasks/update` / `tasks/cancel` also carry `Mcp-Name` (tool name, URI, or `taskId`).
+- **Not implemented**: `tasks/update`, `inputRequests`, `notifications/tasks`, and the `-32021` missing-capability error.
 
-- **Strict capability gating**: `rio mcp` never returns `CreateTaskResult` (`resultType: "task"`) unless the caller declares `io.modelcontextprotocol/tasks` in `params._meta["io.modelcontextprotocol/clientCapabilities"]["extensions"]`.
-- **Server methods**:
-  - `tools/call` (task-augmented): returns `{"resultType": "task", "taskId": ..., "status": "working", "createdAt": ..., "lastUpdatedAt": ..., "ttlMs": ..., "pollIntervalMs": ...}` immediately while Small Python executes in a background thread.
-  - `tasks/get`: returns `{"resultType": "complete", ...DetailedTask}` including `result` when `completed` or `error` when `failed`. Unknown `taskId` returns `-32602`.
-  - `tasks/cancel`: stops a working task's Python call and transitions it to `cancelled`; terminal states (`completed`, `failed`, `cancelled`) remain immutable.
-  - `tasks/update`: rejects requests when a task is not in `input_required` (`-32602`).
-- **Client support**: `McpClient` advertises `io.modelcontextprotocol/tasks` on `initialize` and per-request `_meta`. When a remote server returns `resultType: "task"`, calling `/mnt/mcp/<server>/<tool>` automatically polls `tasks/get` (honoring `pollIntervalMs`) until completion, failure, or cancellation. `task_get()` and `task_cancel()` are also exposed on `McpClient`.
+## Request Timeouts
+
+A `tools/call` from codemode waits until the call's `timeout_s` or cancel; other requests wait 60 s. When rio stops waiting for a reply it sends `notifications/cancelled` with the `requestId`, and the codemode write raises `OSError`.
 
 ## Skills (`ext-skills`)
 

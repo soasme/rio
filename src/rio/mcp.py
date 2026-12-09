@@ -1,4 +1,4 @@
-"""A stdio MCP server exposing Rio's Small Python codemode tool, Tasks, and Skills extensions."""
+"""A stdio MCP server exposing Rio's Small Python codemode tool and the Skills extension."""
 
 from __future__ import annotations
 
@@ -35,7 +35,6 @@ from rio.inbox import (
 )
 from rio.mcp_client import McpClient, McpServerConfig
 from rio.mcp_skills import SKILLS_EXTENSION, SkillCatalog
-from rio.mcp_tasks import TASKS_EXTENSION, TaskManager, client_supports_tasks
 from rio.net import NetManager
 from rio.version import current_version
 from rio.vfs import RioVfs
@@ -70,7 +69,7 @@ def _raw_tool_input(args: Any) -> dict[str, Any]:
 
 
 class Server:
-    """Answer MCP JSON-RPC requests with ``python`` codemode, Tasks, and Skills extensions."""
+    """Answer MCP JSON-RPC requests with ``python`` codemode and the Skills extension."""
 
     def __init__(
         self,
@@ -79,7 +78,6 @@ class Server:
         servers: dict[str, McpServerConfig] | None = None,
         *,
         skills_dirs: list[Path] | None = None,
-        async_tasks: bool = False,
         on_event: Callable[[dict[str, Any]], None] | None = None,
         hooks: HookRunner | None = None,
         inbox: EventInbox | None = None,
@@ -129,7 +127,6 @@ class Server:
             ext_ctx=self.ext_ctx,
         )
         self.net_manager = NetManager()
-        self.tasks = TaskManager()
         self.skills = SkillCatalog(cwd, roots=skills_dirs)
         self.vfs = RioVfs(
             cwd,
@@ -141,7 +138,6 @@ class Server:
             ext_ctx=self.ext_ctx,
             net_manager=self.net_manager,
         )
-        self.async_tasks = async_tasks
         if self.extensions is not None and self.ext_ctx is not None:
             self.extensions.dispatch_session_start(
                 SessionStartEvent(cwd=cwd.resolve(), run_id=self.inbox.run_id, out_dir=out),
@@ -157,10 +153,7 @@ class Server:
         return {
             "tools": {},
             "resources": {},
-            "extensions": {
-                TASKS_EXTENSION: {},
-                SKILLS_EXTENSION: {"directoryRead": True},
-            },
+            "extensions": {SKILLS_EXTENSION: {"directoryRead": True}},
         }
 
     def _ingest_steer(self, params: dict[str, Any]) -> dict[str, Any]:
@@ -206,24 +199,7 @@ class Server:
             extra_tools = self.extensions.direct_mcp_tools() if self.extensions is not None else []
             result = {"tools": [tools.PYTHON, *extra_tools]}
         elif method == "tools/call":
-            result = self._call(params, cancel)
-        elif method == "tasks/get":
-            task_id = _require_str(params, "taskId")
-            if task_id is None:
-                return _error(rid, -32602, "taskId must be a nonempty string")
-            found = self.tasks.get(task_id)
-            if found is None:
-                return _error(rid, -32602, f"Unknown task: {task_id}")
-            result = found
-        elif method == "tasks/cancel":
-            task_id = _require_str(params, "taskId")
-            if task_id is None:
-                return _error(rid, -32602, "taskId must be a nonempty string")
-            if not self.tasks.cancel(task_id):
-                return _error(rid, -32602, f"Unknown task: {task_id}")
-            result = {"resultType": "complete"}
-        elif method == "tasks/update":
-            return _error(rid, -32602, "Task is not waiting for input")
+            result = self._run_tool(params.get("name"), params.get("arguments") or {}, cancel)
         elif method == "skills/list":
             cursor = params.get("cursor")
             result = self.skills.list_skills(cursor=cursor if isinstance(cursor, str) else None)
@@ -410,27 +386,13 @@ class Server:
                 text = f"{text}\n{notice}" if text else notice
         return self._finish_tool_call(tool_call_id, text, error)
 
-    def _call(self, params: dict[str, Any], cancel: threading.Event | None) -> dict[str, Any]:
-        name, args = params.get("name"), params.get("arguments") or {}
-        if client_supports_tasks(params) and (self.async_tasks or bool(params.get("task"))):
-            raw_task = params.get("task")
-            task_opts: dict[str, Any] = raw_task if isinstance(raw_task, dict) else {}
-            raw_ttl = task_opts.get("ttlMs", 300_000)
-            ttl_ms = raw_ttl if isinstance(raw_ttl, int) or raw_ttl is None else 300_000
-            return self.tasks.create(
-                lambda task_cancel: self._run_tool(name, args, task_cancel),
-                ttl_ms=ttl_ms,
-            )
-        return self._run_tool(name, args, cancel)
-
     def close(self) -> None:
-        """Shut down extensions, stop active tasks, kill jobs, and close MCP clients and inbox."""
+        """Shut down extensions, kill jobs, and close MCP clients and inbox."""
         if self.extensions is not None and self.ext_ctx is not None:
             self.extensions.dispatch_session_shutdown(
                 SessionShutdownEvent(cwd=self.cwd.resolve(), run_id=self.inbox.run_id),
                 self.ext_ctx,
             )
-        self.tasks.close()
         self.net_manager.close()
         self.cmd_manager.close()
         self.mcp_client.close()

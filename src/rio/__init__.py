@@ -8,10 +8,9 @@
 - ``rio.inbox`` implements steering and live MCP events (``/mnt/inbox/``, ``rio steer``).
 - ``rio.extensions`` provides Rio's stable Extension API (v1) for workflows, tools, VFS, and hooks.
 - ``rio.vfs`` implements the Plan 9-style Open Agent File System (OAFS v1) at ``/``.
-- ``rio.mcp`` serves codemode, MCP Tasks, and MCP Skills over stdio MCP.
-- ``rio.mcp_client`` connects external stdio and Streamable HTTP MCP servers.
+- ``rio.mcp`` serves codemode and MCP Skills over stdio MCP.
+- ``rio.mcp_client`` connects external stdio and Streamable HTTP MCP servers (polls MCP Tasks).
 - ``rio.mcp_oauth`` implements MCP OAuth Client Credentials (including ``private_key_jwt``).
-- ``rio.mcp_tasks`` implements the MCP Tasks extension (``io.modelcontextprotocol/tasks``).
 - ``rio.mcp_skills`` implements the MCP Skills extension (``io.modelcontextprotocol/skills``).
 - ``rio.acp`` serves Agent Client Protocol v1 over stdio JSON-RPC.
 - ``rio.agents`` builds the headless command for each agent CLI.

@@ -16,12 +16,11 @@ import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec, rsa
 
-from rio import tools
+from rio import mcp_client, tools
 from rio.mcp import Server
-from rio.mcp_client import McpClient, McpClientError, McpServerConfig
+from rio.mcp_client import TASKS_EXTENSION, McpClient, McpClientError, McpServerConfig
 from rio.mcp_oauth import McpAuthError, McpOAuth, assertion, client_credentials_token
 from rio.mcp_skills import SKILLS_EXTENSION, sha256_digest
-from rio.mcp_tasks import TASKS_EXTENSION
 
 
 def _decode_jwt(token: str) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -178,31 +177,23 @@ def test_oauth_rejects_insecure_non_loopback() -> None:
         )
 
 
-def test_tasks_extension_server_capability_gating_and_polling(tmp_path: Path) -> None:
-    server = Server(tmp_path, tmp_path / "out", async_tasks=True)
+def test_server_never_creates_tasks(tmp_path: Path) -> None:
+    # rio negotiates 2025-06-18, where the tasks extension is undefined: tools/call is
+    # always answered inline, even when the caller declares the extension.
+    server = Server(tmp_path, tmp_path / "out")
     try:
-        # Without client tasks capability on request, server MUST NOT return CreateTaskResult.
-        sync_reply = server.handle(
+        init = server.handle({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {}})
+        assert init is not None
+        assert TASKS_EXTENSION not in init["result"]["capabilities"]["extensions"]
+        reply = server.handle(
             {
                 "jsonrpc": "2.0",
                 "id": 1,
                 "method": "tools/call",
-                "params": {"name": "python", "arguments": {"code": "print(6 * 7)"}},
-            }
-        )
-        assert sync_reply is not None
-        assert sync_reply["result"].get("resultType") != "task"
-        assert sync_reply["result"]["content"][0]["text"].startswith("42\n[exit 0, ")
-
-        # With client tasks capability on request, server returns CreateTaskResult.
-        async_reply = server.handle(
-            {
-                "jsonrpc": "2.0",
-                "id": 2,
-                "method": "tools/call",
                 "params": {
                     "name": "python",
-                    "arguments": {"code": "print('async-ok')"},
+                    "arguments": {"code": "print(6 * 7)"},
+                    "task": {"ttlMs": 1000},
                     "_meta": {
                         "io.modelcontextprotocol/clientCapabilities": {
                             "extensions": {TASKS_EXTENSION: {}}
@@ -211,53 +202,14 @@ def test_tasks_extension_server_capability_gating_and_polling(tmp_path: Path) ->
                 },
             }
         )
-        assert async_reply is not None
-        created = async_reply["result"]
-        assert created["resultType"] == "task"
-        task_id = created["taskId"]
-
-        deadline = time.monotonic() + 10
-        got: dict[str, Any] = {}
-        while time.monotonic() < deadline:
-            poll = server.handle(
-                {"jsonrpc": "2.0", "id": 3, "method": "tasks/get", "params": {"taskId": task_id}}
+        assert reply is not None
+        assert reply["result"].get("resultType") != "task"
+        assert reply["result"]["content"][0]["text"].startswith("42\n[exit 0, ")
+        for method in ("tasks/get", "tasks/cancel", "tasks/update"):
+            resp = server.handle(
+                {"jsonrpc": "2.0", "id": 2, "method": method, "params": {"taskId": "x"}}
             )
-            assert poll is not None
-            got = poll["result"]
-            if got["status"] == "completed":
-                break
-            time.sleep(0.02)
-        assert got["resultType"] == "complete"
-        assert got["status"] == "completed"
-        assert got["result"]["content"][0]["text"].startswith("async-ok\n[exit 0, ")
-
-        # Cancel on a slow task transitions to cancelled.
-        slow = server.handle(
-            {
-                "jsonrpc": "2.0",
-                "id": 4,
-                "method": "tools/call",
-                "params": {
-                    "name": "python",
-                    "arguments": {"code": "while True:\n    pass", "timeout_s": 2},
-                    "_meta": {
-                        "io.modelcontextprotocol/clientCapabilities": {
-                            "extensions": {TASKS_EXTENSION: {}}
-                        }
-                    },
-                },
-            }
-        )
-        assert slow is not None
-        slow_id = slow["result"]["taskId"]
-        cancel = server.handle(
-            {"jsonrpc": "2.0", "id": 5, "method": "tasks/cancel", "params": {"taskId": slow_id}}
-        )
-        assert cancel is not None and cancel["result"] == {"resultType": "complete"}
-        after = server.handle(
-            {"jsonrpc": "2.0", "id": 6, "method": "tasks/get", "params": {"taskId": slow_id}}
-        )
-        assert after is not None and after["result"]["status"] == "cancelled"
+            assert resp is not None and resp["error"]["code"] == -32601
     finally:
         server.close()
 
@@ -329,6 +281,193 @@ def test_mcp_client_polls_remote_task_transparently(tmp_path: Path) -> None:
         assert client.call("jobs.build") == "task-done"
     finally:
         client.close()
+
+
+SCRIPTED_TASK_SERVER = """
+import json, sys, threading, time
+mode, log = sys.argv[1], sys.argv[2]
+lock = threading.Lock()
+
+def send(msg):
+    with lock:
+        sys.stdout.write(json.dumps(msg) + "\\n")
+        sys.stdout.flush()
+
+def task(status):
+    return {"taskId": "t-1", "status": status, "createdAt": "2026-12-07T00:00:00Z",
+            "lastUpdatedAt": "2026-12-07T00:00:00Z", "ttlMs": 60000, "pollIntervalMs": 10}
+
+def slow_reply(rid, delay):
+    time.sleep(delay)
+    send({"jsonrpc": "2.0", "id": rid,
+          "result": {"content": [{"type": "text", "text": "slow-done"}]}})
+
+for line in sys.stdin:
+    if not line.strip():
+        continue
+    msg = json.loads(line)
+    with open(log, "a") as f:
+        f.write(json.dumps(msg) + "\\n")
+    if "id" not in msg:
+        continue
+    method = msg["method"]
+    if method == "initialize":
+        result = {"protocolVersion": "2025-06-18", "capabilities": {"tools": {}}}
+    elif method == "tools/call" and mode.startswith("slow"):
+        delay = float(mode[len("slow"):])
+        threading.Thread(target=slow_reply, args=(msg["id"], delay), daemon=True).start()
+        continue
+    elif method == "tools/call":
+        result = {"resultType": "task", **task("working")}
+    elif method == "tasks/get":
+        status = "input_required" if mode == "input" else "working"
+        result = {"resultType": "complete", **task(status)}
+        if status == "input_required":
+            result["inputRequests"] = {"q1": {"method": "elicitation/create", "params": {}}}
+    else:
+        result = {"resultType": "complete"}
+    send({"jsonrpc": "2.0", "id": msg["id"], "result": result})
+"""
+
+
+def _scripted_client(tmp_path: Path, mode: str) -> tuple[McpClient, Path]:
+    script = tmp_path / "scripted_server.py"
+    script.write_text(SCRIPTED_TASK_SERVER, encoding="utf-8")
+    log = tmp_path / f"{mode}.log"
+    log.touch()
+    config = McpServerConfig(command=sys.executable, args=[str(script), mode, str(log)])
+    return McpClient({"jobs": config}), log
+
+
+def _logged(log: Path) -> list[dict[str, Any]]:
+    return [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+
+
+def test_mcp_client_fails_fast_on_input_required_and_cancels(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(mcp_client, "TASK_POLL_TIMEOUT_S", 2.0)
+    client, log = _scripted_client(tmp_path, "input")
+    try:
+        with pytest.raises(McpClientError, match="input_required"):
+            client.call("jobs.build")
+    finally:
+        client.close()
+    assert {"taskId": "t-1"} in [m["params"] for m in _logged(log) if m["method"] == "tasks/cancel"]
+
+
+def test_mcp_client_cancels_remote_task_on_poll_timeout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(mcp_client, "TASK_POLL_TIMEOUT_S", 0.3)
+    client, log = _scripted_client(tmp_path, "working")
+    try:
+        with pytest.raises(McpClientError, match="timed out"):
+            client.call("jobs.build")
+    finally:
+        client.close()
+    assert "tasks/cancel" in [m["method"] for m in _logged(log)]
+
+
+def test_stdio_tool_call_waits_past_request_timeout_within_call_deadline(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(mcp_client, "REQUEST_TIMEOUT_S", 0.3)
+    client, _ = _scripted_client(tmp_path, "slow1.0")
+    try:
+        out = tools.run_code(
+            'with open("/mnt/mcp/jobs/build", "r+") as f:\n'
+            '    f.write("{}")\n'
+            "    print(eval(f.read()))",
+            10,
+            tmp_path,
+            tmp_path / "out.txt",
+            mcp_client=client,
+        )
+    finally:
+        client.close()
+    assert out.startswith("slow-done\n[exit 0, ")
+
+
+def test_stdio_tool_call_sends_cancelled_when_call_deadline_passes(tmp_path: Path) -> None:
+    client, log = _scripted_client(tmp_path, "slow30")
+    try:
+        started = time.monotonic()
+        tools.run_code(
+            'with open("/mnt/mcp/jobs/build", "r+") as f:\n    f.write("{}")',
+            1,
+            tmp_path,
+            tmp_path / "out.txt",
+            mcp_client=client,
+        )
+        assert time.monotonic() - started < 10
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            msgs = _logged(log)
+            if any(m["method"] == "notifications/cancelled" for m in msgs):
+                break
+            time.sleep(0.05)
+    finally:
+        client.close()
+    call_id = next(m["id"] for m in msgs if m["method"] == "tools/call")
+    cancelled = [m["params"] for m in msgs if m["method"] == "notifications/cancelled"]
+    assert cancelled and cancelled[0]["requestId"] == call_id
+
+
+def test_http_task_requests_carry_routing_headers() -> None:
+    seen: list[tuple[str, str | None, str | None]] = []
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            length = int(self.headers.get("Content-Length", "0"))
+            msg = json.loads(self.rfile.read(length).decode("utf-8"))
+            seen.append(
+                (msg["method"], self.headers.get("Mcp-Method"), self.headers.get("Mcp-Name"))
+            )
+            if "id" not in msg:
+                self.send_response(202)
+                self.end_headers()
+                return
+            task = {
+                "taskId": "t-9",
+                "createdAt": "2026-12-07T00:00:00Z",
+                "lastUpdatedAt": "2026-12-07T00:00:00Z",
+                "ttlMs": 60000,
+                "pollIntervalMs": 10,
+            }
+            if msg["method"] == "tools/call":
+                result: dict[str, Any] = {"resultType": "task", "status": "working", **task}
+            elif msg["method"] == "tasks/get":
+                result = {
+                    "resultType": "complete",
+                    "status": "completed",
+                    "result": {"content": [{"type": "text", "text": "ok"}]},
+                    **task,
+                }
+            else:
+                result = {"protocolVersion": "2025-06-18", "capabilities": {}}
+            body = json.dumps({"jsonrpc": "2.0", "id": msg["id"], "result": result}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, format: str, *args: Any) -> None:
+            pass
+
+    httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{httpd.server_address[1]}/mcp"
+    client = McpClient({"web": McpServerConfig(url=url)})
+    try:
+        assert client.call("web.build") == "ok"
+    finally:
+        client.close()
+        httpd.shutdown()
+    assert ("tasks/get", "tasks/get", "t-9") in seen
+    assert ("tools/call", "tools/call", "build") in seen
+    assert ("initialize", "initialize", None) in seen
 
 
 def test_skills_extension_server_client_and_codemode(tmp_path: Path) -> None:

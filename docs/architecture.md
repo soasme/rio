@@ -31,10 +31,9 @@ flowchart LR
 | `rio.inbox` | Human steering (`rio steer`, ACP `rio/steer`), peer-agent steering, and live MCP event inbox (`/mnt/inbox/`). |
 | `rio.extensions` | Stable Python Extension API (v1): typed lifecycle guards/transforms, custom `/mnt/<ns>/` VFS mounts, `codemode`/`direct` tools, dynamic MCP servers, workflow commands, and CLI flags. |
 | `rio.vfs` | Plan 9-style [OAFS v1](oafs.md) virtual `/` filesystem (`/fs/`, `/dev/`, `/env/`, `/cmd/`, `/proc/`, `/net/`, `/srv/`, `/mnt/mcp/`, `/mnt/skills/`, `/mnt/inbox/`, `/doc/`, `/mnt/ext/`, custom mounts) and `r+` RPC. |
-| `rio.mcp` | Serve `python`, `io.modelcontextprotocol/tasks`, and `io.modelcontextprotocol/skills` over stdio MCP. |
-| `rio.mcp_client` | Connect external stdio and Streamable HTTP MCP servers behind `/mnt/mcp/` and `/mnt/skills/`. |
+| `rio.mcp` | Serve `python` and `io.modelcontextprotocol/skills` over stdio MCP. |
+| `rio.mcp_client` | Connect external stdio and Streamable HTTP MCP servers behind `/mnt/mcp/` and `/mnt/skills/`; poll `io.modelcontextprotocol/tasks` results. |
 | `rio.mcp_oauth` | MCP OAuth Client Credentials (`client_secret_basic`, `client_secret_post`, `private_key_jwt`). |
-| `rio.mcp_tasks` | Asynchronous task handles (`resultType: "task"`, `tasks/get`, `tasks/cancel`). |
 | `rio.mcp_skills` | Local skill catalog (`skills/list`, `skills/get`, `resources/read`, `resources/directory/read`) and SHA-256 verification. |
 | `rio.acp` | Expose Rio over Agent Client Protocol v1 (`initialize`, `session/new`, `session/prompt`, `session/cancel`, streaming `tool_call` / `tool_call_update` and `agent_message_chunk`, per-session `mcpServers`). |
 | `rio.agents` | Build the headless command, lean system prompt, environment, desktop `PATH` fallback, and config files for each CLI. |
@@ -78,9 +77,9 @@ applicable:
 - **`io.modelcontextprotocol/oauth-client-credentials` (`ext-auth`)**: RFC 9728 /
   RFC 8414 / OIDC discovery with `client_secret_basic`, `client_secret_post`, and
   RFC 7523 `private_key_jwt` (RSA / ECDSA) on HTTP 401.
-- **`io.modelcontextprotocol/tasks` (`ext-tasks`)**: capability-gated asynchronous
-  `tools/call` returning `CreateTaskResult` (`resultType: "task"`), `tasks/get`,
-  `tasks/cancel`, and automatic client-side task polling.
+- **`io.modelcontextprotocol/tasks` (`ext-tasks`)**: client side only. When an
+  external server answers `tools/call` with a task, `rio.mcp_client` polls `tasks/get`
+  and sends `tasks/cancel` when it gives up. `rio mcp` never creates tasks.
 - **`io.modelcontextprotocol/skills` (`ext-skills`)**: serves project skills under
   `.agents/skills/` and `.claude/skills/` via `skills/list`, `skills/get`,
   `resources/read`, and `resources/directory/read` (`directoryRead: true`), with
