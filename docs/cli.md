@@ -105,8 +105,8 @@ rio snapshot restore SNAPSHOT_ID [--cwd PATH] [--force]
 
 ## `rio steer`
 
-Sends human or peer-agent steering messages to a running Rio agent's `0600` inbox
-(`~/.rio/runs/<run_id>/inbox.jsonl`). The running agent receives the message automatically
+Sends human or peer-agent steering messages to a running Rio agent's inbox
+(the `~/.rio/runs/<run_id>/inbox/` Maildir). The running agent receives the message automatically
 on its next `python` tool result and can also inspect, wait on, or acknowledge it via
 `/mnt/inbox/`.
 

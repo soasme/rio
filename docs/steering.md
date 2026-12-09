@@ -25,8 +25,8 @@ with open("/mnt/inbox/wait", "r+") as f:
     arrived = f.read()
 
 # Inspect and acknowledge an event
-print(open("/mnt/inbox/0001").read())
-with open("/mnt/inbox/0001/ack", "w") as f:
+print(open("/mnt/inbox/3f9c2a7b1d04").read())
+with open("/mnt/inbox/3f9c2a7b1d04/ack", "w") as f:
     f.write("ok")
 
 # Discover sibling Rio runs and send peer steering
@@ -45,9 +45,21 @@ Undelivered (`unread`) events are piggybacked once onto the end of the next `pyt
 
 This delivery state machine is model-checked in `specs/inbox_events.py` and proved in `tests/lean/RioAgent.lean`.
 
-## Wire Format (`inbox.jsonl` v1)
+## Storage (Maildir)
 
-Each active run stores events in a private `0600` append-only NDJSON file at `~/.rio/runs/<run_id>/inbox.jsonl` and publishes active discovery metadata in `0600` `run.json` (removed cleanly on shutdown):
+Each run stores events in a [Maildir](https://cr.yp.to/proto/maildir.html) at `~/.rio/runs/<run_id>/inbox/` (dirs `0700`, files `0600`, symlinks refused) and publishes active discovery metadata in `0600` `run.json` (removed cleanly on shutdown).
+
+| State | File |
+| --- | --- |
+| `unread` | `new/<time>.<id>.<host>` |
+| `delivered` | `cur/<time>.<id>.<host>:2,` |
+| `acked` | `cur/<time>.<id>.<host>:2,S` |
+
+Writers create `tmp/<name>` and rename it into `new/`. The event id is the 12-hex unique part of the name. State lives on disk, so a new `rio mcp` on the same run dir (such as each ACP turn) does not re-deliver events.
+
+## Wire Format (v1)
+
+Each message file holds one JSON object:
 
 ```json
 {
@@ -63,5 +75,5 @@ Each active run stores events in a private `0600` append-only NDJSON file at `~/
 ```
 
 - **Allowed enums**: `source` in `{"human", "agent", "mcp", "system"}`; `kind` in `{"steer", "notify", "mcp_notification"}`; `priority` in `{"normal", "high", "interrupt"}`.
-- **Bounds**: `run_id` matches `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`, `body` is capped at 16,384 characters, and stale `run.json` entries from dead PIDs are ignored.
+- **Bounds**: `run_id` matches `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`, `body` is capped at 16,384 characters, the whole message at 128 KiB (larger messages are rejected), and stale `run.json` entries from dead PIDs are ignored.
 - **Cross-workspace isolation**: peer steering defaults to runs sharing the same `cwd` unless `"inbox": {"cross_workspace_peers": true}` is set in `~/.rio/config.json`.

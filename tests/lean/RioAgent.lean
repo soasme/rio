@@ -203,6 +203,26 @@ theorem piggyback_delivers_once :
     (piggybackStep .unread).1 = true ∧
     (piggybackStep (piggybackStep .unread).2).1 = false := by decide
 
+/-- The phase is stored in the Maildir: `new/` is unread, `cur/<name>:2,` delivered,
+    `cur/<name>:2,S` acked. A fresh inbox on the same run dir reads the phase back. -/
+inductive MaildirEntry where
+  | new | cur (seen : Bool)
+  deriving DecidableEq, Repr
+
+def phaseOf : MaildirEntry → EventPhase
+  | .new => .unread
+  | .cur false => .delivered
+  | .cur true => .acked
+
+def entryOf : EventPhase → MaildirEntry
+  | .unread => .new
+  | .delivered => .cur false
+  | .acked => .cur true
+
+theorem restarted_inbox_does_not_redeliver (p : EventPhase) :
+    (piggybackStep (phaseOf (entryOf (piggybackStep p).2))).1 = false := by
+  cases p <;> decide
+
 theorem rio_steer_request_is_answered : reply (.request "rio/steer") = .result := by decide
 
 /-- Security boundaries: repo `.mcp.json` is never auto-loaded, default `env_policy`
