@@ -298,7 +298,9 @@ def test_skill_catalog_rejects_symlink_skill_root_outside_cwd(tmp_path: Path) ->
     cwd.mkdir()
     outside = tmp_path / "external_skills"
     (outside / "secret-skill").mkdir(parents=True)
-    (outside / "secret-skill" / "SKILL.md").write_text("---\nname: secret\n---\nbody\n")
+    (outside / "secret-skill" / "SKILL.md").write_text(
+        "---\nname: secret\ndescription: s\n---\nbody\n"
+    )
 
     (cwd / ".agents").mkdir()
     (cwd / ".agents" / "skills").symlink_to(outside)

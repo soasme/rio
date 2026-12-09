@@ -653,7 +653,9 @@ def test_malformed_guard_return_fails_closed_and_acp_flags_are_session_isolated(
 def test_mcp_server_custom_skills_dirs_visible_in_vfs(tmp_path: Path) -> None:
     custom = tmp_path / "custom-skills"
     (custom / "deploy").mkdir(parents=True)
-    (custom / "deploy" / "SKILL.md").write_text("---\nname: deploy\n---\nDeploy steps\n")
+    (custom / "deploy" / "SKILL.md").write_text(
+        "---\nname: deploy\ndescription: Deploy\n---\nDeploy steps\n"
+    )
     work = tmp_path / "repo"
     work.mkdir()
     server = mcp.Server(work, tmp_path / "out", skills_dirs=[custom])

@@ -54,8 +54,10 @@ All `/mnt/skills/` paths are strictly read-only (`PermissionError` on write).
 ## Security & Integrity
 
 - **Symlink containment**: `SkillCatalog` rejects symlinks that resolve outside the skill root directory.
-- **Size and file limits**: individual files are capped at 2 MiB, total manifest scans at 16 MiB, and at most 1,000 files per scan.
-- **SHA-256 verification**: `rio mcp` computes `sha256:<hex>` digests for every resource in `skills/list` and `skills/get`. When reading a remote skill from `/mnt/skills/<server>/<path>`, `McpClient` verifies the returned bytes against the manifest digest and raises an error on any mismatch (`specs/mcp_skills.py`).
+- **Per-skill limits**: a skill may have at most 512 files and 16 MiB in total. A skill over either limit, with an unreadable file, or without valid frontmatter is omitted entirely and logged; no partial manifest is served.
+- **Verbatim frontmatter**: `skills/list` and `skills/get` return frontmatter exactly as written. `name` and `description` are required. The parser accepts a strict YAML subset: plain and quoted scalars, `|`/`>` block scalars, block and flow lists of scalars, and nested mappings. Anything else (anchors, flow mappings, multi-line plain scalars) omits the skill.
+- **Caching**: digests are cached per skill and recomputed only when a file's path, mtime, or size changes.
+- **SHA-256 verification**: `rio mcp` computes `sha256:<hex>` digests for every resource in `skills/list` and `skills/get`. When reading a remote skill from `/mnt/skills/<server>/<path>`, `McpClient` verifies the returned bytes against the manifest size and digest and raises an error on any mismatch (`specs/mcp_skills.py`).
 - **Capability gating**: `McpClient` only calls `skills/list` / `skills/get` when the remote server advertises `io.modelcontextprotocol/skills`, and only calls `resources/directory/read` when `directoryRead: true`.
 
 ## Serving Skills over MCP

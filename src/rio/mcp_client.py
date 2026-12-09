@@ -782,6 +782,7 @@ class McpClient:
         self.ext_ctx = ext_ctx
         self.connections: dict[str, _Connection] = {}
         self.skill_digests: dict[tuple[str, str], str] = {}
+        self.skill_sizes: dict[tuple[str, str], int] = {}
         self.closed = False
         self._lock = threading.Lock()
 
@@ -915,15 +916,18 @@ class McpClient:
             return
         with self._lock:
             for item in resources:
-                if isinstance(item, dict):
-                    uri = item.get("uri")
-                    digest = item.get("digest")
-                    if (
-                        isinstance(uri, str)
-                        and isinstance(digest, str)
-                        and digest.startswith("sha256:")
-                    ):
-                        self.skill_digests[(server_name, uri)] = digest
+                if not isinstance(item, dict):
+                    continue
+                uri, digest, size = item.get("uri"), item.get("digest"), item.get("size")
+                if (
+                    isinstance(uri, str)
+                    and isinstance(digest, str)
+                    and digest.startswith("sha256:")
+                    and type(size) is int
+                    and size >= 0
+                ):
+                    self.skill_digests[(server_name, uri)] = digest
+                    self.skill_sizes[(server_name, uri)] = size
 
     def skills(self, query: str = "") -> list[dict[str, Any]]:
         """List skills advertised by external MCP servers supporting ``ext-skills``."""
@@ -955,7 +959,8 @@ class McpClient:
             raise McpClientError(f"{server_name}: server does not support {SKILLS_EXTENSION}")
         with self._lock:
             expected = self.skill_digests.get((server_name, uri))
-        if expected is None:
+            size = self.skill_sizes.get((server_name, uri))
+        if expected is None or size is None:
             if uri.endswith("/SKILL.md"):
                 got = conn.request("skills/get", {"uri": uri})
                 if isinstance(got.get("skill"), dict):
@@ -965,8 +970,9 @@ class McpClient:
                     self._record_skill_digests(server_name, skill)
             with self._lock:
                 expected = self.skill_digests.get((server_name, uri))
-        if expected is None:
-            raise McpClientError(f"{server_name}: missing SHA-256 digest for {uri}")
+                size = self.skill_sizes.get((server_name, uri))
+        if expected is None or size is None:
+            raise McpClientError(f"{server_name}: missing SHA-256 digest or size for {uri}")
         result = conn.request("resources/read", {"uri": uri})
         contents = result.get("contents")
         if not isinstance(contents, list) or not contents or not isinstance(contents[0], dict):
@@ -983,6 +989,8 @@ class McpClient:
             text = raw.decode("utf-8", errors="replace")
         else:
             raise McpClientError(f"{server_name}: unsupported resource content for {uri}")
+        if len(raw) != size:
+            raise McpClientError(f"{server_name}: size mismatch for {uri}")
         if not verify_digest(raw, expected):
             raise McpClientError(f"{server_name}: digest mismatch for {uri}")
         return text
@@ -1002,6 +1010,7 @@ class McpClient:
             conns = list(self.connections.values())
             self.connections.clear()
             self.skill_digests.clear()
+            self.skill_sizes.clear()
         for connection in conns:
             connection.close()
 
