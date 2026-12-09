@@ -14,4 +14,4 @@ These are independent behavior models, not proofs extracted from Python.
 They do not prove process cleanup, the agent CLIs' behavior, or MCP/ACP transport details.
 Python tests cover the implementation and its failure paths.
 
-See the [CLI reference](../../docs/reference/cli.md).
+See the [CLI reference](../../docs/cli.md).

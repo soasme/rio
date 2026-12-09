@@ -40,8 +40,8 @@ ECOSYSTEM: list[tuple[str, str, bool]] = [
 ]
 TABS: list[tuple[str, str, str]] = [
     ("get-started", "Get Started", "index.html"),
-    ("manual", "Manual", "manual/cli/index.html"),
-    ("protocols", "Protocols", "protocols/codemode/index.html"),
+    ("manual", "Guides", "manual/cli/index.html"),
+    ("protocols", "Protocols", "protocols/oafs/index.html"),
     ("verification", "Verification", "verification/formal/index.html"),
 ]
 
@@ -1234,15 +1234,20 @@ def build(out_dir: Path) -> None:
         "",
     ]
     for rel in [
-        "tutorials/first-task.md",
-        "reference/cli.md",
-        "reference/agents.md",
-        "reference/configuration.md",
-        "protocols/codemode.md",
-        "protocols/mcp-extensions.md",
-        "protocols/acp.md",
-        "explanation/architecture.md",
-        "verification/formal.md",
+        "quickstart.md",
+        "oafs.md",
+        "codemode.md",
+        "extensions.md",
+        "skills.md",
+        "steering.md",
+        "sdk.md",
+        "cli.md",
+        "settings.md",
+        "agents.md",
+        "mcp.md",
+        "acp.md",
+        "architecture.md",
+        "verification.md",
     ]:
         md_path = ROOT / "docs" / rel
         if md_path.is_file():

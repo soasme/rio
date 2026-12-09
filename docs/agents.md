@@ -13,7 +13,7 @@ Rio does not bundle an LLM HTTP client or manage model credentials. Instead, it 
 
 ## The System Prompt
 
-Rio sends a minimal Plan 9-style [OAFS v1](../protocols/oafs.md) system prompt telling the model how the runtime behaves without prescribing harness-specific rules or workflows:
+Rio sends a minimal Plan 9-style [OAFS v1](oafs.md) system prompt telling the model how the runtime behaves without prescribing harness-specific rules or workflows:
 
 - Use the `python` tool from the `rio` MCP server.
 - Write code using only core Python 3 language features and builtins (no standard library imports).

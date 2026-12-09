@@ -88,7 +88,7 @@ Rio implements the Plan 9-style [Open Agent File System (OAFS v1)](oafs.md) at `
 | `/mnt/inbox/subscribe` | `"w"` / `"r+"` | Write `repr({"server": "<name>"})` (connect & listen for notifications) or `repr({"server": "<name>", "uri": "..."})` (`resources/subscribe`). |
 | `/mnt/inbox/unsubscribe` | `"w"` / `"r+"` | Write `repr({"server": "<name>", "uri": "..."})` (`resources/unsubscribe`). |
 | `/doc/` | `"r"` | Index of bundled Rio Markdown documentation (`<path>\t<Title>`). |
-| `/doc/<path>` | `"r"` | Reads a documentation page (supports subdirectory listings like `/doc/protocols/`, full paths like `/doc/protocols/extensions.md`, and unique topic shorthands like `/doc/extensions`). Strictly read-only. |
+| `/doc/<path>` | `"r"` | Reads a documentation page (supports full paths like `/doc/extensions.md` and topic shorthands like `/doc/extensions` or `/doc/oafs`). Strictly read-only. |
 | `/mnt/ext/` | `"r"` | Lists extension tools registered with `"codemode"` or `"direct"` exposure. |
 | `/mnt/ext/<tool>` | `"r"` / `"r+"` | Read schema & description, or write `repr(args)` in `"r+"` mode and `eval(f.read())` to execute. |
 | `/mnt/<namespace>/<path>` | `"r"` / `"r+"` / `"w"` | Custom virtual namespace mounted by a loaded extension via `rio.register_vfs()`. |

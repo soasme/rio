@@ -25,4 +25,4 @@ manage extensions, workspace snapshots, and live steering events.
 | [__init__.py](__init__.py) | Parse commands, resolve task text or Markdown files, launch agent CLIs, serve MCP/ACP, and manage extensions, snapshots, and steering. |
 | [status.py](status.py) | Report terminal program status through OSC 7501. |
 
-See the [CLI reference](../../../docs/reference/cli.md) for all commands and options.
+See the [CLI reference](../../../docs/cli.md) for all commands and options.

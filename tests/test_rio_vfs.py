@@ -234,16 +234,16 @@ def test_vfs_docs_progressive_disclosure_and_readonly(tmp_path: Path) -> None:
         'root = open("/").read()\n'
         'assert "/doc/" in root, root\n'
         'index = open("/doc/").read()\n'
-        'assert "protocols/extensions.md\\tExtensions API (v1)" in index, index\n'
-        'assert "protocols/codemode.md\\tSmall Python Codemode" in index, index\n'
-        'sub = open("/doc/protocols/").read()\n'
-        'assert "extensions.md\\tExtensions API (v1)" in sub, sub\n'
-        'full = open("/doc/protocols/extensions.md").read()\n'
+        'assert "extensions.md\\tExtensions API (v1)" in index, index\n'
+        'assert "codemode.md\\tSmall Python Codemode" in index, index\n'
+        'assert "oafs.md\\tOpen Agent File System (OAFS v1)" in index, index\n'
+        'assert "skills.md\\tSkills" in index, index\n'
+        'assert "sdk.md\\tPython SDK" in index, index\n'
+        'full = open("/doc/extensions.md").read()\n'
         'shorthand = open("/doc/extensions").read()\n'
-        'no_ext = open("/doc/protocols/extensions").read()\n'
-        "assert full == shorthand == no_ext\n"
+        "assert full == shorthand\n"
         'assert "ExtensionAPI" in full\n'
-        'for bad in ("/doc/../README.md", "/doc/protocols/../../pyproject.toml"):\n'
+        'for bad in ("/doc/../README.md", "/doc/../../pyproject.toml"):\n'
         "    try:\n"
         "        open(bad).read()\n"
         '        raise AssertionError("traversal should fail")\n'

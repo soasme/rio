@@ -30,7 +30,7 @@ flowchart LR
 | `rio.snapshots` | Out-of-repo bare-git workspace snapshots under `~/.rio/snapshots/` with conflict-checked rollback. |
 | `rio.inbox` | Human steering (`rio steer`, ACP `rio/steer`), peer-agent steering, and live MCP event inbox (`/mnt/inbox/`). |
 | `rio.extensions` | Stable Python Extension API (v1): typed lifecycle guards/transforms, custom `/mnt/<ns>/` VFS mounts, `codemode`/`direct` tools, dynamic MCP servers, workflow commands, and CLI flags. |
-| `rio.vfs` | Plan 9-style [OAFS v1](../protocols/oafs.md) virtual `/` filesystem (`/fs/`, `/dev/`, `/env/`, `/cmd/`, `/proc/`, `/net/`, `/srv/`, `/mnt/mcp/`, `/mnt/skills/`, `/mnt/inbox/`, `/doc/`, `/mnt/ext/`, custom mounts) and `r+` RPC. |
+| `rio.vfs` | Plan 9-style [OAFS v1](oafs.md) virtual `/` filesystem (`/fs/`, `/dev/`, `/env/`, `/cmd/`, `/proc/`, `/net/`, `/srv/`, `/mnt/mcp/`, `/mnt/skills/`, `/mnt/inbox/`, `/doc/`, `/mnt/ext/`, custom mounts) and `r+` RPC. |
 | `rio.mcp` | Serve `python`, `io.modelcontextprotocol/tasks`, and `io.modelcontextprotocol/skills` over stdio MCP. |
 | `rio.mcp_client` | Connect external stdio and Streamable HTTP MCP servers behind `/mnt/mcp/` and `/mnt/skills/`. |
 | `rio.mcp_oauth` | MCP OAuth Client Credentials (`client_secret_basic`, `client_secret_post`, `private_key_jwt`). |

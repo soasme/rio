@@ -83,4 +83,4 @@ Point your editor's ACP external agent configuration at `rio acp`:
 }
 ```
 
-See [ACP v1 (Editors)](../protocols/acp.md) for full editor configuration and per-session MCP server support.
+See [ACP v1 (Editors)](acp.md) for full editor configuration and per-session MCP server support.

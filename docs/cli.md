@@ -87,7 +87,7 @@ rio ext list [-e PATH]...
 rio ext run COMMAND [-e PATH]... [--cwd PATH] [-a AGENT] [-m MODEL] [ARGS...]
 ```
 
-See [Extensions API (v1)](../protocols/extensions.md) for the full Python API.
+See [Extensions API (v1)](extensions.md) for the full Python API.
 
 ## `rio snapshot`
 

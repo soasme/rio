@@ -103,7 +103,7 @@ Place Python extensions in `~/.rio/extensions/<name>.py` or `~/.rio/extensions/<
 }
 ```
 
-Repository directories (`<cwd>/.rio/extensions/`) are never auto-loaded. See [Extensions API (v1)](../protocols/extensions.md) for the full contract.
+Repository directories (`<cwd>/.rio/extensions/`) are never auto-loaded. See [Extensions API (v1)](extensions.md) for the full contract.
 
 ## Network Policy (`~/.rio/config.json`)
 
@@ -178,7 +178,7 @@ HTTP MCP servers can declare an `oauth` object for the `io.modelcontextprotocol/
 }
 ```
 
-When the server responds with HTTP `401`, Rio discovers RFC 9728 Protected Resource Metadata and RFC 8414 / OIDC Authorization Server Metadata, requests a token with `grant_type=client_credentials` and RFC 8707 `resource`, and retries once. See [MCP Extensions](../protocols/mcp-extensions.md) for details.
+When the server responds with HTTP `401`, Rio discovers RFC 9728 Protected Resource Metadata and RFC 8414 / OIDC Authorization Server Metadata, requests a token with `grant_type=client_credentials` and RFC 8707 `resource`, and retries once. See [MCP & Extensions](mcp.md) for details.
 
 ## ACP Per-Session Servers
 

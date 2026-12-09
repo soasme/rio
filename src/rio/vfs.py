@@ -161,7 +161,7 @@ def find_docs_root() -> Path | None:
     """Locate Rio's bundled Markdown documentation directory (repo checkout or wheel)."""
     pkg_dir = Path(__file__).resolve().parent
     repo_docs = pkg_dir.parent.parent / "docs"
-    if (repo_docs / "protocols" / "codemode.md").is_file():
+    if (repo_docs / "oafs.md").is_file():
         return repo_docs.resolve()
     bundled = pkg_dir / "_docs"
     if bundled.is_dir():

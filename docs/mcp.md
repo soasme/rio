@@ -23,7 +23,7 @@ In addition to core stdio MCP (`initialize`, `ping`, `tools/list`, `tools/call`)
 
 ## OAuth Client Credentials (`ext-auth`)
 
-**Extension ID**: `io.modelcontextprotocol/oauth-client-credentials` (`src/mnt/mcp_oauth.py`, `src/mnt/mcp_client.py`)
+**Extension ID**: `io.modelcontextprotocol/oauth-client-credentials` (`src/rio/mcp_oauth.py`, `src/rio/mcp_client.py`)
 
 Allows Streamable HTTP MCP servers to authenticate headless without browser interaction:
 
@@ -39,7 +39,7 @@ Allows Streamable HTTP MCP servers to authenticate headless without browser inte
 
 ## Tasks (`ext-tasks`)
 
-**Extension ID**: `io.modelcontextprotocol/tasks` (`src/mnt/mcp_tasks.py`, `src/mnt/mcp.py`, `src/mnt/mcp_client.py`)
+**Extension ID**: `io.modelcontextprotocol/tasks` (`src/rio/mcp_tasks.py`, `src/rio/mcp.py`, `src/rio/mcp_client.py`)
 
 Enables server-directed asynchronous task handles for long-running `tools/call` operations (2026-07-28 revision):
 
@@ -53,7 +53,7 @@ Enables server-directed asynchronous task handles for long-running `tools/call` 
 
 ## Skills (`ext-skills`)
 
-**Extension ID**: `io.modelcontextprotocol/skills` (`src/mnt/mcp_skills.py`, `src/mnt/mcp.py`, `src/mnt/mcp_client.py`)
+**Extension ID**: `io.modelcontextprotocol/skills` (`src/rio/mcp_skills.py`, `src/rio/mcp.py`, `src/rio/mcp_client.py`)
 
 Publishes local [Agent Skills](https://agentskills.io/) directories over MCP Resources (`skill://` URIs) and consumes remote MCP skill catalogs with SHA-256 verification:
 
@@ -67,7 +67,7 @@ Publishes local [Agent Skills](https://agentskills.io/) directories over MCP Res
 
 ## Live MCP Event Client & Steering Notifications
 
-`McpClient` (`src/mnt/mcp_client.py`) acts as a live MCP event client for both stdio and Streamable HTTP servers:
+`McpClient` (`src/rio/mcp_client.py`) acts as a live MCP event client for both stdio and Streamable HTTP servers:
 
 - **Stdio background reader**: each connected stdio server runs a dedicated reader thread that demultiplexes JSON-RPC responses by `id` while forwarding every server-initiated notification (messages with `"method"` and no `"id"`) immediately to `EventInbox`.
 - **Streamable HTTP SSE**: server-initiated notifications interleaved inside `text/event-stream` responses are dispatched identically.

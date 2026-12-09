@@ -48,34 +48,61 @@ MD_PAGES: list[tuple[str, str, str, str, str, str, str | None]] = [
         "Get Started",
         "get-started",
         "Install Rio, run your first Small Python codemode task, add MCP servers, and wire ACP.",
-        "tutorials/first-task.md",
+        "quickstart.md",
         None,
     ),
     (
         "manual/cli",
         "CLI Reference",
-        "Manual",
+        "Guides",
         "manual",
         "rio run, rio mcp, rio acp, rio ext, rio snapshot, rio steer, rio version.",
-        "reference/cli.md",
+        "cli.md",
+        None,
+    ),
+    (
+        "manual/settings",
+        "Settings",
+        "Guides",
+        "manual",
+        "User-owned ~/.rio/config.json, ~/.rio/mcp.json, env_policy, net_policy, hooks, snapshots, and OAuth.",
+        "settings.md",
         None,
     ),
     (
         "manual/agents",
         "Agent CLIs",
-        "Manual",
+        "Guides",
         "manual",
         "How Rio drives Claude Code, Codex, Gemini CLI, and Antigravity headless over MCP.",
-        "reference/agents.md",
+        "agents.md",
         None,
     ),
     (
-        "manual/configuration",
-        "Configuration",
-        "Manual",
+        "manual/skills",
+        "Skills",
+        "Guides",
         "manual",
-        "User-owned ~/.rio/mcp.json, /cmd env_policy, hooks, snapshots, OAuth, and ACP broker.",
-        "reference/configuration.md",
+        "Agent Skills (SKILL.md), local discovery, remote ext-skills SHA-256 verification, and /mnt/skills/.",
+        "skills.md",
+        None,
+    ),
+    (
+        "manual/steering",
+        "Steering & Event Inbox",
+        "Guides",
+        "manual",
+        "Human steering (rio steer), peer-agent coordination, live MCP notifications, and /mnt/inbox/.",
+        "steering.md",
+        None,
+    ),
+    (
+        "manual/sdk",
+        "Python SDK",
+        "Guides",
+        "manual",
+        "Embed Small Python codemode, OAFS v1, extensions, and MCP/ACP servers directly in Python.",
+        "sdk.md",
         None,
     ),
     (
@@ -83,8 +110,8 @@ MD_PAGES: list[tuple[str, str, str, str, str, str, str | None]] = [
         "Open Agent File System (OAFS v1)",
         "Protocols",
         "protocols",
-        "Plan 9-style Open Agent File System v1 specification: /dev, /env, /cmd, /proc, /net, /srv, and conformance.",
-        "protocols/oafs.md",
+        "Plan 9-style Open Agent File System v1 specification at /: /dev, /env, /cmd, /proc, /net, /srv, /mnt, /doc.",
+        "oafs.md",
         None,
     ),
     (
@@ -92,17 +119,26 @@ MD_PAGES: list[tuple[str, str, str, str, str, str, str | None]] = [
         "Small Python Codemode",
         "Protocols",
         "protocols",
-        "The python MCP tool: Small Python std=False runtime, mounts, MCP builtins, and limits.",
-        "protocols/codemode.md",
+        "The python MCP tool: Small Python std=False runtime, mounts, OAFS progressive disclosure, and limits.",
+        "codemode.md",
         None,
     ),
     (
-        "protocols/mcp-extensions",
-        "MCP Extensions",
+        "protocols/extensions",
+        "Extensions API (v1)",
         "Protocols",
         "protocols",
-        "OAuth Client Credentials (ext-auth), async Tasks (ext-tasks), and Skills (ext-skills).",
-        "protocols/mcp-extensions.md",
+        "Build custom workflows, tools, /mnt/<ns>/ VFS mounts, and hooks around Rio's bare ADE loop.",
+        "extensions.md",
+        None,
+    ),
+    (
+        "protocols/mcp",
+        "MCP & Extensions",
+        "Protocols",
+        "protocols",
+        "OAuth Client Credentials (ext-auth), async Tasks (ext-tasks), Skills (ext-skills), and live notifications.",
+        "mcp.md",
         None,
     ),
     (
@@ -111,16 +147,7 @@ MD_PAGES: list[tuple[str, str, str, str, str, str, str | None]] = [
         "Protocols",
         "protocols",
         "Run Rio from Zed, JetBrains, or any ACP v1 client over stdio JSON-RPC 2.0.",
-        "protocols/acp.md",
-        None,
-    ),
-    (
-        "protocols/extensions",
-        "Extensions API (v1)",
-        "Protocols",
-        "protocols",
-        "Build custom workflows, tools, / VFS namespaces, and hooks around Rio's bare ADE loop.",
-        "protocols/extensions.md",
+        "acp.md",
         None,
     ),
     (
@@ -129,7 +156,7 @@ MD_PAGES: list[tuple[str, str, str, str, str, str, str | None]] = [
         "Verification",
         "verification",
         "Module boundaries, data flow, run directories, and Rio's safety model.",
-        "explanation/architecture.md",
+        "architecture.md",
         None,
     ),
     (
@@ -137,8 +164,8 @@ MD_PAGES: list[tuple[str, str, str, str, str, str, str | None]] = [
         "Formal Verification",
         "Verification",
         "verification",
-        "20 Temporal Typing models checked by Tanny and 3 Lean 4 behavior models.",
-        "verification/formal.md",
+        "21 Temporal Typing models checked by Tanny and 3 Lean 4 behavior models.",
+        "verification.md",
         None,
     ),
     (
@@ -336,9 +363,11 @@ language features and builtins only.</p>
   <a href="{{ROOT}}get-started/quickstart/">Quick Start &rarr;</a> &middot;
   <a href="{{ROOT}}protocols/oafs/">OAFS v1 Spec</a> &middot;
   <a href="{{ROOT}}protocols/codemode/">Small Python Codemode</a> &middot;
-  <a href="{{ROOT}}protocols/mcp-extensions/">MCP Extensions</a> &middot;
-  <a href="{{ROOT}}protocols/acp/">ACP v1</a> &middot;
   <a href="{{ROOT}}protocols/extensions/">Extensions API</a> &middot;
+  <a href="{{ROOT}}manual/skills/">Skills</a> &middot;
+  <a href="{{ROOT}}manual/sdk/">Python SDK</a> &middot;
+  <a href="{{ROOT}}protocols/mcp/">MCP</a> &middot;
+  <a href="{{ROOT}}protocols/acp/">ACP v1</a> &middot;
   <a href="{{ROOT}}verification/formal/">Formal Verification</a>
 </p>
 
@@ -412,7 +441,7 @@ with open("/mnt/mcp/docs/search", "r+") as f:
 <h2 id="next-steps">Where to Start</h2>
 <ul>
   <li><strong>First time using Rio?</strong> Follow the <a href="{{ROOT}}get-started/quickstart/">Quick Start</a>.</li>
-  <li><strong>Wiring an editor?</strong> Read <a href="{{ROOT}}protocols/acp/">ACP v1 (Editors)</a> and <a href="{{ROOT}}manual/configuration/">Configuration</a>.</li>
+  <li><strong>Wiring an editor?</strong> Read <a href="{{ROOT}}protocols/acp/">ACP v1 (Editors)</a> and <a href="{{ROOT}}manual/settings/">Settings</a>.</li>
   <li><strong>Inspecting guarantees?</strong> Read <a href="{{ROOT}}verification/formal/">Formal Verification</a> and <a href="{{ROOT}}verification/evals/">Evaluations</a>.</li>
 </ul>
 """,
@@ -474,19 +503,22 @@ running in <a href="{SMALL_PYTHON}" target="_blank" rel="noopener">Small Python<
         },
         md["get-started/quickstart"],
         # =====================================================================
-        # SECTION 2: MANUAL
+        # SECTION 2: GUIDES
         # =====================================================================
         md["manual/cli"],
+        md["manual/settings"],
         md["manual/agents"],
-        md["manual/configuration"],
+        md["manual/skills"],
+        md["manual/steering"],
+        md["manual/sdk"],
         # =====================================================================
         # SECTION 3: PROTOCOLS
         # =====================================================================
         md["protocols/oafs"],
         md["protocols/codemode"],
-        md["protocols/mcp-extensions"],
-        md["protocols/acp"],
         md["protocols/extensions"],
+        md["protocols/mcp"],
+        md["protocols/acp"],
         # =====================================================================
         # SECTION 4: VERIFICATION
         # =====================================================================
