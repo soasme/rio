@@ -31,7 +31,7 @@ By default, `rio mcp` exposes one tool in `tools/list` (`python`). Loaded extens
 }
 ```
 
-Any unknown tool name (including `bash` or `edit`), a non-string `code`, or an out-of-range / boolean `timeout_s` returns an MCP tool error (`isError: true`) without starting a runtime. `rio mcp` also accepts `rio/steer` (JSON-RPC request returning `{"ok": true, "id": "..."}`) and `notifications/rio/steer` (JSON-RPC notification with no reply) to inject events directly into the server's inbox.
+Any unknown tool name (including `bash` or `edit`), a non-string `code`, or an out-of-range / boolean `timeout_s` returns an MCP tool error (`isError: true`) without starting a runtime. `rio mcp` also accepts the `rio/steer` request (returning `{"ok": true, "id": "..."}`) to inject events directly into the server's inbox.
 
 ## Progressive Disclosure via `open("/...")` (OAFS v1)
 

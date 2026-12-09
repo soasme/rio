@@ -28,7 +28,7 @@ flowchart LR
 | `rio.shellenv` | Filter host secrets (`*KEY*`, `*SECRET*`, `*TOKEN*`) out of `/cmd/` subprocess environments using `~/.rio/config.json`. |
 | `rio.hooks` | Run user-only `pre_cmd` / `post_cmd` / `pre_mcp` / `post_mcp` hooks from `~/.rio/config.json`. |
 | `rio.snapshots` | Out-of-repo bare-git workspace snapshots under `~/.rio/snapshots/` with conflict-checked rollback. |
-| `rio.inbox` | Human steering (`rio steer`, ACP `rio/steer`), peer-agent steering, and live MCP event inbox (`/mnt/inbox/`). |
+| `rio.inbox` | Human steering (`rio steer`, ACP `_rio/steer`), peer-agent steering, and live MCP event inbox (`/mnt/inbox/`). |
 | `rio.extensions` | Stable Python Extension API (v1): typed lifecycle guards/transforms, custom `/mnt/<ns>/` VFS mounts, `codemode`/`direct` tools, dynamic MCP servers, workflow commands, and CLI flags. |
 | `rio.vfs` | Plan 9-style [OAFS v1](oafs.md) virtual `/` filesystem (`/fs/`, `/dev/`, `/env/`, `/cmd/`, `/proc/`, `/net/`, `/srv/`, `/mnt/mcp/`, `/mnt/skills/`, `/mnt/inbox/`, `/doc/`, `/mnt/ext/`, custom mounts) and `r+` RPC. |
 | `rio.mcp` | Serve `python` and `io.modelcontextprotocol/skills` over stdio MCP. |

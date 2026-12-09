@@ -58,6 +58,9 @@ from rio.version import current_version
 
 log = logging.getLogger(__name__)
 
+# ACP reserves un-prefixed methods; custom extensions start with "_".
+STEER_METHOD = "_rio/steer"
+
 PROTOCOL_VERSION = 1
 MAX_BYTES = 16 * 1024 * 1024
 MAX_SESSIONS = 64
@@ -718,7 +721,7 @@ class Server:
         method = msg["method"]
         rid = msg.get("id")
         notification = "id" not in msg
-        if notification and method not in ("session/cancel", "rio/steer", "session/steer"):
+        if notification and method not in ("session/cancel", STEER_METHOD):
             return
         if not notification:
             with self.lock:
@@ -789,7 +792,7 @@ class Server:
             if target is not None:
                 target.cancel()
             return {}
-        if method in ("rio/steer", "session/steer"):
+        if method == STEER_METHOD:
             return self._steer_session(params)
         raise RpcError(-32601, f"Method not found: {method}.")
 

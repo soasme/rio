@@ -54,8 +54,8 @@ builtins only — zero custom globals) with `open()` accessing `cwd`, a per-call
 and virtual paths under `/` (`/fs/`, `/cmd/`, `/mnt/mcp/`, `/mnt/skills/`,
 `/mnt/inbox/`, `/doc/`, `/mnt/ext/`, and extension VFS mounts). `rio mcp` also advertises the
 `io.modelcontextprotocol/skills` (`skills/list`, `skills/get`, `resources/list`,
-`resources/read`, `resources/directory/read`) extension, plus `rio/steer` and
-`notifications/rio/steer`. It returns captured output ending in `[exit N, Ts]`,
+`resources/read`, `resources/directory/read`) extension, plus the `rio/steer`
+request. It returns captured output ending in `[exit N, Ts]`,
 `[killed after Ns timeout]`, or `[worker error, Ts]`. Output over 40,000 bytes shows
 its head and tail and the path of the full output.
 
@@ -63,7 +63,7 @@ its head and tail and the path of the full output.
 
 Serves [Agent Client Protocol v1](https://agentclientprotocol.com/) over
 newline-delimited JSON-RPC 2.0 on stdin/stdout (`initialize`, `session/new`,
-`session/prompt`, `session/cancel`, `rio/steer` / `session/steer`, streaming
+`session/prompt`, `session/cancel`, `_rio/steer`, streaming
 `session/update` with `tool_call`, `tool_call_update`, and `agent_message_chunk`).
 
 | Option | Description |

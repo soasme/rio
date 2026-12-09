@@ -5,8 +5,8 @@ Unifies three asynchronous event sources into one ordered inbox per running
 
 1. **MCP server notifications** pushed live from connected stdio / Streamable
    HTTP MCP servers (``source="mcp"``, ``kind="mcp_notification"``).
-2. **Human steering** sent via ``rio steer`` or ACP ``rio/steer`` /
-   ``session/steer`` (``source="human"``, ``kind="steer"``).
+2. **Human steering** sent via ``rio steer`` or ACP ``_rio/steer``
+   (``source="human"``, ``kind="steer"``).
 3. **Peer agent steering** sent from another agent via ``/mnt/inbox`` or
    ``rio steer --source agent`` (``source="agent"``, ``kind="steer"``).
 

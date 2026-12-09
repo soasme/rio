@@ -7,7 +7,7 @@ Rio routes human steering, peer-agent messages, ACP editor steering, and live ex
 | Source | How events arrive |
 | --- | --- |
 | Human CLI | `rio steer "Focus on parser tests"` (targets the active run for `cwd`, or `--run <id>`) |
-| ACP editor | `rio/steer` or `session/steer` JSON-RPC request/notification over `rio acp` |
+| ACP editor | `_rio/steer` JSON-RPC request or notification over `rio acp` |
 | Peer agent | Writing a dict payload to `/mnt/inbox` from another active Rio run |
 | External MCP server | Live stdio or Streamable HTTP SSE notifications (`notifications/message`, `notifications/resources/updated`, `notifications/tools/list_changed`, `notifications/progress`, `notifications/rio/steer`) |
 | Extensions | `ctx.steer(body, sender=..., priority=...)` inside any extension handler |

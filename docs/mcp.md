@@ -81,4 +81,4 @@ Publishes local [Agent Skills](https://agentskills.io/) directories over MCP Res
   - `notifications/message` -> `source="mcp"`, `kind="mcp_notification"` (`priority="high"` for `warning`/`error`/`critical`).
   - `notifications/resources/updated`, `notifications/tools/list_changed`, `notifications/progress`, and custom `notifications/*` -> `source="mcp"`, `kind="mcp_notification"`.
   - `notifications/rio/steer` -> `source="agent"`, `kind="steer"` (using `params.body` or `params.message`).
-- **Inbound steering on `rio mcp`**: `rio mcp` also accepts `notifications/rio/steer` (notification, no JSON-RPC reply) and `rio/steer` (request returning `{"ok": true, "id": "..."}`) directly on stdin.
+- **Inbound steering on `rio mcp`**: `rio mcp` also accepts the request `rio/steer` (returning `{"ok": true, "id": "..."}`) directly on stdin.
