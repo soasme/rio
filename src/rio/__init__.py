@@ -1,11 +1,11 @@
 """Rio: run agent CLIs headless with Small Python codemode over MCP and ACP.
 
 - ``rio.tools`` runs the Small Python codemode tool.
-- ``rio.cmd`` runs asynchronous ``/cmd/<id>`` command jobs and Plan 9 ``/proc/``.
+- ``rio.cmd`` runs host commands behind ``/cmd/`` (Inferno ``cmd(3)``).
 - ``rio.shellenv`` filters environment variables passed to ``/cmd/`` and ``/env/``.
 - ``rio.hooks`` installs user-configured shell hooks as the ``shell_hooks`` extension.
 - ``rio.snapshots`` stores git-safe out-of-repo workspace snapshots with conflict-checked rollback.
-- ``rio.inbox`` implements steering and live MCP events (``/mnt/inbox/``, ``rio steer``).
+- ``rio.inbox`` implements steering and live MCP events (``/mnt/inbox``, ``rio steer``).
 - ``rio.extensions`` provides Rio's stable Extension API (v1) for workflows, tools, VFS, and hooks.
 - ``rio.vfs`` implements the Plan 9-style Open Agent File System (OAFS v1) at ``/``.
 - ``rio.mcp`` serves codemode and MCP Skills over stdio MCP.

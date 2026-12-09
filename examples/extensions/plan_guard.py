@@ -31,7 +31,7 @@ def setup(rio: ExtensionAPI) -> None:
     def add_plan_guidance(ev: BeforeRunEvent, ctx: ExtensionContext) -> BeforeRunResult:
         if ev.iteration == 0:
             return BeforeRunResult(
-                append_system="Inspect the repository via /fs/ before editing files."
+                append_system="List the repository with open('.').read() before editing files."
             )
         return BeforeRunResult()
 

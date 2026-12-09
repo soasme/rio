@@ -3,7 +3,7 @@
 A fresh Small Python runtime starts with `std=False`, mounts `cwd` and a
 per-call `/tmp` scratch directory before executing code, advances until exit,
 timeout, cancellation, or worker error, and always closes the worker and deletes `/tmp`.
-Blocking OAFS reads (`/cmd/<id>/wait`, `/proc/<pid>/wait`, `/mnt/inbox/wait`, `/net`
+Blocking OAFS reads (`/cmd/n/wait`, `/mnt/inbox`, `/net`
 `listen`/`data`) share the call's deadline, so a blocked read never outlives `timeout_s`.
 
 Expected:
