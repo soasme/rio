@@ -76,7 +76,6 @@ Publishes local [Agent Skills](https://agentskills.io/) directories over MCP Res
 
 - **Stdio background reader**: each connected stdio server runs a dedicated reader thread that demultiplexes JSON-RPC responses by `id` while forwarding every server-initiated notification (messages with `"method"` and no `"id"`) immediately to `EventInbox`.
 - **Streamable HTTP SSE**: server-initiated notifications interleaved inside `text/event-stream` responses are dispatched identically.
-- **Subscriptions**: `McpClient.listen(server)`, `subscribe(server, uri)` (`resources/subscribe`), and `unsubscribe(server, uri)` (`resources/unsubscribe`) are exposed to Small Python via `/mnt/inbox/subscribe` and `/mnt/inbox/unsubscribe`.
 - **Notification mapping**:
   - `notifications/message` -> `source="mcp"`, `kind="mcp_notification"` (`priority="high"` for `warning`/`error`/`critical`).
   - `notifications/resources/updated`, `notifications/tools/list_changed`, `notifications/progress`, and custom `notifications/*` -> `source="mcp"`, `kind="mcp_notification"`.

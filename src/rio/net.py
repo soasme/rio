@@ -1,9 +1,9 @@
 """Plan 9 ``ip(3)`` / ``ndb(8)`` networking behind ``/net/`` for Small Python's ``open()``.
 
-Exposes file-based TCP, UDP, and TLS connections plus connection-server (``cs``)
+Exposes file-based TCP and UDP connections plus connection-server (``cs``)
 and DNS (``dns``) resolution:
 
-- ``/net/`` — index of protocols (``tcp/``, ``udp/``, ``tls/``) and ``cs`` / ``dns``
+- ``/net/`` — index of protocols (``tcp/``, ``udp/``) and ``cs`` / ``dns``
 - ``/net/cs`` (``r+``) — translate Plan 9 dial string ``[proto!]host!port``
 - ``/net/dns`` (``r+``) — resolve hostname to IP addresses
 - ``/net/<proto>/clone`` (``r`` / ``r+``) — allocate a connection id (optionally
@@ -23,7 +23,6 @@ import fnmatch
 import ipaddress
 import select
 import socket
-import ssl
 import threading
 from collections.abc import Mapping, Sequence
 from contextlib import suppress
@@ -33,7 +32,7 @@ from typing import Any, Literal, get_args
 
 from rio._util import load_user_config
 
-NetProto = Literal["tcp", "udp", "tls"]
+NetProto = Literal["tcp", "udp"]
 NetState = Literal["Closed", "Allocated", "Announced", "Established"]
 
 NET_PROTOS: tuple[NetProto, ...] = get_args(NetProto)
@@ -133,8 +132,6 @@ def parse_proto(raw: str) -> NetProto | None:
         return "tcp"
     if low == "udp":
         return "udp"
-    if low == "tls":
-        return "tls"
     return None
 
 
@@ -406,11 +403,7 @@ class NetManager:
             raw_sock.settimeout(timeout_s)
             try:
                 raw_sock.connect(sockaddr)
-                if proto == "tls":
-                    ctx = ssl.create_default_context()
-                    connected = ctx.wrap_socket(raw_sock, server_hostname=host)
-                else:
-                    connected = raw_sock
+                connected = raw_sock
                 break
             except OSError as exc:
                 raw_sock.close()
@@ -428,8 +421,6 @@ class NetManager:
             conn.info.remote = _fmt_sockaddr(connected.getpeername())
 
     def _ctl_announce(self, proto: NetProto, conn: _NetConn, addr_raw: str) -> None:
-        if proto == "tls":
-            raise ValueError("announce is supported only for tcp and udp")
         host, port = parse_addr(addr_raw, allow_zero_port=True)
         if host == "*":
             host = "127.0.0.1"
@@ -530,7 +521,7 @@ class NetManager:
                     conn.info.remote = _fmt_sockaddr(peer)
             return data.decode("utf-8", errors="replace")
         if state != "Established":
-            raise OSError(f"TCP/TLS connection {conn_id} is not established (state: {state})")
+            raise OSError(f"TCP connection {conn_id} is not established (state: {state})")
         sock.settimeout(wait_s)
         first = sock.recv(min(65536, MAX_NET_READ_BYTES))
         if not first:
@@ -538,8 +529,7 @@ class NetManager:
         chunks = [first]
         total = len(first)
         while total < MAX_NET_READ_BYTES:
-            has_pending = isinstance(sock, ssl.SSLSocket) and sock.pending() > 0
-            if not has_pending and not select.select([sock], [], [], 0.02)[0]:
+            if not select.select([sock], [], [], 0.02)[0]:
                 break
             sock.settimeout(0.05)
             try:

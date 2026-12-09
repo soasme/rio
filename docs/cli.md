@@ -3,7 +3,6 @@
 ```text
 rio run [-a AGENT] [-m MODEL] [-t LEVEL] [--cwd PATH] [--snapshot] [-e EXT]... TASK...
 rio mcp [--cwd PATH] [--out PATH] [--mcp-socket PATH] [-e EXT]...
-rio 9p [--cwd PATH] [--socket PATH]
 rio acp [-a AGENT] [-m MODEL] [-t LEVEL] [-e EXT]...
 rio ext {list,run} ...
 rio snapshot {create,list,restore} ...
@@ -52,24 +51,12 @@ Serves the `python` codemode tool over stdio MCP until stdin closes.
 `python` takes `code` and an optional `timeout_s` (1 to 86400, default 120). Code runs
 in a fresh Small Python runtime (`std=False`, core Python 3 language features and
 builtins only — zero custom globals) with `open()` accessing `cwd`, a per-call `/tmp`,
-and virtual paths under `/` (`/fs/`, `/cmd/`, `/mnt/mcp/`, `/mnt/skills/`,
-`/mnt/inbox/`, `/doc/`, `/mnt/ext/`, and extension VFS mounts). `rio mcp` also advertises the
+and the [OAFS](oafs.md) tree under `/` (`/dev/`, `/env/`, `/cmd/`, `/net/`, `/mnt/`). `rio mcp` also advertises the
 `io.modelcontextprotocol/skills` (`skills/list`, `skills/get`, `resources/list`,
 `resources/read`, `resources/directory/read`) extension, plus the `rio/steer`
 request. It returns captured output ending in `[exit N, Ts]`,
 `[killed after Ns timeout]`, or `[worker error, Ts]`. Output over 40,000 bytes shows
 its head and tail and the path of the full output.
-
-## `rio 9p`
-
-Serves the OAFS tree over 9P2000 on a Unix domain socket until SIGTERM, SIGHUP, or
-Ctrl-C, then kills remaining `/cmd` jobs. Prints the socket path on stdout.
-See [Serving OAFS over 9P](oafs.md#serving-oafs-over-9p).
-
-| Option | Description |
-| --- | --- |
-| `--cwd PATH` | Working directory served at `/fs/`; defaults to the current directory. |
-| `--socket PATH` | Socket path; defaults to `~/.rio/runs/RUN_ID/9p.sock`. A missing directory is created `0700`; an existing one must be `0700` or Rio refuses to start. The socket is `0600`. |
 
 ## `rio acp`
 
@@ -119,10 +106,9 @@ rio snapshot restore SNAPSHOT_ID [--cwd PATH] [--force]
 
 ## `rio steer`
 
-Sends human or peer-agent steering messages to a running Rio agent's inbox
+Sends human steering messages to a running Rio agent's inbox
 (the `~/.rio/runs/<run_id>/inbox/` Maildir). The running agent receives the message automatically
-on its next `python` tool result and can also inspect, wait on, or acknowledge it via
-`/mnt/inbox/`.
+on its next `python` tool result, or by reading `/mnt/inbox`.
 
 ```text
 rio steer --list

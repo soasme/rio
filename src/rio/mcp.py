@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import sys
 import threading
-import time
 import uuid
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
@@ -15,7 +14,7 @@ from pathlib import Path
 from typing import Any, TextIO
 
 from rio import tools
-from rio._util import CallScope, ensure_private_dir
+from rio._util import ensure_private_dir
 from rio.cmd import CmdManager
 from rio.extensions.runtime import ExtensionRuntime
 from rio.extensions.types import (
@@ -42,23 +41,6 @@ from rio.vfs import RioVfs
 
 PROTOCOL_VERSION = "2025-06-18"
 SUPPORTED_PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
-# The OAFS tree as read-only MCP resources: oafs:///srv/oafs, oafs:///cmd/, ...
-OAFS_URI_PREFIX = "oafs:///"
-OAFS_READ_TIMEOUT_S = 30
-OAFS_ROOT_RESOURCE: dict[str, Any] = {
-    "uri": OAFS_URI_PREFIX,
-    "name": "oafs",
-    "title": "Open Agent File System root",
-    "description": "Read-only view of the OAFS tree that the python tool reaches via open('/').",
-    "mimeType": "text/plain",
-}
-OAFS_RESOURCE_TEMPLATE: dict[str, Any] = {
-    "uriTemplate": "oafs:///{+path}",
-    "name": "oafs-path",
-    "title": "OAFS path",
-    "description": "Read any OAFS path, e.g. oafs:///srv/oafs, oafs:///cmd/, oafs:///doc/oafs.",
-    "mimeType": "text/plain",
-}
 
 
 def _python_title(args: Any, limit: int = 60) -> str:
@@ -227,15 +209,11 @@ class Server:
                 return _error(rid, -32602, f"Unknown skill: {uri}")
             result = skill
         elif method == "resources/list":
-            result = {"resources": [OAFS_ROOT_RESOURCE, *self.skills.list_resources()]}
-        elif method == "resources/templates/list":
-            result = {"resourceTemplates": [OAFS_RESOURCE_TEMPLATE]}
+            result = {"resources": self.skills.list_resources()}
         elif method == "resources/read":
             uri = _require_str(params, "uri")
             if uri is None:
                 return _error(rid, -32602, "uri must be a nonempty string")
-            if uri.startswith(OAFS_URI_PREFIX):
-                return self._read_oafs(rid, uri)
             resource = self.skills.read_resource(uri)
             if resource is None:
                 return _error(rid, -32602, f"Unknown resource: {uri}")
@@ -256,22 +234,6 @@ class Server:
         else:
             return _error(rid, -32601, f"Method not found: {method}")
         return {"jsonrpc": "2.0", "id": rid, "result": result}
-
-    def _read_oafs(self, rid: Any, uri: str) -> dict[str, Any]:
-        """Serve ``resources/read`` for ``oafs:///<path>`` from the same tree codemode sees."""
-        path = "/" + uri.removeprefix(OAFS_URI_PREFIX)
-        scope = CallScope(time.monotonic() + OAFS_READ_TIMEOUT_S)
-        try:
-            text = self.vfs.read(path, scope)
-        except FileNotFoundError as exc:
-            return _error(rid, -32002, f"Resource not found: {uri} ({exc})")
-        except (PermissionError, ValueError, NotADirectoryError) as exc:
-            return _error(rid, -32602, str(exc))
-        except OSError as exc:
-            return _error(rid, -32603, str(exc))
-        mime = "application/json" if path == "/srv/oafs" else "text/plain"
-        content = {"uri": uri, "mimeType": mime, "text": text}
-        return {"jsonrpc": "2.0", "id": rid, "result": {"contents": [content]}}
 
     def _filter_inbox_events(self, events: list[EventRecord]) -> list[EventRecord]:
         if self.extensions is None or self.ext_ctx is None:

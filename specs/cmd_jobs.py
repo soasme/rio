@@ -1,9 +1,8 @@
-"""Async command jobs & Plan 9 proc(3) lifecycle (`rio.cmd.CmdManager`, `/cmd/`, `/proc/`).
+"""Inferno cmd(3) command lifecycle (`rio.cmd.CmdManager`, `/cmd/`).
 
-Models submitting a command request to `/cmd`, pausing/resuming via
-`/proc/<pid>/ctl` (`stop` / `start`), and running until exit, timeout kill,
-cancellation (`kill`/`killgrp`), or server shutdown. Proves no orphan process
-groups survive terminal states or close, and even stopped processes terminate.
+Models `exec` written to `/cmd/n/ctl` running until exit, timeout kill, a `kill`
+ctl message, or server shutdown. Proves no orphan process groups survive a
+terminal state or close, and every running command terminates.
 
 Expected:
     cmd_jobs_model: PASS
@@ -31,8 +30,8 @@ from temporal_typing import (
     weak_fairness,
 )
 
-Phase = Literal["none", "running", "stopped", "exited", "killed", "cancelled"]
-ACTIVE_PHASES = ("running", "stopped")
+Phase = Literal["none", "running", "exited", "killed", "cancelled"]
+ACTIVE_PHASES = ("running",)
 
 
 @spec(
@@ -68,31 +67,13 @@ class CmdJobSpec(Protocol):
     cancel_requested: State[bool]
     server_closed: State[bool]
 
-    def submit(
+    def exec(
         self,
     ) -> Annotated[
         None,
         Requires(lambda s: s.phase == "none" and not s.server_closed),
         Action(lambda s: prime(s.phase) == "running" and prime(s.group_alive) is True),
         Modifies("phase", "group_alive"),
-    ]: ...
-
-    def stop_proc(
-        self,
-    ) -> Annotated[
-        None,
-        Requires(lambda s: s.phase == "running" and not s.cancel_requested),
-        Action(lambda s: prime(s.phase) == "stopped"),
-        Modifies("phase"),
-    ]: ...
-
-    def start_proc(
-        self,
-    ) -> Annotated[
-        None,
-        Requires(lambda s: s.phase == "stopped" and not s.cancel_requested),
-        Action(lambda s: prime(s.phase) == "running"),
-        Modifies("phase"),
     ]: ...
 
     def tick(

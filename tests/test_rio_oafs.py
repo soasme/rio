@@ -1,8 +1,7 @@
-"""Open Agent File System (OAFS v1) conformance tests (pure Plan 9 root `/`)."""
+"""Open Agent File System conformance tests (Plan 9-aligned root `/`)."""
 
 from __future__ import annotations
 
-import json
 import sys
 from pathlib import Path
 
@@ -19,80 +18,67 @@ from rio.extensions import (
 from rio.inbox import EventInbox
 from rio.mcp_client import McpClient, McpServerConfig
 from rio.shellenv import EnvPolicy
-from rio.vfs import OAFS_ROOTS, OAFS_VERSION, RioVfs
+from rio.vfs import OAFS_ROOTS, RioVfs
 
 
-def test_oafs_root_index_and_manifest(tmp_path: Path) -> None:
+def test_oafs_root_and_mnt_list_names_only(tmp_path: Path) -> None:
     out = tools.run_code(
-        'root = open("/").read()\n'
-        'assert "OAFS v1" in root\n'
-        'assert "/rio" not in root\n'
-        'for ns in ("fs", "dev", "env", "cmd", "proc", "net", "srv", "mnt", "doc"):\n'
-        '    assert f"/{ns}/" in root, ns\n'
-        'mnt = open("/mnt/").read()\n'
-        'for sub in ("mcp", "skills", "inbox"):\n'
-        '    assert f"/mnt/{sub}/" in mnt, sub\n'
-        'raw = open("/srv/oafs").read()\n'
-        "print(raw.strip())\n",
+        'assert open("/").read() == "dev/\\nenv/\\ncmd/\\nnet/\\nmnt/\\ntmp/\\n"\n'
+        'assert open("/mnt/").read() == "mcp/\\nskills/\\ninbox\\n"\n'
+        'assert open("/net/").read() == "cs\\ndns\\ntcp/\\nudp/\\n"\n'
+        'for gone in ("/fs/", "/proc/", "/srv/oafs", "/doc/oafs", "/net/tls/clone"):\n'
+        "    try:\n"
+        "        open(gone).read()\n"
+        '        raise AssertionError("expected missing: " + gone)\n'
+        "    except (FileNotFoundError, PermissionError):\n"
+        "        pass\n"
+        'print("ROOT_OK")\n',
         5,
         tmp_path,
         tmp_path / "o.txt",
     )
-    assert "[exit 0," in out
-    body = out.rsplit("\n[exit 0,", 1)[0]
-    manifest = json.loads(body)
-    assert manifest["protocol"] == "oafs"
-    assert manifest["version"] == OAFS_VERSION == 1
-    assert manifest["implementation"]["name"] == "rio"
-    assert manifest["root"] == "/"
-    assert "core" in manifest["profiles"]
-    assert "net" in manifest["profiles"]
-    assert manifest["namespaces"] == list(OAFS_ROOTS)
-    assert {"mcp", "skills", "inbox"}.issubset(set(manifest["mounts"]))
-    assert manifest["limits"]["max_output_bytes"] > 0
-    assert manifest["limits"]["max_net_conns"] > 0
+    assert out.startswith("ROOT_OK\n[exit 0, "), out
+    assert OAFS_ROOTS == ("dev", "env", "cmd", "net", "mnt")
 
 
 def test_oafs_dev_devices_and_permissions(tmp_path: Path) -> None:
-    proj = tmp_path / "proj"
-    proj.mkdir()
     out = tools.run_code(
         'devs = open("/dev/").read().splitlines()\n'
-        'assert devs == ["null", "osversion", "pid", "random", "sysname", "time", "user", "wd"]\n'
+        'assert devs == ["null", "pid", "random", "sysname", "time", "user"], devs\n'
         'assert open("/dev/null").read() == ""\n'
         'with open("/dev/null", "w") as f:\n'
         '    f.write("discarded")\n'
         'with open("/dev/null", "r+") as f:\n'
         '    f.write("discarded")\n'
         '    assert f.read() == ""\n'
-        'tparts = open("/dev/time").read().strip().split()\n'
-        'assert len(tparts) == 4 and tparts[0].isdigit() and tparts[3].endswith("Z")\n'
+        'tparts = open("/dev/time").read().split()\n'
+        "assert len(tparts) == 4 and all(p.isdigit() for p in tparts)\n"
+        'assert tparts[3] == "1000000000"\n'
         'r1 = open("/dev/random").read().strip()\n'
         'r2 = open("/dev/random").read().strip()\n'
         "assert len(r1) == 64 and len(r2) == 64 and r1 != r2\n"
         'assert open("/dev/pid").read().strip().isdigit()\n'
         'assert len(open("/dev/user").read().strip()) > 0\n'
-        'assert len(open("/dev/sysname").read().strip().split()) == 2\n'
-        'assert open("/dev/osversion").read().startswith("OAFS/1 rio/")\n'
-        'wd = open("/dev/wd").read().strip()\n'
-        'print("WD=" + wd)\n'
-        'for ro in ("time", "random", "pid", "user", "sysname", "wd", "osversion"):\n'
+        'assert open("/dev/sysname").read().endswith("\\n")\n'
+        'for ro in ("time", "random", "pid", "user", "sysname"):\n'
         "    try:\n"
         '        with open("/dev/" + ro, "w") as f:\n'
         '            f.write("x")\n'
         '        raise AssertionError("expected PermissionError for " + ro)\n'
-        "    except PermissionError:\n"
+        "    except PermissionError as e:\n"
+        '        assert str(e) == "Permission denied: /dev/" + ro, str(e)\n'
+        'for gone in ("nope", "wd", "osversion"):\n'
+        "    try:\n"
+        '        open("/dev/" + gone).read()\n'
+        '        raise AssertionError("expected FileNotFoundError")\n'
+        "    except FileNotFoundError:\n"
         "        pass\n"
-        "try:\n"
-        '    open("/dev/nope").read()\n'
-        '    raise AssertionError("expected FileNotFoundError")\n'
-        "except FileNotFoundError:\n"
-        "    pass\n",
+        'print("DEV_OK")\n',
         5,
-        proj,
+        tmp_path,
         tmp_path / "o.txt",
     )
-    assert f"WD={proj.resolve()}\n[exit 0," in out
+    assert out.startswith("DEV_OK\n[exit 0,"), out
 
 
 def test_oafs_env_is_readonly_and_scrubbed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -128,7 +114,7 @@ def test_oafs_env_is_readonly_and_scrubbed(tmp_path: Path, monkeypatch: pytest.M
     assert out.startswith("ENV_OK\n[exit 0, ")
 
 
-def test_oafs_srv_registry_maps_all_active_services(tmp_path: Path) -> None:
+def test_oafs_mnt_lists_extension_mounts(tmp_path: Path) -> None:
     ext_file = tmp_path / "myext.py"
     ext_file.write_text(
         "from rio.extensions import ToolDefinition\n"
@@ -164,54 +150,35 @@ def test_oafs_srv_registry_maps_all_active_services(tmp_path: Path) -> None:
         ext_ctx=ext_ctx,
     )
     try:
-        assert vfs.read("/srv/") == "oafs\n"
+        assert vfs.read("/mnt/") == "mcp/\nskills/\ninbox\next/\nmemo/\n"
+        assert vfs.read("/mnt/mcp/") == "docs/\n"
+        assert vfs.read("/mnt/ext/") == "ping\n"
+        assert vfs.read("/mnt/memo/x") == "hi\n"
+        with pytest.raises(PermissionError, match="Permission denied: /mnt/inbox"):
+            vfs.exec_write("/mnt/inbox", "hello")
         with pytest.raises(FileNotFoundError):
-            vfs.read("/srv/mcp/docs")
-        assert "run-1" in vfs.read("/mnt/inbox/peers")
-        manifest = json.loads(vfs.read("/srv/oafs"))
-        assert "ext" in manifest["mounts"]
-        assert "memo" in manifest["mounts"]
-        assert "/mnt/ext/" in vfs.read("/mnt/")
-        assert "/mnt/memo/" in vfs.read("/mnt/")
-        with pytest.raises(PermissionError):
-            vfs.exec_write("/srv/oafs", "{}")
-        with pytest.raises(FileNotFoundError):
-            vfs.read("/srv/missing")
+            vfs.read("/srv/")
     finally:
         inbox.close()
         cmd_mgr.close()
         client.close()
 
 
-def test_oafs_spec_readable_via_doc_mount(tmp_path: Path) -> None:
-    out = tools.run_code(
-        'spec = open("/doc/oafs").read()\n'
-        'assert "# Open Agent File System (OAFS v1)" in spec\n'
-        'assert "Conformance Checklist" in spec\n'
-        'assert "/rio/" not in spec\n'
-        'print("SPEC_LEN=" + str(len(spec)))\n',
-        5,
-        tmp_path,
-        tmp_path / "o.txt",
-    )
-    assert out.startswith("SPEC_LEN=")
-    assert "[exit 0," in out
-
-
 def test_oafs_reserved_namespaces_protected() -> None:
     rt = ExtensionRuntime()
     api = ExtensionAPI(rt, "probe")
-    for ns in ("dev", "env", "srv", "mnt", "doc"):
+    for ns in ("dev", "env", "cmd", "net", "mnt"):
         assert ns in RESERVED_VFS_NAMESPACES
         with pytest.raises(Exception, match="reserved"):
             api.register_vfs(ns, description="bad", read=lambda rest, sl, ctx: "")
 
 
-def test_oafs_system_prompt_is_lean_plan9(tmp_path: Path) -> None:
+def test_oafs_system_prompt_is_short_and_points_at_tool(tmp_path: Path) -> None:
     run = agents.Run(task="solve it", cwd=tmp_path, home=tmp_path / "h")
     prompt = run.system
-    assert "Plan 9" in prompt
-    assert "OAFS" in prompt
-    assert 'open("/").read()' in prompt
+    assert str(tmp_path) in prompt
+    assert "python" in prompt
     assert "/rio" not in prompt
-    assert len(agents.PROMPT) < 550
+    assert len(agents.PROMPT) < 400
+    assert "Plan 9" in tools.PYTHON["description"]
+    assert "Reading a directory lists it" in tools.PYTHON["description"]

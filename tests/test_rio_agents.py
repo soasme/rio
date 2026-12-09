@@ -55,19 +55,17 @@ def test_server_forwards_session_mcp_socket(tmp_path: Path) -> None:
     assert r.server_env == {"RIO_MCP_SOCKET_TOKEN": "tok"}
 
 
-def test_prompt_is_lean_and_specifies_core_python_builtins(tmp_path: Path) -> None:
+def test_prompt_is_lean_and_defers_to_python_tool(tmp_path: Path) -> None:
     system = run(tmp_path).system
-    assert "core Python 3 language features and builtins" in system
     assert str(tmp_path / "project") in system
-    assert 'open("/").read()' in system
+    assert "Your tool is python" in system
     assert "reply without calling a tool" in system
-    assert "Configured MCP servers" not in system
+    assert "MCP servers" not in system
 
 
 def test_prompt_lists_configured_mcp_servers(tmp_path: Path) -> None:
     system = run(tmp_path, mcp_servers=["docs", "fs"]).system
-    assert "/mnt/mcp/" in system
-    assert "docs, fs" in system
+    assert "MCP servers: /mnt/mcp/{docs,fs}/." in system
 
 
 def test_claude_uses_only_rio_python(tmp_path: Path) -> None:

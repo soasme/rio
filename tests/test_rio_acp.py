@@ -284,10 +284,10 @@ def test_mcp_server_emits_tool_call_and_cmd_events(tmp_path: Path) -> None:
                     "name": "python",
                     "arguments": {
                         "code": (
-                            'with open("/cmd", "r+") as f:\n'
-                            '    f.write("echo hello-cmd")\n'
-                            "    job = f.read().strip()\n"
-                            'print(open(job + "/wait").read().strip())\n'
+                            'with open("/cmd/clone", "r+") as f:\n'
+                            '    f.write("exec echo hello-cmd")\n'
+                            "    n = f.read().strip()\n"
+                            'print(open("/cmd/" + n + "/wait").read().strip())\n'
                         )
                     },
                 },
@@ -470,10 +470,10 @@ def test_official_acp_sdk_conformance_tool_updates_path_fallback_and_cancel(
         "    return json.loads(proc.stdout.readline())\n"
         "rpc({'jsonrpc': '2.0', 'id': 1, 'method': 'initialize', 'params': {}})\n"
         "code = (\n"
-        '    \'with open("/cmd", "r+") as f:\\n\'\n'
-        "    '    f.write(\"echo sdk-cmd-ok\")\\n'\n"
-        "    '    job = f.read().strip()\\n'\n"
-        '    \'print("py:", 2 + 2, open(job + "/wait").read().strip())\\n\'\n'
+        '    \'with open("/cmd/clone", "r+") as f:\\n\'\n'
+        "    '    f.write(\"exec echo sdk-cmd-ok\")\\n'\n"
+        "    '    n = f.read().strip()\\n'\n"
+        '    \'print("py:", 2 + 2, open("/cmd/" + n + "/data").read().strip())\\n\'\n'
         ")\n"
         "res = rpc({'jsonrpc': '2.0', 'id': 2, 'method': 'tools/call',\n"
         "           'params': {'name': 'python', 'arguments': {'code': code}}})\n"

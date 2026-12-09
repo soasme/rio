@@ -33,7 +33,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal, get_args
 
-from rio._util import _O_NOFOLLOW, ensure_private_dir, load_user_config, write_private_bytes
+from rio._util import _O_NOFOLLOW, ensure_private_dir, write_private_bytes
 
 PROTOCOL_VERSION = 1
 RUN_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
@@ -125,23 +125,6 @@ class EventRecord:
     priority: EventPriority = "normal"
     data: dict[str, Any] = field(default_factory=dict)
     delivered: bool = False
-    acked: bool = False
-
-    def status_label(self) -> str:
-        if self.acked:
-            return "acked"
-        if self.delivered:
-            return "delivered"
-        return "unread"
-
-    def summary_line(self, limit: int = 160) -> str:
-        one_line = " ".join(self.body.splitlines()).strip()
-        if len(one_line) > limit:
-            one_line = one_line[: limit - 3] + "..."
-        return (
-            f"#{self.id} [{self.kind}/{self.priority} from {self.sender}]"
-            f" ({self.status_label()}): {one_line}"
-        )
 
 
 @dataclass
@@ -227,7 +210,7 @@ def _maildir(run_dir: Path) -> Path:
     return root
 
 
-def _parse_message(raw: bytes, name: str, *, delivered: bool, acked: bool) -> EventRecord | None:
+def _parse_message(raw: bytes, name: str, *, delivered: bool) -> EventRecord | None:
     try:
         obj = json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, ValueError):
@@ -256,11 +239,10 @@ def _parse_message(raw: bytes, name: str, *, delivered: bool, acked: bool) -> Ev
         body=body.strip()[:MAX_EVENT_BODY_CHARS],
         data=raw_data if isinstance(raw_data, dict) else {},
         delivered=delivered,
-        acked=acked,
     )
 
 
-def _read_message(path: Path, *, delivered: bool, acked: bool) -> EventRecord | None:
+def _read_message(path: Path, *, delivered: bool) -> EventRecord | None:
     """Read one message file without following symlinks; ``None`` if missing or invalid."""
     try:
         fd = os.open(path, os.O_RDONLY | _O_NOFOLLOW)
@@ -270,7 +252,7 @@ def _read_message(path: Path, *, delivered: bool, acked: bool) -> EventRecord | 
         raw = handle.read(MAX_EVENT_BYTES + 1)
     if len(raw) > MAX_EVENT_BYTES:
         return None
-    return _parse_message(raw, path.name, delivered=delivered, acked=acked)
+    return _parse_message(raw, path.name, delivered=delivered)
 
 
 def deliver_event(
@@ -315,7 +297,7 @@ def deliver_event(
     except BaseException:
         tmp.unlink(missing_ok=True)
         raise
-    record = _parse_message(raw, name, delivered=False, acked=False)
+    record = _parse_message(raw, name, delivered=False)
     assert record is not None
     return record
 
@@ -419,7 +401,6 @@ def format_piggyback(events: list[EventRecord]) -> str:
         lines.append(
             f"- #{event.id} [{event.source}/{event.kind}/{event.priority} from {sender}]: {text}"
         )
-    lines.append('(inspect via open("/mnt/inbox/").read(); ack via /mnt/inbox/<id>/ack)')
     return "\n".join(lines)
 
 
@@ -479,26 +460,7 @@ class EventInbox:
         return entries[-MAX_INBOX_EVENTS:]
 
     def _load(self, sub: str, name: str) -> EventRecord | None:
-        flags = name.split(":2,", 1)[1] if sub == "cur" and ":2," in name else ""
-        return _read_message(self.maildir / sub / name, delivered=sub == "cur", acked="S" in flags)
-
-    def _find(self, event_id: str) -> tuple[str, str]:
-        for sub, name in self._entries():
-            if _event_id(name) == event_id:
-                return sub, name
-        raise FileNotFoundError(f"Unknown inbox event: /mnt/inbox/{event_id}")
-
-    def _mark_seen(self, sub: str, name: str) -> bool:
-        """Set the ``S`` flag; return False if already set or the file moved meanwhile."""
-        base, _, info = name.partition(":2,")
-        if "S" in info:
-            return False
-        flags = "".join(sorted({*info, "S"}))
-        try:
-            os.rename(self.maildir / sub / name, self.maildir / "cur" / f"{base}:2,{flags}")
-        except FileNotFoundError:
-            return False
-        return True
+        return _read_message(self.maildir / sub / name, delivered=sub == "cur")
 
     def push(
         self,
@@ -597,29 +559,6 @@ class EventInbox:
             fresh.append(record)
         return fresh
 
-    def list_events(self, *, unacked_only: bool = False) -> list[EventRecord]:
-        records = [r for sub, name in self._entries() if (r := self._load(sub, name))]
-        if unacked_only:
-            return [r for r in records if not r.acked]
-        return records
-
-    def get(self, event_id: str) -> EventRecord:
-        record = self._load(*self._find(event_id))
-        if record is None:
-            raise FileNotFoundError(f"Unknown inbox event: /mnt/inbox/{event_id}")
-        return record
-
-    def ack(self, event_id: str) -> EventRecord:
-        # Retry once if a concurrent drain moved the file between find and rename.
-        for _ in range(2):
-            sub, name = self._find(event_id)
-            if "S" in name.partition(":2,")[2] or self._mark_seen(sub, name):
-                return self.get(event_id)
-        raise FileNotFoundError(f"Unknown inbox event: /mnt/inbox/{event_id}")
-
-    def ack_all(self) -> int:
-        return sum(self._mark_seen(sub, name) for sub, name in self._entries())
-
     def wait(self, timeout_s: int = DEFAULT_WAIT_TIMEOUT_S) -> list[EventRecord]:
         """Block until at least one undelivered event arrives, or until ``timeout_s``."""
         if (
@@ -639,46 +578,6 @@ class EventInbox:
                     return []
                 self._cond.wait(timeout=min(0.05, remaining))
             return []
-
-    def _allow_cross_workspace_peers(self) -> bool:
-        section = load_user_config().get("inbox")
-        return isinstance(section, dict) and section.get("cross_workspace_peers") is True
-
-    def peers(self) -> list[ActiveRun]:
-        """List active Rio runs scoped to this workspace unless cross-workspace is enabled."""
-        active = list_active_runs(self.runs_root)
-        if self._allow_cross_workspace_peers():
-            return active
-        cwd_str = str(self.cwd)
-        return [run for run in active if run.cwd == cwd_str]
-
-    def send_to_peer(
-        self,
-        target_run_id: str,
-        body: str,
-        *,
-        kind: EventKind = "steer",
-        priority: EventPriority = "high",
-        data: dict[str, Any] | None = None,
-    ) -> str:
-        """Send a steering or notification event to an allowed peer Rio run."""
-        if not valid_run_id(target_run_id):
-            raise ValueError(f"Invalid run_id: {target_run_id!r}")
-        if not self._allow_cross_workspace_peers():
-            allowed = {run.run_id for run in self.peers()}
-            if target_run_id not in allowed:
-                raise PermissionError(f"Peer run {target_run_id!r} is outside workspace {self.cwd}")
-        send_steering(
-            self.runs_root,
-            target_run_id,
-            body,
-            source="agent",
-            kind=kind,
-            sender=f"agent:{self.run_id}",
-            priority=priority,
-            data=data,
-        )
-        return target_run_id
 
     def close(self) -> None:
         with self._cond:

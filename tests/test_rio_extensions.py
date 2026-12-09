@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import sys
 import threading
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -172,7 +173,7 @@ def test_custom_vfs_and_codemode_vs_direct_tools_and_dynamic_exposure(tmp_path: 
         # Codemode accesses /mnt/plan/ and /mnt/ext/double via pure builtin open().
         code = (
             'mnt = open("/mnt/").read()\n'
-            'assert "/mnt/plan/" in mnt and "/mnt/ext/" in mnt, mnt\n'
+            'assert "plan/" in mnt.splitlines() and "ext/" in mnt.splitlines(), mnt\n'
             'assert "initial plan" in open("/mnt/plan/current").read()\n'
             'with open("/mnt/plan/current", "r+") as f:\n'
             '    f.write("step 1: write tests\\n")\n'
@@ -341,10 +342,14 @@ def test_fail_closed_guards_and_result_transforms_across_python_cmd_mcp_and_inbo
 
         # 3. before_cmd blocks rm -rf, allows safe cmd, and after_cmd records completion.
         with pytest.raises(ExtensionBlockedError, match="no rm allowed"):
-            server.cmd_manager.submit("rm -rf /tmp/nope")
-        job = server.cmd_manager.submit("echo safe")
-        server.cmd_manager.wait(job.rsplit("/", 1)[-1])
-        assert cmd_log == ["0001:exited"]
+            server.cmd_manager.ctl(server.cmd_manager.clone(), "exec rm -rf /tmp/nope")
+        n = server.cmd_manager.clone()
+        server.cmd_manager.ctl(n, "exec echo safe")
+        server.cmd_manager.wait(n)
+        deadline = time.monotonic() + 5
+        while not cmd_log and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert cmd_log == [f"{n}:exited"]
 
         # 4. Extension-registered MCP server + before_mcp block/mutate + after_mcp transform.
         with pytest.raises(ExtensionBlockedError, match="blocked tool"):

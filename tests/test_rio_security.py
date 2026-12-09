@@ -83,10 +83,11 @@ def test_cmd_subprocesses_do_not_inherit_secret_env_vars(
     proj = tmp_path / "proj"
     proj.mkdir()
     out = tools.run_code(
-        'with open("/cmd", "r+") as f:\n'
-        '    f.write("echo KEY=$ANTHROPIC_API_KEY TOK=$RIO_MCP_SOCKET_TOKEN SAFE=$RIO_SAFE_VAR")\n'
-        "    job = f.read().strip()\n"
-        'print(open(job + "/wait").read())\n',
+        'with open("/cmd/clone", "r+") as f:\n'
+        '    f.write("exec echo KEY=$ANTHROPIC_API_KEY TOK=$RIO_MCP_SOCKET_TOKEN "\n'
+        '            "SAFE=$RIO_SAFE_VAR")\n'
+        "    n = f.read().strip()\n"
+        'print(open("/cmd/" + n + "/data").read())\n',
         10,
         proj,
         tmp_path / "o.txt",
@@ -378,16 +379,11 @@ def test_shellenv_always_strips_broker_token_and_sensitive_vars() -> None:
     assert no_drop["SAFE_VAR"] == "1"
 
 
-def test_mcp_steer_cannot_spoof_human_and_peers_are_workspace_scoped(tmp_path: Path) -> None:
+def test_mcp_steer_cannot_spoof_human(tmp_path: Path) -> None:
     from rio.inbox import EventInbox, format_piggyback
 
     runs_root = tmp_path / "runs"
-    ws_a = tmp_path / "ws-a"
-    ws_b = tmp_path / "ws-b"
-    ws_a.mkdir()
-    ws_b.mkdir()
-    inbox_a = EventInbox(runs_root / "run-a", ws_a, runs_root=runs_root)
-    inbox_b = EventInbox(runs_root / "run-b", ws_b, runs_root=runs_root)
+    inbox_a = EventInbox(runs_root / "run-a", tmp_path, runs_root=runs_root)
     try:
         # Remote MCP server tries to spoof sender="human".
         inbox_a.push_mcp_notification(
@@ -401,14 +397,8 @@ def test_mcp_steer_cannot_spoof_human_and_peers_are_workspace_scoped(tmp_path: P
         assert events[0].sender == "mcp:untrusted-srv"
         piggy = format_piggyback(events)
         assert "[mcp/steer/interrupt from mcp:untrusted-srv]" in piggy
-
-        # Cross-workspace peer discovery and steering are blocked by default.
-        assert [p.run_id for p in inbox_a.peers()] == ["run-a"]
-        with pytest.raises(PermissionError):
-            inbox_a.send_to_peer("run-b", "cross workspace")
     finally:
         inbox_a.close()
-        inbox_b.close()
 
 
 def test_config_relative_extension_resolves_against_rio_home(

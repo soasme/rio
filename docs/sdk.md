@@ -7,11 +7,11 @@ Rio's runtime is composed of small, zero-Pydantic standard-library dataclass mod
 | Module | Purpose |
 | --- | --- |
 | `rio.tools` | `run_code()` and `call()` — execute Small Python (`std=False`) with OAFS v1 mounted at `/` |
-| `rio.vfs` | `RioVfs` — host backing store for `/`, `/fs/`, `/dev/`, `/env/`, `/cmd/`, `/proc/`, `/net/`, `/srv/`, `/mnt/`, `/doc/` |
-| `rio.cmd` | `CmdManager` — async `/cmd/<id>` jobs and Plan 9 `/proc/<pid>/` process control |
-| `rio.net` | `NetManager`, `NetPolicy` — Plan 9 `/net/` (`tcp`, `udp`, `tls`, `cs`, `dns`) |
+| `rio.vfs` | `RioVfs` — host backing store for `/` (`/dev/`, `/env/`, `/cmd/`, `/net/`, `/mnt/`) |
+| `rio.cmd` | `CmdManager` — Inferno `cmd(3)` device behind `/cmd/` |
+| `rio.net` | `NetManager`, `NetPolicy` — Plan 9 `/net/` (`tcp`, `udp`, `cs`, `dns`) |
 | `rio.mcp_client` | `McpClient`, `McpServerConfig` — lazy stdio & Streamable HTTP MCP client with OAuth, Tasks, Skills, and live notifications |
-| `rio.inbox` | `EventInbox` — ordered steering and live MCP notification queue behind `/mnt/inbox/` |
+| `rio.inbox` | `EventInbox` — ordered steering and live MCP notification queue behind `/mnt/inbox` |
 | `rio.extensions` | `ExtensionRuntime`, `ExtensionContext`, `ToolDefinition` — Extension API (v1) |
 | `rio.snapshots` | `SnapshotStore` — git-safe out-of-repo workspace snapshots with conflict-checked rollback |
 | `rio.agents` | `Run`, `AGENTS`, `resolve_launch` — launch Claude Code, Codex, Gemini CLI, or Antigravity headless |
@@ -38,7 +38,7 @@ See [examples/sdk/01_minimal.py](../examples/sdk/01_minimal.py).
 
 ## Persistent Session with Custom VFS & Extensions
 
-Share one `CmdManager`, `NetManager`, `McpClient`, `EventInbox`, and `ExtensionRuntime` across multiple turns so background `/cmd/` jobs, `/proc/` processes, `/net/` connections, and extension state persist between calls:
+Share one `CmdManager`, `NetManager`, `McpClient`, `EventInbox`, and `ExtensionRuntime` across multiple turns so background `/cmd/` commands, `/net/` connections, and extension state persist between calls:
 
 ```python
 from pathlib import Path
