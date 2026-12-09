@@ -109,7 +109,7 @@ def validate_agent_thinking(agent: str, thinking: str | None) -> None:
 
 
 def load_agent_models(home: Path | None = None) -> dict[str, list[str]]:
-    """Read optional per-agent model lists from user-owned ``~/.rio/config.json``."""
+    """Read optional per-agent model lists from user-owned ``~/.config/rio/config.json``."""
     section = load_user_config(home).get("models")
     if not isinstance(section, dict):
         return {}

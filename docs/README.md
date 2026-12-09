@@ -8,7 +8,7 @@ Published site: [soasme.github.io/rio](https://soasme.github.io/rio/).
 
 - [Quick Start](quickstart.md) — install Rio, run your first task, add MCP servers, and wire ACP.
 - [CLI Reference](cli.md) — `rio run`, `rio mcp`, `rio acp`, `rio ext`, `rio snapshot`, `rio steer`, `rio version`.
-- [Settings](settings.md) — `~/.rio/config.json` (`env_policy`, `net_policy`, `hooks`, `snapshots`, `models`, `extensions`) and `~/.rio/mcp.json`.
+- [Settings](settings.md) — `~/.config/rio/config.json` (`env_policy`, `net_policy`, `hooks`, `snapshots`, `models`, `extensions`) and `~/.config/rio/mcp.json`.
 - [Agent CLIs](agents.md) — how Rio drives Claude Code, Codex, Gemini CLI, and Antigravity headless.
 
 ## Core Protocols & Runtime

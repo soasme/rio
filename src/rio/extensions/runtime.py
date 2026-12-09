@@ -14,7 +14,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol, Self, TypeVar
 
-from rio._util import load_user_config
+from rio._util import config_dir, load_user_config
 from rio.extensions.types import (
     API_VERSION,
     MAX_CONTINUATIONS,
@@ -110,10 +110,10 @@ def discover_extension_paths(
     extra: Sequence[Path] = (),
     include_config: bool = True,
 ) -> list[Path]:
-    """Discover user-owned extensions from ``~/.rio/extensions/``, ``~/.rio/config.json``,
+    """Discover user-owned extensions from ``extensions/`` and ``config.json`` in the config dir,
     and explicit ``--extension`` paths. Never auto-loads from a repository ``cwd``.
     """
-    rio_home = home or (Path.home() / ".rio")
+    rio_home = home or config_dir()
     found: list[Path] = []
     seen: set[Path] = set()
 

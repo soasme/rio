@@ -416,8 +416,8 @@ def test_snapshot_cli_create_list_restore_and_acp_config(
     assert (work / "note.txt").read_text(encoding="utf-8") == "before\n"
 
     # Config toggle + ACP automatic per-turn snapshot.
-    rio_home = home / ".rio"
-    rio_home.mkdir(exist_ok=True)
+    rio_home = home / ".config" / "rio"
+    rio_home.mkdir(parents=True, exist_ok=True)
     assert not load_snapshots_enabled(rio_home)
     (rio_home / "config.json").write_text(json.dumps({"snapshots": True}), encoding="utf-8")
     assert load_snapshots_enabled(rio_home)
@@ -470,7 +470,7 @@ def test_snapshot_cli_create_list_restore_and_acp_config(
     assert done.wait(timeout=5)
     server.close()
 
-    store = SnapshotStore(work, root=rio_home / "snapshots")
+    store = SnapshotStore(work, root=home / ".local" / "state" / "rio" / "snapshots")
     snaps = store.list()
     assert len(snaps) == 2
     assert snaps[-1].post_tree is not None

@@ -26,7 +26,7 @@ cd my-project
 rio run "Fix the rounding bug in calculator.py."
 ```
 
-The agent CLI prints its progress while calling Rio's `python` codemode tool (`small-python`, core Python 3 + builtins only). When it finishes, Rio prints the run directory (`~/.rio/runs/<RUN_ID>/`), which keeps the full output of every codemode call.
+The agent CLI prints its progress while calling Rio's `python` codemode tool (`small-python`, core Python 3 + builtins only). When it finishes, Rio prints the run directory (`~/.local/state/rio/runs/<RUN_ID>/`), which keeps the full output of every codemode call.
 
 Pick another agent CLI with `--agent codex`, `--agent gemini`, or `--agent agy`, and optionally pass `-m MODEL`.
 
@@ -51,7 +51,7 @@ When given a single existing `.md` file path, Rio reads its contents as the task
 
 ## Connect an external MCP server
 
-To expose external tools or skills inside Small Python codemode, add `~/.rio/mcp.json` (repository `.mcp.json` files are never auto-loaded):
+To expose external tools or skills inside Small Python codemode, add `~/.config/rio/mcp.json` (repository `.mcp.json` files are never auto-loaded):
 
 ```json
 {

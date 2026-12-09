@@ -12,7 +12,7 @@ and DNS (``dns``) resolution:
   data, accept connections, and inspect endpoints
 
 Network access is bounded by connection/byte/timeout limits and user-owned
-``~/.rio/config.json`` ``net_policy`` (never loaded from a repository). Cloud
+``~/.config/rio/config.json`` ``net_policy`` (never loaded from a repository). Cloud
 metadata link-local addresses are blocked by default.
 """
 
@@ -99,7 +99,7 @@ class NetConnInfo:
 
 
 def load_net_policy(home: Path | None = None) -> NetPolicy:
-    """Read optional ``net_policy`` from ``~/.rio/config.json``; never from a repo."""
+    """Read optional ``net_policy`` from ``~/.config/rio/config.json``; never from a repo."""
     section = load_user_config(home).get("net_policy")
     return NetPolicy.from_dict(section) if isinstance(section, dict) else NetPolicy()
 
@@ -427,7 +427,7 @@ class NetManager:
         if not self.policy.allow_non_loopback_bind and not _is_loopback_host(host):
             raise PermissionError(
                 f"Refusing to announce on non-loopback address {host!r} "
-                "(enable net_policy.allow_non_loopback_bind in ~/.rio/config.json)"
+                "(enable net_policy.allow_non_loopback_bind in ~/.config/rio/config.json)"
             )
         socktype = socket.SOCK_DGRAM if proto == "udp" else socket.SOCK_STREAM
         infos = self._resolve(host, port, socktype)

@@ -30,7 +30,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from rio._util import ensure_private_dir, stage_launch_files, terminate_process_group
+from rio._util import (
+    config_dir,
+    ensure_private_dir,
+    stage_launch_files,
+    state_dir,
+    terminate_process_group,
+)
 from rio.acp_broker import McpSocketBroker as _McpSocketBroker
 from rio.agents import (
     AGENT_SPECS,
@@ -691,8 +697,8 @@ class Server:
         self.agent = agent
         self.model = model
         self.thinking = thinking
-        self.runs_root = runs_root or (Path.home() / ".rio" / "runs")
-        self.rio_home = rio_home or (Path.home() / ".rio")
+        self.runs_root = runs_root or (state_dir() / "runs")
+        self.rio_home = rio_home or config_dir()
         self.runner = runner
         self.extension_paths = list(extensions)
         if extension_runtime is not None:
@@ -883,7 +889,7 @@ class Server:
             self.write,
             self.runner,
             broker=broker,
-            snapshots_root=self.rio_home / "snapshots",
+            snapshots_root=state_dir() / "snapshots",
             snapshots_enabled=load_snapshots_enabled(self.rio_home),
             extensions=self.extensions,
             custom_models=load_agent_models(self.rio_home),

@@ -21,7 +21,7 @@ rio run --agent gemini -m gemini-2.5-pro task.md
 rio run --agent agy "Add tests for the parser."
 ```
 
-A sole Markdown file argument is read as the task. Rio exits with the CLI's exit code and prints the run directory (`~/.rio/runs/<RUN_ID>/`), which stores the full output of every codemode call.
+A sole Markdown file argument is read as the task. Rio exits with the CLI's exit code and prints the run directory (`~/.local/state/rio/runs/<RUN_ID>/`), which stores the full output of every codemode call.
 
 ## Modes
 
@@ -75,7 +75,7 @@ Full site at [soasme.github.io/rio](https://soasme.github.io/rio/):
 | [ACP v1 (Editors)](docs/acp.md) | Editor integration, agent/model/thinking selection, and per-session `mcpServers` |
 | [Python SDK](docs/sdk.md) | Embedding Rio's runtime, OAFS VFS, extensions, and servers in Python |
 | [CLI Reference](docs/cli.md) | All commands, flags, exit codes, and environment variables |
-| [Settings](docs/settings.md) | `~/.rio/config.json`, `~/.rio/mcp.json`, `env_policy`, `net_policy`, hooks, and snapshots |
+| [Settings](docs/settings.md) | `~/.config/rio/config.json`, `~/.config/rio/mcp.json`, `env_policy`, `net_policy`, hooks, and snapshots |
 | [Agent CLIs](docs/agents.md) | Claude Code, Codex, Gemini CLI, and Antigravity headless wiring |
 | [Architecture](docs/architecture.md) | Module boundaries, data flow, run directories, and safety model |
 | [Formal Verification](docs/verification.md) | Temporal Typing (Tanny) models and Lean 4 behavior proofs |

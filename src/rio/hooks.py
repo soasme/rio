@@ -1,6 +1,6 @@
 """User-configured shell hooks for ``/cmd/`` and external MCP calls.
 
-Hooks are loaded strictly from user-owned ``~/.rio/config.json`` under
+Hooks are loaded strictly from user-owned ``~/.config/rio/config.json`` under
 ``"hooks"`` (never from an untrusted repository) and run as the built-in
 ``shell_hooks`` extension on ``before_cmd``/``after_cmd``/``before_mcp``/``after_mcp``.
 Each hook receives a single JSON object on stdin and runs with a bounded timeout in
@@ -70,7 +70,7 @@ def _normalize_hook_commands(value: Any) -> list[str]:
 
 @dataclass
 class HookConfig:
-    """User-configured lifecycle hooks from ``~/.rio/config.json``."""
+    """User-configured lifecycle hooks from ``~/.config/rio/config.json``."""
 
     timeout_s: int = DEFAULT_HOOK_TIMEOUT_S
     pre_cmd: list[str] = field(default_factory=list)
@@ -106,7 +106,7 @@ class HookConfig:
 
 
 def load_hooks(home: Path | None = None) -> HookConfig:
-    """Read optional ``hooks`` from ``~/.rio/config.json``; never from a repo."""
+    """Read optional ``hooks`` from ``~/.config/rio/config.json``; never from a repo."""
     section = load_user_config(home).get("hooks")
     return HookConfig.from_dict(section) if isinstance(section, dict) else HookConfig()
 
@@ -222,4 +222,4 @@ def install_hooks(runtime: ExtensionRuntime, config: HookConfig, cwd: Path) -> N
         if config.post_mcp:
             rio.on("after_mcp", after_mcp)
 
-    runtime.load_setup("shell_hooks", setup, source="~/.rio/config.json")
+    runtime.load_setup("shell_hooks", setup, source="~/.config/rio/config.json")
