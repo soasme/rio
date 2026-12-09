@@ -15,7 +15,7 @@ import pytest
 
 from rio import acp, mcp
 from rio.cli import app
-from rio.inbox import EventInbox, send_steering
+from rio.inbox import EventInbox, list_active_runs, send_steering
 from rio.mcp_client import McpClient, McpServerConfig
 
 
@@ -477,3 +477,25 @@ def test_oversized_event_rejected_and_later_events_still_delivered(tmp_path: Pat
         assert event.body.startswith("custom/event: ")
     finally:
         inbox.close()
+
+
+def test_run_liveness_uses_lock_not_pid(tmp_path: Path) -> None:
+    runs = tmp_path / "runs"
+    live = EventInbox(runs / "live", tmp_path, runs_root=runs)
+    try:
+        # A crashed run leaves run.json behind with a PID that is alive again (ours).
+        stale = runs / "stale"
+        stale.mkdir()
+        (stale / "run.json").write_text(
+            json.dumps(
+                {"run_id": "stale", "pid": os.getpid(), "cwd": str(tmp_path), "started_at": "x"}
+            )
+        )
+        assert [r.run_id for r in list_active_runs(runs)] == ["live"]
+        with pytest.raises(OSError, match="already active"):
+            EventInbox(runs / "live", tmp_path, runs_root=runs)
+        assert send_steering(runs, "live", "hi") is True
+        assert send_steering(runs, "stale", "queued") is False
+    finally:
+        live.close()
+    assert list_active_runs(runs) == []

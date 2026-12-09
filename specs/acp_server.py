@@ -7,6 +7,8 @@ broker (zero credentials written to disk):
 - At most one prompt is active in the session at a time.
 - `tool_call` / `tool_call_update` events are forwarded only while a prompt is active.
 - A cancelled active prompt eventually finishes with `cancelled`.
+- `session/close` cancels any active prompt and releases the session and its socket.
+- At the session limit, only an idle session may be evicted.
 - Closing the server cancels any active prompt and closes/unlinks the broker socket.
 
 Expected:
@@ -137,6 +139,31 @@ class AcpServerSpec(Protocol):
         Requires(lambda s: s.turn == "cancelling"),
         Action(lambda s: prime(s.turn) == "idle" and prime(s.tool_event_emitted) is False),
         Modifies("turn", "tool_event_emitted"),
+    ]: ...
+
+    def close_session(
+        self,
+    ) -> Annotated[
+        None,
+        Requires(lambda s: s.session_open and not s.closed),
+        Action(
+            lambda s: (
+                prime(s.session_open) is False
+                and prime(s.turn) == "idle"
+                and prime(s.mcp_socket_open) is False
+                and prime(s.tool_event_emitted) is False
+            )
+        ),
+        Modifies("session_open", "turn", "mcp_socket_open", "tool_event_emitted"),
+    ]: ...
+
+    def evict_idle(
+        self,
+    ) -> Annotated[
+        None,
+        Requires(lambda s: s.session_open and s.turn == "idle" and not s.closed),
+        Action(lambda s: prime(s.session_open) is False and prime(s.mcp_socket_open) is False),
+        Modifies("session_open", "mcp_socket_open"),
     ]: ...
 
     def close(

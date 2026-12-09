@@ -20,6 +20,7 @@ Active runs register ``run.json`` while alive and remove it on close.
 
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import re
@@ -158,18 +159,33 @@ def valid_run_id(run_id: str) -> bool:
     return isinstance(run_id, str) and bool(RUN_ID_RE.fullmatch(run_id))
 
 
-def _pid_alive(pid: int) -> bool:
-    if pid <= 0:
-        return False
+RUN_LOCK = "run.lock"
+
+
+def _hold_run_lock(run_dir: Path) -> int:
+    """Take the run's exclusive ``flock``; the kernel drops it when the process dies."""
+    fd = os.open(run_dir / RUN_LOCK, os.O_RDWR | os.O_CREAT | _O_NOFOLLOW, 0o600)
     try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        os.close(fd)
+        raise OSError(f"Run is already active: {run_dir.name}") from None
+    return fd
+
+
+def run_is_active(run_dir: Path) -> bool:
+    """Whether a live process holds ``run_dir``'s lock (immune to PID reuse)."""
+    try:
+        fd = os.open(run_dir / RUN_LOCK, os.O_RDONLY | _O_NOFOLLOW)
     except OSError:
         return False
-    return True
+    try:
+        fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+    except OSError:
+        return True
+    finally:
+        os.close(fd)
+    return False
 
 
 def _clean_sender(sender: str, fallback: str) -> str:
@@ -332,7 +348,7 @@ def list_active_runs(runs_root: Path) -> list[ActiveRun]:
             or not isinstance(started_at, str)
         ):
             continue
-        if not _pid_alive(pid):
+        if not run_is_active(entry):
             continue
         active.append(
             ActiveRun(
@@ -363,8 +379,11 @@ def send_steering(
     sender: str = "human",
     priority: EventPriority = "high",
     data: dict[str, Any] | None = None,
-) -> None:
-    """Deliver a steering or notification event to ``target_run_id`` under ``runs_root``."""
+) -> bool:
+    """Deliver an event to ``target_run_id``'s Maildir; return whether that run is live now.
+
+    A message to an idle run (e.g. an ACP session between turns) waits in ``new/``.
+    """
     if not valid_run_id(target_run_id):
         raise ValueError(f"Invalid run id: {target_run_id!r}")
     target_dir = (runs_root / target_run_id).resolve()
@@ -383,6 +402,7 @@ def send_steering(
         priority=priority,
         data=data,
     )
+    return run_is_active(target_dir)
 
 
 def format_piggyback(events: list[EventRecord]) -> str:
@@ -426,11 +446,13 @@ class EventInbox:
         self._cond = threading.Condition()
         self._closed = False
         self._registered = False
+        self._lock_fd: int | None = None
 
         if register:
             ensure_private_dir(self.run_dir.parent)
             ensure_private_dir(self.run_dir)
             _maildir(self.run_dir)
+            self._lock_fd = _hold_run_lock(self.run_dir)
             _write_private_json(
                 self.meta_path,
                 {
@@ -665,3 +687,6 @@ class EventInbox:
         if self._registered:
             self.meta_path.unlink(missing_ok=True)
             self._registered = False
+        if self._lock_fd is not None:
+            os.close(self._lock_fd)
+            self._lock_fd = None

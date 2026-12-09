@@ -56,6 +56,7 @@ Pass `-m MODEL` in `args` to select a specific model for the underlying agent CL
 | `session/set_mode` | Request | Switches the active agent CLI (`claude`, `codex`, `gemini`, `agy`), cascades incompatible model/thinking values to `default`, and emits `current_mode_update` + `config_option_update`. |
 | `session/prompt` | Request | Validates `sessionId` and content blocks (`text`, `resource_link`, text `resource`). Rejects concurrent prompts on the same session (`-32000`). Runs the agent CLI with `rio mcp`, streams `session/update` notifications (`tool_call`, `tool_call_update`, and `agent_message_chunk`), and returns `{"stopReason": "end_turn"}` or `{"stopReason": "cancelled"}`. |
 | `session/cancel` | Notification | Cancels the active prompt: sends `SIGTERM` to its subprocess group so `rio mcp` can stop `/cmd/` jobs, sockets, and external MCP servers, then `SIGKILL` after 5 seconds. |
+| `session/close` | Request | Cancels any running prompt and releases the session (broker socket, threads). Idempotent: unknown sessions also return `{}`. Advertised as `agentCapabilities.sessionCapabilities.close`. |
 | `_rio/steer` | Request or Notification | Appends a human or peer steering message (`sessionId`, `body`/`message`, optional `sender`/`source`/`priority`) to the session's `inbox/` Maildir so the running agent picks it up on its next tool result or `/mnt/inbox/wait` without cancelling the turn. |
 
 ## Session Config Options (`agent`, `model`, `thought_level`, `snapshots`, `ext:*`)
@@ -68,7 +69,7 @@ Pass `-m MODEL` in `args` to select a specific model for the underlying agent CL
 | `model` | `select` | `model` | `default` plus per-agent model list (overridable via `~/.rio/config.json` `"models"`). Also accepts any valid non-whitespace custom model identifier (`<= 128` chars). |
 | `thought_level` | `select` | `thought_level` | Shown for CLIs supporting reasoning effort: `claude` & `agy` (`default`, `low`, `medium`, `high`, `xhigh`, `max` via `--effort`); `codex` (`default`, `low`, `medium`, `high`, `xhigh` via `-c model_reasoning_effort=...`). Omitted (and rejected with `-32602`) for `gemini`. |
 | `snapshots` | `boolean` | `model_config` | Toggle per-turn git-safe workspace snapshots live in the session. |
-| `ext:<flag>` | `boolean` | — | Automatically exposed for every boolean flag registered by loaded Rio extensions (`rio.register_flag(..., flag_type="bool")`). |
+| `ext:<flag>` | `boolean` | `model_config` | Automatically exposed for every boolean flag registered by loaded Rio extensions (`rio.register_flag(..., flag_type="bool")`). |
 
 ## Live Tool Updates, Extensions & Desktop `PATH` Fallback
 
@@ -132,7 +133,8 @@ Clients may pass `mcpServers` in `session/new` using either **stdio** (`name`, `
 ## Limits & Wire Hygiene
 
 - **Max frame size**: 16 MiB per incoming JSON-RPC line (`-32600` if exceeded).
-- **Max open sessions**: 64 per `rio acp` process.
+- **Max open sessions**: 64 per `rio acp` process; at the limit, `session/new` closes the least recently used idle session (and fails only if all 64 are running a prompt).
+- **Boolean options**: sent as `boolean` only when the client advertises `clientCapabilities.session.configOptions.boolean`; otherwise as an `on`/`off` `select`.
 - **Max client MCP servers**: 64 per session.
 - **Duplicate request IDs**: a second request reusing an active outstanding `id` is rejected with `-32600`.
 - **Backpressured stdout writer**: a slow client makes output wait (at most 1024 queued messages) instead of ending the server; only a closed pipe stops it.

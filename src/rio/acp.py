@@ -23,6 +23,7 @@ import signal
 import subprocess
 import sys
 import threading
+import time
 import uuid
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
@@ -321,8 +322,11 @@ class _Session:
         snapshots_enabled: bool = False,
         extensions: ExtensionRuntime | None = None,
         custom_models: dict[str, list[str]] | None = None,
+        boolean_options: bool = True,
     ) -> None:
         self.config = config
+        self.boolean_options = boolean_options
+        self.last_used = time.monotonic()
         self.write = write
         self.runner = runner
         self.broker = broker
@@ -413,30 +417,47 @@ class _Session:
             )
 
         options.append(
-            {
-                "type": "boolean",
-                "id": "snapshots",
-                "name": "Workspace Snapshots",
-                "description": "Capture a git-safe workspace snapshot before each turn.",
-                "category": "model_config",
-                "currentValue": snapshots,
-            }
+            self._bool_option(
+                "snapshots",
+                "Workspace Snapshots",
+                "Capture a git-safe workspace snapshot before each turn.",
+                snapshots,
+                category="model_config",
+            )
         )
 
         if self.extensions is not None:
             for flag in self.extensions.flags():
                 if flag.flag_type == "bool":
                     options.append(
-                        {
-                            "type": "boolean",
-                            "id": f"ext:{flag.name}",
-                            "name": flag.name,
-                            "description": flag.description
-                            or f"Extension flag ({flag.extension}).",
-                            "currentValue": bool(ext_flags.get(flag.name, flag.default)),
-                        }
+                        self._bool_option(
+                            f"ext:{flag.name}",
+                            flag.name,
+                            flag.description or f"Extension flag ({flag.extension}).",
+                            bool(ext_flags.get(flag.name, flag.default)),
+                            category="model_config",
+                        )
                     )
         return options
+
+    def _bool_option(
+        self, option_id: str, name: str, description: str, value: bool, *, category: str
+    ) -> dict[str, Any]:
+        """A ``boolean`` option, or an on/off ``select`` for clients without boolean support."""
+        option: dict[str, Any] = {
+            "id": option_id,
+            "name": name,
+            "description": description,
+            "category": category,
+        }
+        if self.boolean_options:
+            return {**option, "type": "boolean", "currentValue": value}
+        return {
+            **option,
+            "type": "select",
+            "currentValue": "on" if value else "off",
+            "options": [{"value": "on", "name": "On"}, {"value": "off", "name": "Off"}],
+        }
 
     def set_config_option(
         self, config_id: str, value: Any, *, notify: bool = True
@@ -476,18 +497,14 @@ class _Session:
                     raise RpcError(-32602, str(exc)) from None
                 self.config.thinking = target
             elif config_id == "snapshots":
-                if not isinstance(value, bool):
-                    raise RpcError(-32602, "snapshots must be a boolean.")
-                self.snapshots_enabled = value
+                self.snapshots_enabled = _as_bool(config_id, value)
             elif config_id.startswith("ext:") and self.extensions is not None:
                 flag_name = config_id[4:]
                 known = {f.name: f for f in self.extensions.flags()}
                 flag_def = known.get(flag_name)
                 if flag_def is None or flag_def.flag_type != "bool":
                     raise RpcError(-32602, f"Unknown configId: {config_id!r}.")
-                if not isinstance(value, bool):
-                    raise RpcError(-32602, f"{config_id} must be a boolean.")
-                self.config.extension_flags[flag_name] = value
+                self.config.extension_flags[flag_name] = _as_bool(config_id, value)
             else:
                 raise RpcError(-32602, f"Unknown configId: {config_id!r}.")
             new_agent = self.config.agent
@@ -687,6 +704,7 @@ class Server:
                 self.extensions.load_paths(discovered)
                 self.extension_paths = discovered
         self.initialized = False
+        self.boolean_options = False
         self.sessions: dict[str, _Session] = {}
         self.pending: set[Any] = set()
         self.lock = threading.Lock()
@@ -701,6 +719,7 @@ class Server:
         session = self.sessions.get(sid)
         if session is None:
             raise RpcError(-32602, f"Unknown session: {sid}.")
+        session.last_used = time.monotonic()
         return sid, session
 
     def receive(self, raw: bytes) -> None:
@@ -755,6 +774,7 @@ class Server:
             if not isinstance(version, int) or isinstance(version, bool) or version < 1:
                 raise RpcError(-32602, "protocolVersion must be a positive integer.")
             self.initialized = True
+            self.boolean_options = _client_supports_boolean_options(params)
             return {
                 "protocolVersion": PROTOCOL_VERSION,
                 "agentCapabilities": {
@@ -765,6 +785,7 @@ class Server:
                         "embeddedContext": True,
                     },
                     "mcpCapabilities": {"http": True, "sse": False},
+                    "sessionCapabilities": {"close": {}},
                 },
                 "agentInfo": {"name": "rio", "version": current_version()},
             }
@@ -792,6 +813,11 @@ class Server:
             if target is not None:
                 target.cancel()
             return {}
+        if method == "session/close":
+            closing = self.sessions.pop(_require_string(params, "sessionId"), None)
+            if closing is not None:
+                _close_in_background(closing)
+            return {}
         if method == STEER_METHOD:
             return self._steer_session(params)
         raise RpcError(-32601, f"Method not found: {method}.")
@@ -818,7 +844,10 @@ class Server:
 
     def _new_session(self, params: dict[str, Any]) -> dict[str, Any]:
         if len(self.sessions) >= MAX_SESSIONS:
-            raise RpcError(-32000, f"Session limit ({MAX_SESSIONS}) reached.")
+            idle = [(s.last_used, sid) for sid, s in self.sessions.items() if not s.active]
+            if not idle:
+                raise RpcError(-32000, f"Session limit ({MAX_SESSIONS}) reached.")
+            _close_in_background(self.sessions.pop(min(idle)[1]))
         raw_cwd = _require_string(params, "cwd")
         cwd = Path(raw_cwd)
         if not cwd.is_absolute() or not cwd.is_dir():
@@ -858,6 +887,7 @@ class Server:
             snapshots_enabled=load_snapshots_enabled(self.rio_home),
             extensions=self.extensions,
             custom_models=load_agent_models(self.rio_home),
+            boolean_options=self.boolean_options,
         )
         initial_opts = params.get("configOptions")
         if initial_opts is not None:
@@ -889,6 +919,31 @@ class Server:
         for session in list(self.sessions.values()):
             session.close()
         self.sessions.clear()
+
+
+def _client_supports_boolean_options(params: dict[str, Any]) -> bool:
+    """Whether ``clientCapabilities.session.configOptions.boolean`` was advertised."""
+    node: Any = params.get("clientCapabilities")
+    for key in ("session", "configOptions", "boolean"):
+        if not isinstance(node, dict):
+            return False
+        node = node.get(key)
+    return isinstance(node, dict)
+
+
+def _as_bool(config_id: str, value: Any) -> bool:
+    """Accept a ``boolean`` option value or its ``on``/``off`` select fallback."""
+    if isinstance(value, bool):
+        return value
+    if value in ("on", "off"):
+        return value == "on"
+    raise RpcError(-32602, f"{config_id} must be a boolean or 'on'/'off'.")
+
+
+def _close_in_background(session: _Session) -> None:
+    """Cancel and release a session without blocking the JSON-RPC read loop."""
+    session.cancel()
+    threading.Thread(target=session.close, name="rio-acp-close", daemon=True).start()
 
 
 class _StdioWire:
