@@ -41,6 +41,7 @@ from rio.version import current_version
 from rio.vfs import RioVfs
 
 PROTOCOL_VERSION = "2025-06-18"
+SUPPORTED_PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
 
 
 def _python_title(args: Any, limit: int = 60) -> str:
@@ -195,7 +196,7 @@ class Server:
             return _error(rid, -32602, "params must be an object")
         if method in ("initialize", "server/discover"):
             result: dict[str, Any] = {
-                "protocolVersion": params.get("protocolVersion", PROTOCOL_VERSION),
+                "protocolVersion": _negotiate_version(params.get("protocolVersion")),
                 "capabilities": self._capabilities(),
                 "serverInfo": {"name": "rio", "version": current_version()},
             }
@@ -434,6 +435,11 @@ class Server:
         self.cmd_manager.close()
         self.mcp_client.close()
         self.inbox.close()
+
+
+def _negotiate_version(requested: Any) -> str:
+    """Echo a supported client version; otherwise answer with the latest one (MCP lifecycle)."""
+    return requested if requested in SUPPORTED_PROTOCOL_VERSIONS else PROTOCOL_VERSION
 
 
 def _require_str(params: dict[str, Any], key: str) -> str | None:

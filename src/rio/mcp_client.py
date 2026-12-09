@@ -300,6 +300,7 @@ class _Connection:
         self.session_id: str | None = None
         self.bearer_token: str | None = None
         self.server_extensions: dict[str, Any] = {}
+        self.protocol_version: str | None = None
         if config.command:
             env = {**os.environ, **config.resolved_env()}
             argv = [config.command, *config.args]
@@ -325,17 +326,24 @@ class _Connection:
         elif not config.url:
             raise McpClientError(f"{name}: server needs command or url")
         try:
-            init_result = self.request(
-                "initialize",
-                {
-                    "protocolVersion": PROTOCOL_VERSION,
-                    "capabilities": {"extensions": {TASKS_EXTENSION: {}}},
-                    "clientInfo": {"name": "rio", "version": "0"},
-                },
-            )
+            self._initialize()
         except Exception:
             self.close()
             raise
+
+    def _initialize(self) -> None:
+        """Run the MCP ``initialize`` handshake (again, after an HTTP session expires)."""
+        self.protocol_version = None
+        init_result = self.request(
+            "initialize",
+            {
+                "protocolVersion": PROTOCOL_VERSION,
+                "capabilities": {"extensions": {TASKS_EXTENSION: {}}},
+                "clientInfo": {"name": "rio", "version": "0"},
+            },
+        )
+        version = init_result.get("protocolVersion")
+        self.protocol_version = version if isinstance(version, str) else PROTOCOL_VERSION
         caps = init_result.get("capabilities")
         if isinstance(caps, dict):
             exts = caps.get("extensions")
@@ -496,6 +504,8 @@ class _Connection:
             headers["Authorization"] = f"Bearer {self.bearer_token}"
         if self.session_id:
             headers["Mcp-Session-Id"] = self.session_id
+        if self.protocol_version:
+            headers["MCP-Protocol-Version"] = self.protocol_version
         req = urllib.request.Request(
             self.config.url,
             data=payload.encode("utf-8"),
@@ -531,19 +541,24 @@ class _Connection:
             except McpAuthError as exc:
                 raise McpClientError(f"{self.name}: OAuth failed ({exc})") from None
             status, resp_headers, body = self._post_http(payload)
+        if status == 404 and self.session_id and self.protocol_version:
+            # The server ended our session: start a new one and retry this request once.
+            self.session_id = None
+            self._initialize()
+            status, resp_headers, body = self._post_http(payload)
         if status >= 400:
             raise McpClientError(f"{self.name}: HTTP {status}")
         sid = resp_headers.get("mcp-session-id")
         if sid:
             self.session_id = sid
-        if "text/event-stream" in resp_headers.get("content-type", ""):
-            return _parse_sse(body)
-        if not body.strip():
-            return []
         try:
+            if "text/event-stream" in resp_headers.get("content-type", ""):
+                return _parse_sse(body)
+            if not body.strip():
+                return []
             parsed = json.loads(body)
-        except ValueError as exc:
-            raise McpClientError(f"{self.name}: invalid JSON response") from exc
+        except ValueError:
+            raise McpClientError(f"{self.name}: invalid JSON response") from None
         return [parsed] if isinstance(parsed, dict) else []
 
     def _paginate(self, method: str, key: str) -> list[dict[str, Any]]:
@@ -629,14 +644,19 @@ class _Connection:
 
 
 def _parse_sse(body: str) -> list[dict[str, Any]]:
+    """Parse ``text/event-stream`` events; multi-line ``data`` fields join with ``\\n``."""
     messages: list[dict[str, Any]] = []
-    for line in body.splitlines():
-        if line.startswith("data:"):
-            data = line[5:].strip()
+    data: list[str] = []
+    for line in [*body.splitlines(), ""]:
+        if not line:
             if data:
-                parsed = json.loads(data)
+                parsed = json.loads("\n".join(data))
                 if isinstance(parsed, dict):
                     messages.append(parsed)
+                data = []
+        elif line.startswith("data:"):
+            value = line[5:]
+            data.append(value[1:] if value.startswith(" ") else value)
     return messages
 
 

@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import fcntl
+import hashlib
 import json
 import os
 import signal
+import stat
 import subprocess
+import tempfile
 import threading
 import time
 from collections.abc import Generator, Mapping
@@ -156,53 +160,80 @@ def assert_no_symlink_escape(path: Path, root: Path, *, allow_leaf_symlink: bool
             raise OSError(f"Resolved path escapes root {resolved_root}: {path}") from None
 
 
+def _stage_lock_path(path: Path) -> Path:
+    digest = hashlib.sha256(str(path.resolve()).encode("utf-8")).hexdigest()[:16]
+    return Path(tempfile.gettempdir()) / f"rio-stage-{digest}.lock"
+
+
 @contextmanager
 def stage_launch_files(
     files: Mapping[Path, str], *, cwd: Path | None = None
 ) -> Generator[None, None, None]:
-    """Write temporary launch files safely (no symlinks) and restore or remove them on exit."""
+    """Write temporary launch files safely (no symlinks) and restore or remove them on exit.
+
+    Each path is locked (``flock``) for the duration, so a second concurrent run that
+    would stage the same file fails instead of saving the first run's file as "original".
+    Restored files keep their original permission bits; only directories created here
+    are removed.
+    """
     resolved_cwd = cwd.resolve() if cwd is not None else None
-    saved: dict[Path, bytes | None] = {}
-    for path in files:
-        if path.is_symlink():
-            raise OSError(f"Refusing to stage launch file over symlink: {path}")
-        if resolved_cwd is not None:
-            for candidate_root in (cwd, resolved_cwd):
-                if candidate_root is not None:
-                    try:
-                        path.relative_to(candidate_root)
-                    except ValueError:
-                        continue
-                    assert_no_symlink_escape(path, candidate_root)
-                    break
-        if path.exists():
-            fd = os.open(path, os.O_RDONLY | _O_NOFOLLOW)
-            try:
-                handle = os.fdopen(fd, "rb")
-            except BaseException:
-                os.close(fd)
-                raise
-            with handle:
-                saved[path] = handle.read()
-        else:
-            saved[path] = None
+    saved: dict[Path, tuple[bytes, int] | None] = {}
+    created_dirs: list[Path] = []
+    locks: list[int] = []
     try:
-        for path, text in files.items():
-            in_cwd = False
+        for path in files:
+            if path.is_symlink():
+                raise OSError(f"Refusing to stage launch file over symlink: {path}")
             if resolved_cwd is not None:
-                with suppress(ValueError):
-                    path.resolve().relative_to(resolved_cwd)
-                    in_cwd = True
-            mode = 0o644 if in_cwd else 0o600
-            write_private_bytes(path, text.encode("utf-8"), mode=mode)
-        yield
-    finally:
-        for path, old in saved.items():
-            if old is None:
-                if not path.is_symlink():
-                    path.unlink(missing_ok=True)
-                with suppress(OSError):
-                    path.parent.rmdir()
+                for candidate_root in (cwd, resolved_cwd):
+                    if candidate_root is not None:
+                        try:
+                            path.relative_to(candidate_root)
+                        except ValueError:
+                            continue
+                        assert_no_symlink_escape(path, candidate_root)
+                        break
+            lock_fd = os.open(_stage_lock_path(path), os.O_RDWR | os.O_CREAT, 0o600)
+            try:
+                fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                os.close(lock_fd)
+                raise OSError(f"Another rio run is using launch file: {path}") from None
+            locks.append(lock_fd)
+            if path.exists():
+                fd = os.open(path, os.O_RDONLY | _O_NOFOLLOW)
+                try:
+                    handle = os.fdopen(fd, "rb")
+                except BaseException:
+                    os.close(fd)
+                    raise
+                with handle:
+                    saved[path] = (handle.read(), stat.S_IMODE(os.fstat(handle.fileno()).st_mode))
             else:
-                if not path.is_symlink():
-                    write_private_bytes(path, old, mode=0o600)
+                saved[path] = None
+                if not path.parent.exists():
+                    created_dirs.append(path.parent)
+        try:
+            for path, text in files.items():
+                in_cwd = False
+                if resolved_cwd is not None:
+                    with suppress(ValueError):
+                        path.resolve().relative_to(resolved_cwd)
+                        in_cwd = True
+                mode = 0o644 if in_cwd else 0o600
+                write_private_bytes(path, text.encode("utf-8"), mode=mode)
+            yield
+        finally:
+            for path, old in saved.items():
+                if path.is_symlink():
+                    continue
+                if old is None:
+                    path.unlink(missing_ok=True)
+                else:
+                    write_private_bytes(path, old[0], mode=old[1])
+            for directory in created_dirs:
+                with suppress(OSError):
+                    directory.rmdir()
+    finally:
+        for lock_fd in locks:
+            os.close(lock_fd)

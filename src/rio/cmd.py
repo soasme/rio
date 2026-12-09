@@ -313,6 +313,9 @@ class CmdManager:
                         },
                     }
                 )
+                # Waiters see the result now; best-effort after-hooks must not delay them.
+                running.stopped.set()
+                running.done.set()
                 if self.extensions is not None and self.ext_ctx is not None:
                     from rio.extensions.types import AfterCmdEvent
 
@@ -337,8 +340,6 @@ class CmdManager:
                         },
                         cwd=self.cwd,
                     )
-                running.stopped.set()
-                running.done.set()
 
         thread = threading.Thread(target=_monitor, name=f"rio-cmd-{job_id}", daemon=True)
         running.thread = thread

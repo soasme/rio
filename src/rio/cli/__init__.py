@@ -9,8 +9,8 @@ import signal
 import subprocess
 import sys
 import uuid
-from collections.abc import Sequence
-from contextlib import suppress
+from collections.abc import Generator, Sequence
+from contextlib import contextmanager, suppress
 from dataclasses import replace
 from pathlib import Path
 from typing import Any, NoReturn, get_args
@@ -52,21 +52,17 @@ def _add_extension_flags(
     for flag in extra_flags:
         dest = f"ext_flag__{flag.name}"
         opt = f"--{flag.name}"
-        if flag.flag_type == "bool":
-            parser.add_argument(
-                opt,
-                dest=dest,
-                action="store_true",
-                default=bool(flag.default),
-                help=flag.description or f"Extension flag ({flag.extension}).",
-            )
-        else:
-            parser.add_argument(
-                opt,
-                dest=dest,
-                default=str(flag.default) if flag.default is not False else "",
-                help=flag.description or f"Extension flag ({flag.extension}).",
-            )
+        help_text = flag.description or f"Extension flag ({flag.extension})."
+        try:
+            if flag.flag_type == "bool":
+                parser.add_argument(
+                    opt, dest=dest, action="store_true", default=bool(flag.default), help=help_text
+                )
+            else:
+                default = str(flag.default) if flag.default is not False else ""
+                parser.add_argument(opt, dest=dest, default=default, help=help_text)
+        except argparse.ArgumentError:
+            _die(ExtensionError(f"extension {flag.extension}: flag {opt} conflicts with rio"))
 
 
 def _extract_extension_flags(
@@ -433,14 +429,39 @@ def runs_dir() -> Path:
     return Path.home() / ".rio" / "runs"
 
 
+@contextmanager
+def _exit_on_signals() -> Generator[None, None, None]:
+    """Turn SIGTERM/SIGHUP into ``SystemExit`` so ``finally`` blocks restore launch files."""
+
+    def _exit(signum: int, _frame: Any) -> None:
+        raise SystemExit(128 + signum)
+
+    previous = {sig: signal.signal(sig, _exit) for sig in (signal.SIGTERM, signal.SIGHUP)}
+    try:
+        yield
+    finally:
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)
+
+
 def launch(spec: Launch, cwd: Path) -> int:
     """Write the launch files, run the CLI, then restore whatever the files replaced."""
-    with stage_launch_files(spec.files, cwd=cwd):
+    with _exit_on_signals(), stage_launch_files(spec.files, cwd=cwd):
         argv, env = resolve_launch(spec)
         try:
-            return subprocess.run(argv, cwd=cwd, env=env).returncode
+            proc = subprocess.Popen(argv, cwd=cwd, env=env)
         except FileNotFoundError:
             raise OSError(f"{spec.argv[0]} is not installed or not on PATH") from None
+        try:
+            return proc.wait()
+        finally:
+            if proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait()
 
 
 def _mcp(args: argparse.Namespace) -> None:
@@ -470,22 +491,18 @@ def _mcp(args: argparse.Namespace) -> None:
         if sock_path is not None:
             emit_session_event(sock_path, token, event)
 
-    def _exit(signum: int, _frame: Any) -> None:
-        raise SystemExit(128 + signum)
-
     # SIGTERM/SIGHUP unwind serve() so running calls are cancelled and /cmd jobs,
     # sockets, and external MCP servers are cleaned up.
-    signal.signal(signal.SIGTERM, _exit)
-    signal.signal(signal.SIGHUP, _exit)
-    mcp.serve(
-        mcp.Server(
-            cwd,
-            out.resolve(),
-            servers=servers,
-            on_event=_emit if sock_path is not None else None,
-            extensions=runtime if runtime.loaded_extensions() else None,
+    with _exit_on_signals():
+        mcp.serve(
+            mcp.Server(
+                cwd,
+                out.resolve(),
+                servers=servers,
+                on_event=_emit if sock_path is not None else None,
+                extensions=runtime if runtime.loaded_extensions() else None,
+            )
         )
-    )
 
 
 def _acp(args: argparse.Namespace) -> None:

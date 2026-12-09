@@ -53,7 +53,9 @@ For `claude`, `codex`, and `gemini`, Rio raises the CLI's MCP tool timeout to on
 day so the model's `timeout_s` decides; `agy` runs with `--print-timeout 0s`.
 
 For `agy`, Rio writes `.agents/mcp_config.json` for the run and restores the
-previous file (or removes its own) when the CLI exits. Gemini's system settings
+previous file with its permissions (or removes its own) when the CLI exits, including on
+`SIGTERM`/`SIGHUP`. A second concurrent `agy` run in the same workspace fails instead of
+overwriting the first run's file. Gemini's system settings
 file replaces any admin system settings for that run.
 
 ## External MCP servers and extensions
