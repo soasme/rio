@@ -1,7 +1,7 @@
 """Plan 9-style Open Agent File System (OAFS v1) mounted at ``/`` for ``open()``.
 
 Provides progressive disclosure, devices, environment, asynchronous commands,
-process control, networking, service registry, mounted services, and docs
+process control, networking, capability manifest, mounted services, and docs
 using only Python's builtin ``open()`` — zero custom globals in Small Python:
 
 - ``/`` — root index of OAFS v1 namespaces
@@ -11,7 +11,7 @@ using only Python's builtin ``open()`` — zero custom globals in Small Python:
 - ``/cmd/`` — submit, inspect, stream, await, or cancel async command jobs
 - ``/proc/<pid>/{status,args,cwd,fd,output,wait,ctl,note,notepg}`` — Plan 9 ``proc(3)``
 - ``/net/{cs,dns,tcp,udp,tls}`` — Plan 9 ``ip(3)`` / ``ndb(8)`` networking
-- ``/srv/{oafs,mcp/*,ext/*,vfs/*,peer/*}`` — Plan 9 ``srv(3)`` registry & OAFS manifest
+- ``/srv/oafs`` — OAFS capability manifest (Plan 9 ``srv(3)`` location)
 - ``/mnt/`` — Plan 9 mounted services:
   - ``/mnt/mcp/<server>/<tool>`` (read / r+) — lazy discovery and MCP tool RPC
   - ``/mnt/skills/<source>/<path>`` — local and SHA-256 verified remote ``ext-skills``
@@ -82,7 +82,7 @@ ROOT_INDEX = (
     "{status,args,cwd,fd,output,wait,ctl,note,notepg}\n"
     "/net/    Plan 9 ip(3)/ndb(8) networking (tcp, udp, tls, cs, dns): clone, ctl, data, listen,"
     " local, remote, status\n"
-    "/srv/    Plan 9 srv(3) service registry (/srv/oafs manifest, mcp/*, ext/*, vfs/*, peer/*)\n"
+    "/srv/    /srv/oafs capability manifest (JSON)\n"
     "/mnt/    Plan 9 mounted services: /mnt/mcp/, /mnt/skills/, /mnt/inbox/,"
     " /mnt/ext/, /mnt/<custom>/\n"
     "/doc/    bundled Markdown docs including OAFS spec (open('/doc/oafs').read())\n"
@@ -376,30 +376,12 @@ class RioVfs:
             },
         }
 
-    def _service_map(self) -> dict[str, str]:
-        services: dict[str, str] = {"oafs": "/srv/oafs"}
-        for name in sorted(self.mcp_client.servers):
-            services[f"mcp/{name}"] = f"/mnt/mcp/{name}/"
-        if self.extensions is not None:
-            for tool in self.extensions.codemode_tools():
-                services[f"ext/{tool.name}"] = f"/mnt/ext/{tool.name}"
-            for mount in self.extensions.vfs_mounts():
-                services[f"vfs/{mount.namespace}"] = f"/mnt/{mount.namespace}/"
-        if self.inbox is not None:
-            for peer in self.inbox.peers():
-                services[f"peer/{peer.run_id}"] = "/mnt/inbox"
-        return services
-
     def _read_srv(self, rest: list[str]) -> str:
-        services = self._service_map()
         if not rest:
-            return "\n".join(sorted(services)) + "\n"
+            return "oafs\n"
         if rest == ["oafs"]:
             return json.dumps(self._oafs_manifest(), indent=2) + "\n"
-        key = "/".join(rest)
-        if key in services:
-            return f"service: {key}\nmount: {services[key]}\n"
-        raise FileNotFoundError(f"No such service: /srv/{key}")
+        raise FileNotFoundError(f"No such service: /srv/{'/'.join(rest)}")
 
     def _write_cmd(self, rest: list[str], payload: str, path: str) -> str:
         if len(rest) == 2 and rest[1] == "ctl":
