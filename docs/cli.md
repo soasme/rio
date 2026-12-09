@@ -3,6 +3,7 @@
 ```text
 rio run [-a AGENT] [-m MODEL] [-t LEVEL] [--cwd PATH] [--snapshot] [-e EXT]... TASK...
 rio mcp [--cwd PATH] [--out PATH] [--mcp-socket PATH] [-e EXT]...
+rio 9p [--cwd PATH] [--socket PATH]
 rio acp [-a AGENT] [-m MODEL] [-t LEVEL] [-e EXT]...
 rio ext {list,run} ...
 rio snapshot {create,list,restore} ...
@@ -58,6 +59,17 @@ and virtual paths under `/` (`/fs/`, `/cmd/`, `/mnt/mcp/`, `/mnt/skills/`,
 request. It returns captured output ending in `[exit N, Ts]`,
 `[killed after Ns timeout]`, or `[worker error, Ts]`. Output over 40,000 bytes shows
 its head and tail and the path of the full output.
+
+## `rio 9p`
+
+Serves the OAFS tree over 9P2000 on a Unix domain socket until SIGTERM, SIGHUP, or
+Ctrl-C, then kills remaining `/cmd` jobs. Prints the socket path on stdout.
+See [Serving OAFS over 9P](oafs.md#serving-oafs-over-9p).
+
+| Option | Description |
+| --- | --- |
+| `--cwd PATH` | Working directory served at `/fs/`; defaults to the current directory. |
+| `--socket PATH` | Socket path; defaults to `~/.rio/runs/RUN_ID/9p.sock`. A missing directory is created `0700`; an existing one must be `0700` or Rio refuses to start. The socket is `0600`. |
 
 ## `rio acp`
 

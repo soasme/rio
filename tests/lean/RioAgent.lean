@@ -357,4 +357,31 @@ theorem wsl_workspace_and_mnt :
     routesToVfs ["home", "u"] ["cmd"] = true := by
   decide
 
+/-! ## 9P2000 walk (`rio.ninep.Session.t_walk`)
+
+A walk binds the longest prefix of names that are not `""`, `.`, `..`, or contain `/`,
+so a walked fid never names a traversal segment. -/
+
+def walkNameOk (name : String) : Bool :=
+  name ≠ "" && name ≠ "." && name ≠ ".." && !name.contains '/'
+
+def walked (names : List String) : List String := names.takeWhile walkNameOk
+
+theorem walked_names_are_clean (names : List String) :
+    ∀ n ∈ walked names, walkNameOk n = true := by
+  induction names with
+  | nil => simp [walked]
+  | cons x xs ih =>
+    intro n h
+    unfold walked at h ih
+    by_cases hx : walkNameOk x = true
+    · simp only [List.takeWhile, hx, List.mem_cons] at h
+      rcases h with rfl | h
+      · exact hx
+      · exact ih n h
+    · simp [List.takeWhile, hx] at h
+
+theorem walk_stops_at_dotdot :
+    walked ["fs", "..", "etc"] = ["fs"] := by simp [walked, walkNameOk, List.takeWhile]
+
 end RioAgent
