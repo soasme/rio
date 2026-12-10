@@ -43,6 +43,8 @@ from rio.extensions.types import (
     ExtensionContext,
     ExtensionError,
     ExtensionInfo,
+    FinalOutputEvent,
+    FinalOutputResult,
     FlagDefinition,
     FlagType,
     InboxHookEvent,
@@ -85,6 +87,7 @@ EventHandler = Callable[[Any, ExtensionContext], Any]
 _EventT = TypeVar(
     "_EventT",
     BeforeRunEvent,
+    FinalOutputEvent,
     BeforePythonEvent,
     AfterPythonEvent,
     BeforeCmdEvent,
@@ -804,6 +807,19 @@ class ExtensionRuntime:
             return continuation
         finally:
             _CURRENT_CONTEXT.reset(tok)
+
+    def dispatch_final_output(
+        self, event: FinalOutputEvent, ctx: ExtensionContext
+    ) -> FinalOutputEvent:
+        return self._dispatch_transform(
+            "final_output",
+            event,
+            ctx,
+            FinalOutputResult,
+            lambda _cur, p: {
+                k: v for k, v in (("text", p.text), ("footer", p.footer)) if v is not None
+            },
+        )
 
     def dispatch_session_start(self, event: SessionStartEvent, ctx: ExtensionContext) -> None:
         self._active_context = ctx

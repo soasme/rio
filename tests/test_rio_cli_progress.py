@@ -13,13 +13,19 @@ import pytest
 from rio import agents
 from rio.cli import app, progress
 from rio.cli.progress import (
+    DEFAULT_FINAL_OUTPUT,
     ProgressDisplay,
     ProgressState,
     apply_event,
     clip_width,
+    format_cost,
+    format_tokens,
+    load_final_output_template,
+    render_final_footer,
     render_lines,
     sanitize_line,
 )
+from rio.extensions import RunUsage
 
 
 class _Tty(io.StringIO):
@@ -40,7 +46,7 @@ def _simulate_terminal(raw: str) -> tuple[list[str], int, bool]:
     rows: list[str] = [""]
     row = 0
     cursor_visible = True
-    tokens = re.split(r"(\x1b\[[0-9;?]*[A-Za-z]|\r|\n)", raw)
+    tokens = re.split(r"(\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-9;?]*[A-Za-z]|\r|\n)", raw)
     for tok in tokens:
         if not tok:
             continue
@@ -58,8 +64,8 @@ def _simulate_terminal(raw: str) -> tuple[list[str], int, bool]:
             row += 1
             while len(rows) <= row:
                 rows.append("")
-        elif tok.startswith("\x1b["):
-            continue  # color/dim/reset SGR
+        elif tok.startswith("\x1b"):
+            continue  # SGR color/dim/reset and OSC 8 hyperlink wrappers
         else:
             rows[row] += tok
     return rows, row, cursor_visible
@@ -245,6 +251,8 @@ print(json.dumps({
     "type": "result",
     "subtype": "success",
     "result": "Final concise answer.",
+    "total_cost_usd": 0.0042,
+    "usage": {"input_tokens": 1000, "output_tokens": 240},
 }), flush=True)
 """,
     )
@@ -254,6 +262,7 @@ print(json.dumps({
     monkeypatch.setenv("PATH", str(bin_dir))
     monkeypatch.setenv("RIO_PROGRAM_STATUS", "0")
     monkeypatch.setenv("RIO_PROGRESS", "1")
+    monkeypatch.delenv("RIO_FINAL_OUTPUT", raising=False)
     monkeypatch.setattr(agents, "SYSTEM_BIN_DIRS", ())
     project = tmp_path / "project"
     project.mkdir()
@@ -263,14 +272,101 @@ print(json.dumps({
 
     # Stdout contains ONLY the final text.
     assert captured.out == "Final concise answer.\n"
-    # Stderr showed thinking progress then erased every line back to empty screen + visible cursor.
+    # Stderr showed thinking progress, erased it, then printed default session | token | cost.
     assert "Analyzing repo" in captured.err
     assert "Running python" in captured.err
-    assert "Run:" not in captured.err
+    assert "\x1b]8;;file://" in captured.err
+    rows, _final_row, cursor_visible = _simulate_terminal(captured.err)
+    assert cursor_visible is True
+    visible = [line for line in rows if line]
+    assert len(visible) == 1
+    assert re.fullmatch(r"session:[0-9a-f]{8} \| 1,240 tokens \| \$0\.0042", visible[0])
+
+
+def test_final_output_footer_customization_via_config_env_and_extension(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Usage formatting helpers across providers
+    u = RunUsage()
+    u.ingest_event({"type": "thread.started", "thread_id": "thr-1"})
+    u.ingest_event({"type": "turn.completed", "usage": {"input_tokens": 80, "output_tokens": 20}})
+    assert u.session_id == "thr-1"
+    assert format_tokens(u) == "100 tokens"
+    assert format_cost(u) == "-"
+
+    gm_usage = RunUsage()
+    gm_usage.ingest_event({"type": "result", "stats": {"totalTokens": 1, "costUsd": 0.25}})
+    assert format_tokens(gm_usage) == "1 token"
+    assert format_cost(gm_usage) == "$0.25"
+
+    rendered = render_final_footer(
+        DEFAULT_FINAL_OUTPUT,
+        run_id="abcdef123456",
+        run_dir=tmp_path,
+        agent="claude",
+        model="sonnet",
+        returncode=0,
+        duration_s=1.5,
+        usage=gm_usage,
+        hyperlink=False,
+    )
+    assert rendered == f"{tmp_path.resolve()} | 1 token | $0.25"
+
+    # Config template precedence: RIO_FINAL_OUTPUT > config.json > default
+    cfg_home = tmp_path / "cfg"
+    cfg_home.mkdir()
+    (cfg_home / "config.json").write_text(
+        json.dumps({"final_output": "{agent}:{model} ({tokens})"}), encoding="utf-8"
+    )
+    monkeypatch.delenv("RIO_FINAL_OUTPUT", raising=False)
+    assert load_final_output_template(cfg_home) == "{agent}:{model} ({tokens})"
+    monkeypatch.setenv("RIO_FINAL_OUTPUT", "")
+    assert load_final_output_template(cfg_home) == ""
+
+    # End-to-end: empty RIO_FINAL_OUTPUT suppresses footer completely
+    bin_dir = tmp_path / "bin"
+    _write_fake_cli(
+        bin_dir,
+        "claude",
+        """
+import json
+print(json.dumps({"type": "result", "result": "Answer."}), flush=True)
+""",
+    )
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg-cfg"))
+    monkeypatch.setenv("PATH", str(bin_dir))
+    monkeypatch.setenv("RIO_PROGRAM_STATUS", "0")
+    monkeypatch.setenv("RIO_PROGRESS", "1")
+    monkeypatch.setenv("RIO_FINAL_OUTPUT", "")
+    monkeypatch.setattr(agents, "SYSTEM_BIN_DIRS", ())
+    project = tmp_path / "proj"
+    project.mkdir()
+
+    app(["run", "--cwd", str(project), "hi"])
+    captured = capsys.readouterr()
+    assert captured.out == "Answer.\n"
     rows, final_row, cursor_visible = _simulate_terminal(captured.err)
     assert cursor_visible is True
     assert final_row == 0
     assert all(line == "" for line in rows)
+
+    # End-to-end: extension final_output hook customizes both text and footer
+    ext = tmp_path / "custom_out.py"
+    ext.write_text(
+        "from rio.extensions import ExtensionAPI, FinalOutputEvent, FinalOutputResult\n"
+        "def setup(rio: ExtensionAPI) -> None:\n"
+        "    def fmt(ev: FinalOutputEvent, _ctx: object) -> FinalOutputResult:\n"
+        '        return FinalOutputResult(text=f"[ok] {ev.text}", footer=f"custom:{ev.agent}")\n'
+        '    rio.on("final_output", fmt)\n',
+        encoding="utf-8",
+    )
+    app(["run", "-e", str(ext), "--cwd", str(project), "hi"])
+    captured = capsys.readouterr()
+    assert captured.out == "[ok] Answer.\n"
+    rows, _row, _vis = _simulate_terminal(captured.err)
+    assert [line for line in rows if line] == ["custom:claude"]
 
 
 def test_cli_run_json_ignores_progress_even_when_env_forced(

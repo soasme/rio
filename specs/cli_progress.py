@@ -33,13 +33,20 @@ Phase = Literal["idle", "active", "cleared", "done"]
 @spec(
     init=Init(
         lambda s: (
-            s.phase == "idle" and s.drawn_lines == 0 and not s.cursor_hidden and not s.final_printed
+            s.phase == "idle"
+            and s.drawn_lines == 0
+            and not s.cursor_hidden
+            and not s.final_printed
+            and not s.footer_printed
         )
     ),
     bounded_height=Invariant(lambda s: 0 <= s.drawn_lines <= s.max_lines),
     cursor_hidden_iff_drawn=Invariant(lambda s: s.cursor_hidden == (s.drawn_lines > 0)),
     cleared_before_final_text=Invariant(
-        lambda s: implies(s.final_printed, s.drawn_lines == 0 and not s.cursor_hidden)
+        lambda s: implies(
+            s.final_printed or s.footer_printed,
+            s.drawn_lines == 0 and not s.cursor_hidden,
+        )
     ),
     cleared_leaves_zero_lines=Invariant(
         lambda s: implies(
@@ -53,6 +60,7 @@ class ProgressBlock(Protocol):
     drawn_lines: State[int]
     cursor_hidden: State[bool]
     final_printed: State[bool]
+    footer_printed: State[bool]
 
     def start(
         self,
@@ -94,22 +102,24 @@ class ProgressBlock(Protocol):
     ]: ...
 
     def print_final(
-        self,
+        self, with_footer: bool
     ) -> Annotated[
         None,
-        Requires(lambda s: s.phase == "cleared"),
+        Requires(lambda s, with_footer: s.phase == "cleared"),
         Action(
-            lambda s: (
-                prime(s.phase) == "done" and prime(s.final_printed) == True  # noqa: E712
+            lambda s, with_footer: (
+                prime(s.phase) == "done"
+                and prime(s.final_printed) == True  # noqa: E712
+                and prime(s.footer_printed) == with_footer
             )
         ),
-        Modifies("phase", "final_printed"),
+        Modifies("phase", "final_printed", "footer_printed"),
     ]: ...
 
 
 progress_block_model = Model(
     ProgressBlock,
     constants={"max_lines": 3},
-    domains={int: (1, 2, 3)},
+    domains={int: (1, 2, 3), bool: (False, True)},
     check_deadlock=False,
 )

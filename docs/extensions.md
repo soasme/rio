@@ -76,6 +76,7 @@ Handlers execute sequentially in extension load order, then registration order. 
 | `before_run` | `BeforeRunEvent`: `task: str`, `agent: str`, `model: str \| None`, `cwd: Path`, `system_prompt: str`, `env: dict[str, str]`, `iteration: int` | `BeforeRunResult`: `task`, `system_prompt`, `append_system`, `env`, `block: bool = False`, `reason: str = ""` |
 | `run_start` | `RunStartEvent`: `task: str`, `agent: str`, `model: str \| None`, `cwd: Path`, `run_id: str`, `iteration: int` | `None` |
 | `run_end` | `RunEndEvent`: `task: str`, `agent: str`, `model: str \| None`, `cwd: Path`, `run_id: str`, `returncode: int`, `cancelled: bool`, `iteration: int` | `RunEndResult`: `continue_task: str \| None = None` |
+| `final_output` | `FinalOutputEvent`: `text: str`, `footer: str`, `run_id: str`, `run_dir: Path`, `agent: str`, `returncode: int`, `model: str \| None`, `snapshot_id: str \| None`, `duration_s: float`, `usage: RunUsage` | `FinalOutputResult`: `text: str \| None`, `footer: str \| None` |
 | `session_start` | `SessionStartEvent`: `cwd: Path`, `run_id: str`, `out_dir: Path` | `None` |
 | `session_shutdown` | `SessionShutdownEvent`: `cwd: Path`, `run_id: str` | `None` |
 | `before_python` | `BeforePythonEvent`: `code: str`, `timeout_s: int`, `call_num: int` | `BeforePythonResult`: `code`, `timeout_s`, `block: bool = False`, `reason: str = ""` |

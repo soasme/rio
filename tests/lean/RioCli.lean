@@ -60,6 +60,24 @@ theorem progress_override_wins_in_compact (on terminal : Bool) :
 theorem progress_uses_tty_in_compact (terminal : Bool) :
     progressEnabled none terminal "compact" = terminal := rfl
 
+/-- Customizable final output footer: `RIO_FINAL_OUTPUT` > config > default
+    `{session} | {tokens} | {cost}`. Empty string suppresses the footer. -/
+def defaultFinalOutput : String := "{session} | {tokens} | {cost}"
+
+def resolveFinalOutput (envOverride configTemplate : Option String) : String :=
+  match envOverride with
+  | some s => s
+  | none => configTemplate.getD defaultFinalOutput
+
+theorem default_footer_is_session_tokens_cost :
+    resolveFinalOutput none none = "{session} | {tokens} | {cost}" := rfl
+
+theorem env_footer_overrides_config (env cfg : String) :
+    resolveFinalOutput (some env) (some cfg) = env := rfl
+
+theorem empty_env_footer_disables_output (cfg : Option String) :
+    resolveFinalOutput (some "") cfg = "" := rfl
+
 -- OSC 7501 program status. The environment override wins over terminal detection.
 def statusEnabled (override : Option Bool) (terminal : Bool) : Bool :=
   override.getD terminal

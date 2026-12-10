@@ -42,7 +42,7 @@ from rio.agents import (
 )
 from rio.cmd import CmdManager
 from rio.extensions.runtime import ExtensionRuntime, discover_extension_paths
-from rio.extensions.types import AgentRunResult, ExtensionContext
+from rio.extensions.types import AgentRunResult, ExtensionContext, RunUsage
 from rio.hooks import HookConfig, install_hooks, load_hooks
 from rio.inbox import (
     ActiveRun,
@@ -99,6 +99,7 @@ class RunResult:
     stdout: str = ""
     stderr: str = ""
     events: list[dict[str, Any]] = field(default_factory=list)
+    usage: RunUsage = field(default_factory=RunUsage)
 
     @property
     def ok(self) -> bool:
@@ -118,6 +119,7 @@ class RunResult:
             "returncode": self.returncode,
             "ok": self.ok,
             "snapshot_id": self.snapshot_id,
+            "usage": self.usage.to_dict(),
         }
 
 
@@ -427,6 +429,14 @@ def run(
     stdout_chunks: list[str] = []
     stderr_chunks: list[str] = []
     all_events: list[dict[str, Any]] = []
+    usage = RunUsage()
+
+    def _on_event_tracked(event: dict[str, Any]) -> None:
+        usage.ingest_event(event)
+        if on_event is not None:
+            on_event(event)
+
+    effective_on_event = _on_event_tracked if fmt == "json" else on_event
 
     def _execute(span: TelemetrySpan) -> RunResult:
         nonlocal code
@@ -465,7 +475,7 @@ def run(
                         fmt,
                         capture_output,
                         on_stdout,
-                        on_event,
+                        effective_on_event,
                         cancel,
                     ),
                     attributes={"agent": agent, "iteration": iteration, "format": fmt},
@@ -512,6 +522,7 @@ def run(
             stdout="".join(stdout_chunks),
             stderr="".join(stderr_chunks),
             events=all_events,
+            usage=usage,
         )
         safe_span_attrs(span, {"returncode": result.returncode, "ok": result.ok})
         return result
