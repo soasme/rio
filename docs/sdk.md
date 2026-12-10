@@ -11,6 +11,7 @@ Rio exposes a stable, typed top-level Python library API (`rio.API_VERSION == 1`
 | `rio.exec_code(...) -> CodeResult` | One-shot Small Python execution with OAFS v1 mounted at `/`. |
 | `rio.RunResult`, `rio.CodeResult` | Structured dataclass results with `.ok` and `.to_dict()`. |
 | `rio.steer()`, `rio.list_runs()` | Inspect and steer active Rio runs. |
+| `rio.list_sessions()`, `rio.resolve_session()`, `rio.load_session_history()`, `rio.SessionRecord`, `rio.SessionHistory` | Inspect recorded session metadata, full event history, and extension entries. |
 | `rio.render_prompt()`, `rio.list_prompts()`, `rio.PromptTemplate` | Load and expand user-owned `~/.config/rio/prompts/*.md` templates. |
 | `rio.InMemoryTelemetry`, `rio.TelemetryContext`, `rio.NOOP_TELEMETRY` | Zero-dependency passive callback-scoped telemetry spans for `rio.run()` and `rio.Session`. |
 | `rio.ExecutionBackend`, `rio.CmdBackend`, `rio.WorkspaceBackend`, `rio.NetBackend` | Pluggable OAFS execution backends registered via `ExtensionAPI.register_backend()`. |

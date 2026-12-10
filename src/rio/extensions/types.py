@@ -381,10 +381,10 @@ class RunUsage:
 
 @dataclass
 class FinalOutputEvent:
-    """Composable human-mode final output event before printing text and footer."""
+    """Composable human-mode final output event before printing status bar and text."""
 
     text: str
-    footer: str
+    status_bar: str
     run_id: str
     run_dir: Path
     agent: str
@@ -398,18 +398,18 @@ class FinalOutputEvent:
 
 @dataclass
 class FinalOutputResult:
-    """Optional overrides for the final text and/or footer printed by ``rio run``."""
+    """Optional overrides for the final text and/or status bar printed by ``rio run``."""
 
     text: str | None = None
-    footer: str | None = None
+    status_bar: str | None = None
 
     def __post_init__(self) -> None:
         _check_opt_str(self.text, "text")
-        _check_opt_str(self.footer, "footer")
+        _check_opt_str(self.status_bar, "status_bar")
 
     @classmethod
     def from_dict(cls, data: Any) -> FinalOutputResult:
-        return _from_mapping(cls, data, frozenset({"text", "footer"}))
+        return _from_mapping(cls, data, frozenset({"text", "status_bar"}))
 
 
 @dataclass
@@ -422,6 +422,8 @@ class RunUiStart:
     thinking: str | None
     cwd: Path
     stream: TextIO
+    run_id: str = ""
+    run_dir: Path | None = None
 
 
 @dataclass
@@ -429,7 +431,7 @@ class RunUiFinish:
     """Final state passed to a CLI UI when ``rio run`` completes or is interrupted."""
 
     text: str
-    footer: str
+    status_bar: str
     run_id: str
     run_dir: Path
     agent: str

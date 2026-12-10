@@ -60,23 +60,68 @@ theorem progress_override_wins_in_compact (on terminal : Bool) :
 theorem progress_uses_tty_in_compact (terminal : Bool) :
     progressEnabled none terminal "compact" = terminal := rfl
 
-/-- Customizable final output footer: `RIO_FINAL_OUTPUT` > config > default
-    `{session} | {tokens} | {cost} | {duration}`. Empty string suppresses the footer. -/
-def defaultFinalOutput : String := "{session} | {tokens} | {cost} | {duration}"
+/-- Customizable top status bar (header, no footer): `RIO_STATUS_BAR` >
+    `RIO_FINAL_OUTPUT` > config > default `{session} | {tokens} | {cost} | {duration}`.
+    Empty string suppresses the status bar. -/
+def defaultStatusBar : String := "{session} | {tokens} | {cost} | {duration}"
 
-def resolveFinalOutput (envOverride configTemplate : Option String) : String :=
-  match envOverride with
+def resolveStatusBar (envStatusBar envLegacy cfgStatusBar cfgLegacy : Option String) : String :=
+  match envStatusBar with
   | some s => s
-  | none => configTemplate.getD defaultFinalOutput
+  | none =>
+    match envLegacy with
+    | some s => s
+    | none =>
+      match cfgStatusBar with
+      | some s => s
+      | none => cfgLegacy.getD defaultStatusBar
 
-theorem default_footer_is_session_tokens_cost_duration :
-    resolveFinalOutput none none = "{session} | {tokens} | {cost} | {duration}" := rfl
+theorem default_status_bar_is_session_tokens_cost_duration :
+    resolveStatusBar none none none none = "{session} | {tokens} | {cost} | {duration}" := rfl
 
-theorem env_footer_overrides_config (env cfg : String) :
-    resolveFinalOutput (some env) (some cfg) = env := rfl
+theorem env_status_bar_overrides_config (env cfg : String) :
+    resolveStatusBar (some env) none (some cfg) none = env := rfl
 
-theorem empty_env_footer_disables_output (cfg : Option String) :
-    resolveFinalOutput (some "") cfg = "" := rfl
+theorem empty_env_status_bar_disables_bar (cfg : Option String) :
+    resolveStatusBar (some "") none cfg none = "" := rfl
+
+/-- Session ID prefix resolution for `rio session`: exact match wins, unique prefix
+    resolves, multiple matches fail closed as ambiguous, zero matches fail not-found. -/
+inductive ResolveOutcome where
+  | found (id : String)
+  | ambiguous
+  | notFound
+  deriving DecidableEq, Repr
+
+def isPrefixChars : List Char → List Char → Bool
+  | [], _ => true
+  | _, [] => false
+  | p :: ps, c :: cs => p == c && isPrefixChars ps cs
+
+def resolveSessionId (query : String) (known : List String) : ResolveOutcome :=
+  if query ∈ known then
+    .found query
+  else
+    match known.filter (fun id => isPrefixChars query.toList id.toList) with
+    | [single] => .found single
+    | [] => .notFound
+    | _ :: _ :: _ => .ambiguous
+
+theorem exact_session_id_wins (q : String) (rest : List String) :
+    resolveSessionId q (q :: rest) = .found q := by
+  simp [resolveSessionId]
+
+theorem unique_prefix_resolves :
+    resolveSessionId "a1b2" ["a1b2c3d4", "ffff0000"] = .found "a1b2c3d4" := by
+  decide
+
+theorem ambiguous_prefix_fails_closed :
+    resolveSessionId "aaaa" ["aaaa1111", "aaaa2222"] = .ambiguous := by
+  decide
+
+theorem missing_session_fails_not_found :
+    resolveSessionId "dead" ["a1b2c3d4"] = .notFound := by
+  decide
 
 /-- CLI UI selection for `rio run`: extensions can replace the entire human-mode UI,
     while `--format=json` and `RIO_PROGRESS=0` always keep UI disabled. -/

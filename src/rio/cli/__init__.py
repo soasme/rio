@@ -48,6 +48,13 @@ from rio.inbox import (
 )
 from rio.mcp_client import load_servers
 from rio.prompts import TEMPLATE_NAME_RE, render_prompt
+from rio.sessions import (
+    format_session_history,
+    format_session_list,
+    list_sessions,
+    load_session_history,
+    resolve_session,
+)
 from rio.snapshots import (
     SnapshotConflictError,
     SnapshotError,
@@ -334,6 +341,31 @@ def build_parser(
     _add_format_arg(steer_parser)
     steer_parser.set_defaults(handler=_steer, parser=steer_parser)
 
+    session_parser = commands.add_parser(
+        "session",
+        help="inspect recorded session history",
+        description="Inspect the full history of a session by ID, prefix, or latest.",
+    )
+    session_parser.add_argument(
+        "session_id",
+        nargs="?",
+        metavar="SESSION_ID",
+        help="Session ID, unique prefix, 'session:<id>', or 'last' (default: latest).",
+    )
+    session_parser.add_argument(
+        "--list",
+        action="store_true",
+        help="List recent recorded sessions.",
+    )
+    session_parser.add_argument(
+        "--limit",
+        type=int,
+        default=20,
+        help="Maximum sessions to show with --list (default: 20).",
+    )
+    _add_format_arg(session_parser)
+    session_parser.set_defaults(handler=_session)
+
     version_parser = commands.add_parser("version", help="print the installed version")
     _add_format_arg(version_parser)
     version_parser.set_defaults(handler=_version)
@@ -410,6 +442,7 @@ def _execute_agent_run(
     append_system: str = "",
     capture_output: bool = False,
     on_event: Callable[[dict[str, Any]], None] | None = None,
+    run_id: str | None = None,
 ) -> api.RunResult:
     return api.run(
         task,
@@ -426,6 +459,7 @@ def _execute_agent_run(
         append_system=append_system,
         capture_output=capture_output,
         on_event=on_event,
+        run_id=run_id,
         _launcher=_active_launcher(),
     )
 
@@ -489,6 +523,8 @@ def _run(args: argparse.Namespace) -> None:
         use_custom_ui or progress.enabled(sys.stderr, output_format=fmt)
     )
     if use_human_ui:
+        run_id = uuid.uuid4().hex
+        run_dir = ensure_private_dir(runs_dir() / run_id)
         start_info = RunUiStart(
             task=task,
             agent=args.agent,
@@ -496,13 +532,15 @@ def _run(args: argparse.Namespace) -> None:
             thinking=args.thinking,
             cwd=cwd,
             stream=sys.stderr,
+            run_id=run_id,
+            run_dir=run_dir,
         )
         ui: CliUi
         if ui_provider is not None and runtime is not None:
             ui_ctx = ExtensionContext(
                 cwd=cwd,
-                run_dir=runs_dir(),
-                run_id="",
+                run_dir=run_dir,
+                run_id=run_id,
                 mode="run",
                 runtime=runtime,
                 flag_overrides=flag_values,
@@ -533,15 +571,16 @@ def _run(args: argparse.Namespace) -> None:
                 flag_values=flag_values,
                 capture_output=True,
                 on_event=_handle_ui_event,
+                run_id=run_id,
             )
         except KeyboardInterrupt:
             wall_s = max(0.0, time.monotonic() - started_at)
             ui.finish(
                 RunUiFinish(
                     text="",
-                    footer="",
-                    run_id="",
-                    run_dir=runs_dir(),
+                    status_bar="",
+                    run_id=run_id,
+                    run_dir=run_dir,
                     agent=args.agent,
                     model=args.model,
                     returncode=130,
@@ -558,9 +597,9 @@ def _run(args: argparse.Namespace) -> None:
             ui.finish(
                 RunUiFinish(
                     text="",
-                    footer="",
-                    run_id="",
-                    run_dir=runs_dir(),
+                    status_bar="",
+                    run_id=run_id,
+                    run_dir=run_dir,
                     agent=args.agent,
                     model=args.model,
                     returncode=1,
@@ -577,8 +616,8 @@ def _run(args: argparse.Namespace) -> None:
         api_s = state.usage.api_duration_s
         status.report("done" if result.returncode == 0 else "error")
         final_text = state.resolved_final_text()
-        template = progress.load_final_output_template()
-        footer = progress.render_final_footer(
+        template = progress.load_status_bar_template()
+        status_bar = progress.render_status_bar(
             template,
             run_id=result.run_id,
             run_dir=result.run_dir,
@@ -603,7 +642,7 @@ def _run(args: argparse.Namespace) -> None:
             transformed = runtime.dispatch_final_output(
                 FinalOutputEvent(
                     text=final_text,
-                    footer=footer,
+                    status_bar=status_bar,
                     run_id=result.run_id,
                     run_dir=result.run_dir,
                     agent=args.agent,
@@ -617,11 +656,11 @@ def _run(args: argparse.Namespace) -> None:
                 out_ctx,
             )
             final_text = transformed.text
-            footer = transformed.footer
+            status_bar = transformed.status_bar
         ui.finish(
             RunUiFinish(
                 text=final_text,
-                footer=footer,
+                status_bar=status_bar,
                 run_id=result.run_id,
                 run_dir=result.run_dir,
                 agent=args.agent,
@@ -985,6 +1024,27 @@ def _steer(args: argparse.Namespace) -> None:
         print(f"Steered {target_id}")
     else:
         print(f"Queued for {target_id} (not running; delivered on its next turn)")
+
+
+def _session(args: argparse.Namespace) -> None:
+    fmt: OutputFormat = args.format
+    root = runs_dir()
+    if args.list:
+        records = list_sessions(root, limit=args.limit)
+        if fmt == "json":
+            _emit_json({"sessions": [rec.to_dict() for rec in records]})
+            return
+        print(format_session_list(records))
+        return
+    try:
+        run_dir = resolve_session(args.session_id, root=root)
+        history = load_session_history(run_dir)
+    except (FileNotFoundError, ValueError, OSError) as exc:
+        _die(exc, output_format=fmt)
+    if fmt == "json":
+        _emit_json(history.to_dict())
+        return
+    print(format_session_history(history))
 
 
 def _version(args: argparse.Namespace) -> None:

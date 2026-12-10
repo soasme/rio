@@ -1,9 +1,10 @@
-"""Ephemeral in-place thinking/progress block for ``rio run`` in human TTY mode.
+"""Live top status bar and ephemeral thinking/progress block for ``rio run`` in human TTY mode.
 
-Renders live progress (thinking traces, tool calls, tool output summaries) on stderr
-and erases the entire block on each update and on completion so that only the final
-assistant text remains on stdout. Disabled automatically in ``--format=json`` mode or
-when stderr is not a terminal (override with ``RIO_PROGRESS=1|0``).
+Renders a fixed top status bar (session link, tokens, cost, API/wall duration) that updates
+in realtime above an ephemeral thinking/tool-progress block on stderr. On completion, the
+ephemeral thinking block is erased, leaving the finalized status bar header on top and only
+the final assistant text below on stdout (no footer). Disabled automatically in
+``--format=json`` mode or when stderr is not a terminal (override with ``RIO_PROGRESS=1|0``).
 """
 
 from __future__ import annotations
@@ -15,6 +16,7 @@ import sys
 import threading
 import time
 import unicodedata
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, TextIO
@@ -26,7 +28,7 @@ from rio.extensions.types import RunUiFinish, RunUiStart, RunUsage
 MAX_BODY_LINES = 5
 DEFAULT_COLUMNS = 80
 TICK_INTERVAL_S = 0.5
-DEFAULT_FINAL_OUTPUT = "{session} | {tokens} | {cost} | {duration}"
+DEFAULT_STATUS_BAR = "{session} | {tokens} | {cost} | {duration}"
 
 _ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b.")
 _TEMPLATE_KEY_RE = re.compile(r"\{([a-z_]+)\}")
@@ -76,6 +78,58 @@ def clip_width(text: str, max_columns: int) -> str:
             break
         out.append(ch)
         width += w
+    return "".join(out)
+
+
+def clip_ansi_width(text: str, max_columns: int) -> str:
+    """Truncate ``text`` to ``max_columns`` visible cells, keeping OSC 8 / SGR escapes valid."""
+    if max_columns <= 0:
+        return ""
+    out: list[str] = []
+    width = 0
+    in_osc8 = False
+    pos = 0
+    truncated = False
+    for match in _ANSI_RE.finditer(text):
+        seg = text[pos : match.start()]
+        for ch in seg:
+            w = _char_width(ch)
+            if width + w > max_columns:
+                truncated = True
+                break
+            out.append(ch)
+            width += w
+        if truncated:
+            break
+        esc = match.group(0)
+        if esc.startswith("\x1b]8;"):
+            in_osc8 = not esc.startswith("\x1b]8;;\x1b\\") and not esc.startswith("\x1b]8;;\x07")
+        out.append(esc)
+        pos = match.end()
+    if not truncated:
+        for ch in text[pos:]:
+            w = _char_width(ch)
+            if width + w > max_columns:
+                truncated = True
+                break
+            out.append(ch)
+            width += w
+    if truncated:
+        if max_columns >= 3:
+            removed = 0
+            while out and width + 3 - removed > max_columns:
+                tok = out.pop()
+                if not tok.startswith("\x1b"):
+                    removed += _char_width(tok)
+            if in_osc8:
+                out.append("\x1b]8;;\x1b\\")
+                in_osc8 = False
+            out.append("...")
+        elif in_osc8:
+            out.append("\x1b]8;;\x1b\\")
+            in_osc8 = False
+    elif in_osc8:
+        out.append("\x1b]8;;\x1b\\")
     return "".join(out)
 
 
@@ -157,18 +211,21 @@ def format_duration(wall_s: float, api_s: float | None = None) -> str:
     return f"wall {format_seconds(wall_s)}"
 
 
-def load_final_output_template(home: Path | None = None) -> str:
-    """Resolve the final output footer template (``RIO_FINAL_OUTPUT`` > config > default)."""
-    env_override = os.environ.get("RIO_FINAL_OUTPUT")
-    if env_override is not None:
-        return env_override
-    raw = load_user_config(home).get("final_output")
-    if isinstance(raw, str):
-        return raw
-    return DEFAULT_FINAL_OUTPUT
+def load_status_bar_template(home: Path | None = None) -> str:
+    """Resolve the status bar template (``RIO_STATUS_BAR`` > config > default)."""
+    for env_key in ("RIO_STATUS_BAR", "RIO_FINAL_OUTPUT"):
+        env_override = os.environ.get(env_key)
+        if env_override is not None:
+            return env_override
+    cfg = load_user_config(home)
+    for cfg_key in ("status_bar", "final_output"):
+        raw = cfg.get(cfg_key)
+        if isinstance(raw, str):
+            return raw
+    return DEFAULT_STATUS_BAR
 
 
-def render_final_footer(
+def render_status_bar(
     template: str,
     *,
     run_id: str,
@@ -180,9 +237,10 @@ def render_final_footer(
     usage: RunUsage,
     api_duration_s: float | None = None,
     snapshot_id: str | None = None,
+    status: str | None = None,
     hyperlink: bool = True,
 ) -> str:
-    """Render a user-customizable final output footer in a single safe pass."""
+    """Render a user-customizable top status bar in a single safe pass."""
     if not template:
         return ""
     resolved = run_dir.resolve()
@@ -209,6 +267,7 @@ def render_final_footer(
         "wall_duration": format_seconds(duration_s),
         "returncode": str(returncode),
         "snapshot_id": snapshot_id or "-",
+        "status": status or ("done" if returncode == 0 else "error"),
     }
     return _TEMPLATE_KEY_RE.sub(lambda m: values.get(m.group(1), m.group(0)), template)
 
@@ -445,7 +504,7 @@ def _erase_sequence(drawn_lines: int) -> str:
 
 
 class ProgressDisplay:
-    """Thread-safe ephemeral thinking block on stderr that erases itself cleanly."""
+    """Thread-safe live top status bar + ephemeral thinking block on stderr."""
 
     def __init__(
         self,
@@ -453,10 +512,12 @@ class ProgressDisplay:
         *,
         columns: int | None = None,
         tick_interval_s: float = TICK_INTERVAL_S,
+        status_bar_fn: Callable[[ProgressState, float], str] | None = None,
     ) -> None:
         self._stream = sys.stderr if stream is None else stream
         self._columns = columns
         self._tick_interval_s = tick_interval_s
+        self._status_bar_fn = status_bar_fn
         self.state = ProgressState()
         self._lock = threading.Lock()
         self._started = time.monotonic()
@@ -492,7 +553,14 @@ class ProgressDisplay:
 
     def _draw_locked(self) -> None:
         elapsed = time.monotonic() - self._started
-        lines = render_lines(self.state, elapsed_s=elapsed, columns=self._terminal_columns())
+        cols = self._terminal_columns()
+        width = max(20, cols - 1)
+        lines: list[str] = []
+        if self._status_bar_fn is not None:
+            bar = self._status_bar_fn(self.state, elapsed)
+            if bar:
+                lines.append(clip_ansi_width(bar, width))
+        lines.extend(render_lines(self.state, elapsed_s=elapsed, columns=cols))
         prefix = _erase_sequence(self._drawn_lines)
         if not self._cursor_hidden:
             prefix = _HIDE_CURSOR + prefix
@@ -503,7 +571,7 @@ class ProgressDisplay:
         self._drawn_lines = len(lines)
 
     def start(self) -> None:
-        """Render the initial thinking block and start the elapsed-time ticker."""
+        """Render the initial status bar + thinking block and start the elapsed-time ticker."""
         with self._lock:
             self._started = time.monotonic()
             self._stop.clear()
@@ -521,14 +589,27 @@ class ProgressDisplay:
             self._ticker.start()
 
     def on_event(self, event: dict[str, Any]) -> None:
-        """Consume one NDJSON event and redraw the ephemeral block in place."""
+        """Consume one NDJSON event and redraw the status bar + thinking block in place."""
         with self._lock:
+            before_usage = (
+                self.state.usage.effective_total_tokens,
+                self.state.usage.cost_usd,
+                self.state.usage.api_duration_ms,
+                self.state.usage.model,
+            )
             changed = apply_event(self.state, event)
-            if changed and not self._stop.is_set():
+            after_usage = (
+                self.state.usage.effective_total_tokens,
+                self.state.usage.cost_usd,
+                self.state.usage.api_duration_ms,
+                self.state.usage.model,
+            )
+            usage_changed = self._status_bar_fn is not None and after_usage != before_usage
+            if (changed or usage_changed) and not self._stop.is_set():
                 self._draw_locked()
 
     def clear(self) -> None:
-        """Stop the ticker, erase the entire thinking block, and restore the cursor."""
+        """Stop the ticker, erase the entire live block, and restore the cursor."""
         self._stop.set()
         if self._ticker is not None and self._ticker.is_alive():
             self._ticker.join(timeout=1.0)
@@ -552,7 +633,7 @@ class ProgressDisplay:
 
 
 class DefaultCliUi:
-    """Default human-mode CLI UI: ephemeral stderr thinking block + final text + dimmed footer."""
+    """Default human-mode CLI UI: fixed top live status bar + ephemeral thinking + final text."""
 
     def __init__(
         self,
@@ -567,10 +648,30 @@ class DefaultCliUi:
 
     def start(self, info: RunUiStart) -> None:
         self._stream = info.stream
+        template = load_status_bar_template()
+
+        def _live_status_bar(state: ProgressState, elapsed_s: float) -> str:
+            if not template:
+                return ""
+            run_dir = info.run_dir if info.run_dir is not None else info.cwd
+            return render_status_bar(
+                template,
+                run_id=info.run_id,
+                run_dir=run_dir,
+                agent=info.agent,
+                model=info.model,
+                returncode=0,
+                duration_s=elapsed_s,
+                usage=state.usage,
+                status=state.status,
+                hyperlink=info.run_dir is not None,
+            )
+
         self._display = ProgressDisplay(
             info.stream,
             columns=self._columns,
             tick_interval_s=self._tick_interval_s,
+            status_bar_fn=_live_status_bar if template else None,
         )
         self._display.start()
 
@@ -584,11 +685,12 @@ class DefaultCliUi:
             self._display = None
         if info.interrupted:
             return
+        # Status bar stays fixed on top (header), followed by final assistant text (no footer).
+        if info.status_bar:
+            self._stream.write(f"{_DIM}{info.status_bar}{_RESET}\n")
+            self._stream.flush()
         if info.text:
             print(info.text.rstrip("\n"))
-        if info.footer:
-            self._stream.write(f"{_DIM}{info.footer}{_RESET}\n")
-            self._stream.flush()
         if info.returncode and info.stderr.strip():
             self._stream.write(info.stderr)
             if not info.stderr.endswith("\n"):
