@@ -17,6 +17,7 @@ LLM loops and exposes one versioned Python Extension API around the runtime:
 from __future__ import annotations
 
 import json
+import math
 import re
 import subprocess
 import threading
@@ -49,6 +50,7 @@ EventName = Literal[
     "before_run",
     "run_start",
     "run_end",
+    "final_output",
     "session_start",
     "session_shutdown",
     "before_python",
@@ -191,6 +193,132 @@ class RunEndResult:
     @classmethod
     def from_dict(cls, data: Any) -> RunEndResult:
         return _from_mapping(cls, data, frozenset({"continue_task"}))
+
+
+def _opt_nonneg_int(obj: dict[str, Any], *keys: str) -> int | None:
+    for key in keys:
+        val = obj.get(key)
+        if isinstance(val, int) and not isinstance(val, bool) and val >= 0:
+            return val
+    return None
+
+
+def _opt_nonneg_float(obj: dict[str, Any], *keys: str) -> float | None:
+    for key in keys:
+        val = obj.get(key)
+        if isinstance(val, (int, float)) and not isinstance(val, bool):
+            fval = float(val)
+            if math.isfinite(fval) and fval >= 0.0:
+                return fval
+    return None
+
+
+@dataclass
+class RunUsage:
+    """Token and cost usage reported by the agent CLI (``None`` when unavailable)."""
+
+    input_tokens: int | None = None
+    output_tokens: int | None = None
+    cache_read_tokens: int | None = None
+    cache_write_tokens: int | None = None
+    total_tokens: int | None = None
+    cost_usd: float | None = None
+    session_id: str | None = None
+
+    @property
+    def effective_total_tokens(self) -> int | None:
+        """Return explicit ``total_tokens`` or sum of input + output tokens when known."""
+        if self.total_tokens is not None:
+            return self.total_tokens
+        if self.input_tokens is not None or self.output_tokens is not None:
+            return (self.input_tokens or 0) + (self.output_tokens or 0)
+        return None
+
+    def _merge_mapping(self, data: dict[str, Any], *, overwrite: bool) -> None:
+        inp = _opt_nonneg_int(data, "input_tokens", "promptTokens", "prompt_tokens")
+        out = _opt_nonneg_int(data, "output_tokens", "responseTokens", "completion_tokens")
+        tot = _opt_nonneg_int(data, "total_tokens", "totalTokens")
+        cr = _opt_nonneg_int(
+            data, "cache_read_input_tokens", "cached_input_tokens", "cache_read_tokens"
+        )
+        cw = _opt_nonneg_int(data, "cache_creation_input_tokens", "cache_write_tokens")
+        cost = _opt_nonneg_float(data, "total_cost_usd", "cost_usd", "costUsd")
+        if inp is not None and (overwrite or self.input_tokens is None):
+            self.input_tokens = inp
+        if out is not None and (overwrite or self.output_tokens is None):
+            self.output_tokens = out
+        if tot is not None and (overwrite or self.total_tokens is None):
+            self.total_tokens = tot
+        if cr is not None and (overwrite or self.cache_read_tokens is None):
+            self.cache_read_tokens = cr
+        if cw is not None and (overwrite or self.cache_write_tokens is None):
+            self.cache_write_tokens = cw
+        if cost is not None and (overwrite or self.cost_usd is None):
+            self.cost_usd = cost
+
+    def ingest_event(self, event: dict[str, Any]) -> None:
+        """Update session ID, token counts, and USD cost from one NDJSON agent event."""
+        for key in ("session_id", "thread_id"):
+            sid = event.get(key)
+            if isinstance(sid, str) and sid.strip():
+                self.session_id = sid.strip()
+                break
+        top_cost = _opt_nonneg_float(event, "total_cost_usd", "cost_usd", "costUsd")
+        if top_cost is not None:
+            self.cost_usd = top_cost
+        is_summary = event.get("type") in ("result", "turn.completed")
+        usage = event.get("usage")
+        if isinstance(usage, dict):
+            self._merge_mapping(usage, overwrite=is_summary)
+        stats = event.get("stats")
+        if isinstance(stats, dict):
+            self._merge_mapping(stats, overwrite=is_summary)
+        message = event.get("message")
+        if isinstance(message, dict) and isinstance(message.get("usage"), dict):
+            self._merge_mapping(message["usage"], overwrite=False)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "input_tokens": self.input_tokens,
+            "output_tokens": self.output_tokens,
+            "cache_read_tokens": self.cache_read_tokens,
+            "cache_write_tokens": self.cache_write_tokens,
+            "total_tokens": self.effective_total_tokens,
+            "cost_usd": self.cost_usd,
+            "session_id": self.session_id,
+        }
+
+
+@dataclass
+class FinalOutputEvent:
+    """Composable human-mode final output event before printing text and footer."""
+
+    text: str
+    footer: str
+    run_id: str
+    run_dir: Path
+    agent: str
+    returncode: int
+    model: str | None = None
+    snapshot_id: str | None = None
+    duration_s: float = 0.0
+    usage: RunUsage = field(default_factory=RunUsage)
+
+
+@dataclass
+class FinalOutputResult:
+    """Optional overrides for the final text and/or footer printed by ``rio run``."""
+
+    text: str | None = None
+    footer: str | None = None
+
+    def __post_init__(self) -> None:
+        _check_opt_str(self.text, "text")
+        _check_opt_str(self.footer, "footer")
+
+    @classmethod
+    def from_dict(cls, data: Any) -> FinalOutputResult:
+        return _from_mapping(cls, data, frozenset({"text", "footer"}))
 
 
 @dataclass

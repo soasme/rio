@@ -31,6 +31,7 @@ from rio.extensions.types import (
     ExtensionBlockedError,
     ExtensionContext,
     ExtensionError,
+    FinalOutputEvent,
     FlagDefinition,
 )
 from rio.inbox import (
@@ -484,8 +485,50 @@ def _run(args: argparse.Namespace) -> None:
             _die(exc, output_format=fmt)
         status.report("done" if result.returncode == 0 else "error")
         final_text = display.final_text
+        template = progress.load_final_output_template()
+        footer = progress.render_final_footer(
+            template,
+            run_id=result.run_id,
+            run_dir=result.run_dir,
+            agent=args.agent,
+            model=args.model,
+            returncode=result.returncode,
+            duration_s=display.elapsed_s,
+            usage=display.usage,
+            snapshot_id=result.snapshot_id,
+            hyperlink=True,
+        )
+        if runtime is not None:
+            out_ctx = ExtensionContext(
+                cwd=cwd,
+                run_dir=result.run_dir,
+                run_id=result.run_id,
+                mode="run",
+                runtime=runtime,
+                flag_overrides=flag_values,
+            )
+            transformed = runtime.dispatch_final_output(
+                FinalOutputEvent(
+                    text=final_text,
+                    footer=footer,
+                    run_id=result.run_id,
+                    run_dir=result.run_dir,
+                    agent=args.agent,
+                    model=args.model,
+                    returncode=result.returncode,
+                    snapshot_id=result.snapshot_id,
+                    duration_s=display.elapsed_s,
+                    usage=display.usage,
+                ),
+                out_ctx,
+            )
+            final_text = transformed.text
+            footer = transformed.footer
         if final_text:
             print(final_text.rstrip("\n"))
+        if footer:
+            sys.stderr.write(f"\x1b[2m{footer}\x1b[0m\n")
+            sys.stderr.flush()
         if result.returncode:
             if result.stderr.strip():
                 sys.stderr.write(result.stderr)

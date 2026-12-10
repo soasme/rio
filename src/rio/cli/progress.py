@@ -16,15 +16,20 @@ import threading
 import time
 import unicodedata
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, TextIO
 
+from rio._util import load_user_config
 from rio.agents import OutputFormat
+from rio.extensions.types import RunUsage
 
 MAX_BODY_LINES = 5
 DEFAULT_COLUMNS = 80
 TICK_INTERVAL_S = 0.5
+DEFAULT_FINAL_OUTPUT = "{session} | {tokens} | {cost}"
 
 _ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b.")
+_TEMPLATE_KEY_RE = re.compile(r"\{([a-z_]+)\}")
 _HIDE_CURSOR = "\x1b[?25l"
 _SHOW_CURSOR = "\x1b[?25h"
 _DIM = "\x1b[2m"
@@ -108,6 +113,85 @@ def _summarize_tool_result(content: Any) -> str:
     return ""
 
 
+def extract_usage(target: RunUsage, event: dict[str, Any]) -> None:
+    """Extract session ID, token counts, and USD cost from one NDJSON agent event."""
+    target.ingest_event(event)
+
+
+def osc8_link(uri: str, label: str) -> str:
+    """Wrap ``label`` in an OSC 8 terminal hyperlink pointing to ``uri``."""
+    return f"\x1b]8;;{uri}\x1b\\{label}\x1b]8;;\x1b\\"
+
+
+def format_tokens(usage: RunUsage) -> str:
+    """Format total tokens for the final output footer."""
+    total = usage.effective_total_tokens
+    if total is None:
+        return "-"
+    return "1 token" if total == 1 else f"{total:,} tokens"
+
+
+def format_cost(usage: RunUsage) -> str:
+    """Format USD cost for the final output footer."""
+    if usage.cost_usd is None:
+        return "-"
+    if usage.cost_usd < 0.01:
+        return f"${usage.cost_usd:.4f}"
+    return f"${usage.cost_usd:.2f}"
+
+
+def load_final_output_template(home: Path | None = None) -> str:
+    """Resolve the final output footer template (``RIO_FINAL_OUTPUT`` > config > default)."""
+    env_override = os.environ.get("RIO_FINAL_OUTPUT")
+    if env_override is not None:
+        return env_override
+    raw = load_user_config(home).get("final_output")
+    if isinstance(raw, str):
+        return raw
+    return DEFAULT_FINAL_OUTPUT
+
+
+def render_final_footer(
+    template: str,
+    *,
+    run_id: str,
+    run_dir: Path,
+    agent: str,
+    model: str | None,
+    returncode: int,
+    duration_s: float,
+    usage: RunUsage,
+    snapshot_id: str | None = None,
+    hyperlink: bool = True,
+) -> str:
+    """Render a user-customizable final output footer in a single safe pass."""
+    if not template:
+        return ""
+    resolved = run_dir.resolve()
+    short_id = run_id[:8] if run_id else resolved.name[:8]
+    session_field = (
+        osc8_link(resolved.as_uri(), f"session:{short_id}") if hyperlink else str(resolved)
+    )
+    total_tok = usage.effective_total_tokens
+    values: dict[str, str] = {
+        "session": session_field,
+        "run_id": run_id,
+        "run_dir": str(resolved),
+        "session_id": usage.session_id or run_id,
+        "tokens": format_tokens(usage),
+        "input_tokens": "-" if usage.input_tokens is None else str(usage.input_tokens),
+        "output_tokens": "-" if usage.output_tokens is None else str(usage.output_tokens),
+        "total_tokens": "-" if total_tok is None else str(total_tok),
+        "cost": format_cost(usage),
+        "agent": agent,
+        "model": model or "-",
+        "duration": f"{duration_s:.1f}s",
+        "returncode": str(returncode),
+        "snapshot_id": snapshot_id or "-",
+    }
+    return _TEMPLATE_KEY_RE.sub(lambda m: values.get(m.group(1), m.group(0)), template)
+
+
 @dataclass
 class ProgressState:
     """Normalized progress snapshot and final-text accumulator across all agent CLIs."""
@@ -119,6 +203,7 @@ class ProgressState:
     stream_text: str = ""
     stream_thinking: str = ""
     fallback_lines: list[str] = field(default_factory=list)
+    usage: RunUsage = field(default_factory=RunUsage)
 
     def resolved_final_text(self) -> str:
         """Return the best final assistant text observed during the run."""
@@ -133,6 +218,7 @@ class ProgressState:
 
 def apply_event(state: ProgressState, event: dict[str, Any]) -> bool:
     """Fold one NDJSON agent event into ``state``; returns True if the display should refresh."""
+    extract_usage(state.usage, event)
     kind = event.get("type")
     if not isinstance(kind, str):
         return False
@@ -367,6 +453,16 @@ class ProgressDisplay:
     def final_text(self) -> str:
         with self._lock:
             return self.state.resolved_final_text()
+
+    @property
+    def usage(self) -> RunUsage:
+        with self._lock:
+            return self.state.usage
+
+    @property
+    def elapsed_s(self) -> float:
+        with self._lock:
+            return max(0.0, time.monotonic() - self._started)
 
     def _terminal_columns(self) -> int:
         if self._columns is not None:
