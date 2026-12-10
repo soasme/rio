@@ -30,9 +30,13 @@ arguments are joined.
 | `--format compact\|json` | Output format; defaults to `compact`. With `json`, Rio enables the agent CLI's streaming JSON/NDJSON flag, forwards every JSON event line on stdout (wrapping stray plain text as `{"type":"rio.stdout","text":...}`), and appends a final `{"type":"rio.run",...}` summary line (or `{"type":"rio.error",...}` on launch error) instead of printing `Run: DIR` on stderr. |
 | `-e`, `--extension PATH` | Load a Rio extension file or package directory (repeatable; custom extension flags registered via `rio.register_flag()` are accepted directly on `rio run`). |
 
-The agent CLI writes to the terminal directly. Rio then prints `Run: DIR` on
-stderr and exits with the CLI's exit code; 1 if `--cwd` does not exist or the CLI
-cannot be launched, 130 on interrupt.
+In default human mode (`--format compact` when stderr is a terminal and `TERM` is
+not `dumb`), `rio run` shows an ephemeral in-place thinking/progress block on stderr
+that erases itself on each new update and clears completely when done, leaving only
+the final assistant text on stdout. Set `RIO_PROGRESS=1` or `RIO_PROGRESS=0` to force
+this block on or off. When stderr is not a terminal (or `RIO_PROGRESS=0`), the agent
+CLI writes directly and Rio prints `Run: DIR` on stderr. Rio exits with the CLI's
+exit code; 1 if `--cwd` does not exist or the CLI cannot be launched, 130 on interrupt.
 
 `rio run` reports its status to the terminal with
 [OSC 7501](https://mitchellh.com/writing/program-status-osc7501) on stderr:
@@ -140,6 +144,7 @@ turn; `rio steer` says so instead of `Steered`.
 | Variable | Surface | Purpose |
 | --- | --- | --- |
 | `RIO_PROGRAM_STATUS` | `rio run` | Set `1` or `0` to force OSC 7501 status reporting on or off. |
+| `RIO_PROGRESS` | `rio run` | Set `1` or `0` to force the ephemeral thinking/progress block on or off (default `compact` mode only). |
 | `RIO_MCP_SOCKET_TOKEN` | `rio acp` -> `rio mcp` | Per-session bearer token for `--mcp-socket` (stripped from `/cmd/` by default). |
 | `RIO_EXT_FLAGS` | `rio run` -> `rio mcp` | JSON object forwarding parsed extension CLI flag values into `rio mcp`. |
 
