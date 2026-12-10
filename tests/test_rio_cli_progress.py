@@ -14,18 +14,21 @@ import pytest
 from rio import agents
 from rio.cli import app, progress
 from rio.cli.progress import (
-    DEFAULT_FINAL_OUTPUT,
+    DEFAULT_STATUS_BAR,
+    DefaultCliUi,
     ProgressDisplay,
     ProgressState,
     apply_event,
+    clip_ansi_width,
     clip_width,
     format_cost,
     format_duration,
     format_seconds,
     format_tokens,
-    load_final_output_template,
-    render_final_footer,
+    load_status_bar_template,
+    osc8_link,
     render_lines,
+    render_status_bar,
     sanitize_line,
 )
 from rio.extensions import (
@@ -275,6 +278,7 @@ print(json.dumps({
     monkeypatch.setenv("PATH", str(bin_dir))
     monkeypatch.setenv("RIO_PROGRAM_STATUS", "0")
     monkeypatch.setenv("RIO_PROGRESS", "1")
+    monkeypatch.delenv("RIO_STATUS_BAR", raising=False)
     monkeypatch.delenv("RIO_FINAL_OUTPUT", raising=False)
     monkeypatch.setattr(agents, "SYSTEM_BIN_DIRS", ())
     project = tmp_path / "project"
@@ -285,7 +289,8 @@ print(json.dumps({
 
     # Stdout contains ONLY the final text.
     assert captured.out == "Final concise answer.\n"
-    # Stderr showed thinking progress, erased it, then printed default footer.
+    # Stderr rendered the live top status bar + thinking progress, erased thinking,
+    # and left the finalized status bar header on top (no footer).
     assert "Analyzing repo" in captured.err
     assert "Running python" in captured.err
     assert "\x1b]8;;file://" in captured.err
@@ -299,7 +304,103 @@ print(json.dumps({
     )
 
 
-def test_final_output_footer_customization_via_config_env_and_extension(
+def test_default_cli_ui_status_bar_is_fixed_header_on_top_with_no_footer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("RIO_STATUS_BAR", raising=False)
+    monkeypatch.delenv("RIO_FINAL_OUTPUT", raising=False)
+    # Record stdout and stderr into one unified timeline to prove header precedes final text.
+    timeline: list[tuple[str, str]] = []
+
+    class _Stream(io.StringIO):
+        def write(self, s: str) -> int:
+            timeline.append(("stderr", s))
+            return super().write(s)
+
+    class _Stdout(io.StringIO):
+        def write(self, s: str) -> int:
+            timeline.append(("stdout", s))
+            return super().write(s)
+
+    err = _Stream()
+    out = _Stdout()
+    monkeypatch.setattr(sys, "stdout", out)
+
+    ui = DefaultCliUi(columns=120, tick_interval_s=0)
+    run_dir = tmp_path / "deadbeef0000"
+    run_dir.mkdir()
+    ui.start(
+        RunUiStart(
+            task="test",
+            agent="claude",
+            model="sonnet",
+            thinking=None,
+            cwd=tmp_path,
+            stream=err,
+            run_id="deadbeef0000",
+            run_dir=run_dir,
+        )
+    )
+    # Immediately after start: line 0 is live status bar, line 1 is Thinking (0s).
+    assert ui._display is not None
+    assert ui._display.drawn_lines == 2
+    rows, _row, vis = _simulate_terminal(err.getvalue())
+    assert vis is False
+    assert rows[0].startswith("session:deadbeef | - | - | wall ")
+    assert rows[1].startswith("Thinking (")
+
+    # Event with tokens updates top status bar in realtime without leaving line 0.
+    ui.on_event(
+        {
+            "type": "result",
+            "result": "Done.",
+            "duration_api_ms": 500,
+            "usage": {"input_tokens": 1000, "output_tokens": 200},
+        }
+    )
+    rows_mid, _row, _vis = _simulate_terminal(err.getvalue())
+    assert "session:deadbeef | 1,200 tokens | ~$0.0060 | api 0.5s / wall " in rows_mid[0]
+
+    # Finish: header written to stderr BEFORE final text on stdout; no stderr write afterwards.
+    timeline.clear()
+    final_bar = "session:deadbeef | 1,200 tokens | ~$0.0060 | api 0.5s / wall 1.0s"
+    ui.finish(
+        RunUiFinish(
+            text="Done.",
+            status_bar=final_bar,
+            run_id="deadbeef0000",
+            run_dir=run_dir,
+            agent="claude",
+            model="sonnet",
+            returncode=0,
+            wall_duration_s=1.0,
+            api_duration_s=0.5,
+        )
+    )
+    stderr_indices = [
+        i for i, (kind, chunk) in enumerate(timeline) if kind == "stderr" and final_bar in chunk
+    ]
+    stdout_indices = [
+        i for i, (kind, chunk) in enumerate(timeline) if kind == "stdout" and "Done." in chunk
+    ]
+    assert len(stderr_indices) == 1
+    assert len(stdout_indices) == 1
+    assert stderr_indices[0] < stdout_indices[0]
+    # No footer written after stdout final text
+    assert all(kind != "stderr" for kind, _ in timeline[stdout_indices[0] + 1 :])
+
+
+def test_clip_ansi_width_preserves_osc8_hyperlinks() -> None:
+    linked = f"{osc8_link('file:///tmp/run', 'session:12345678')} | 1,240 tokens | $0.0042"
+    clipped = clip_ansi_width(linked, 25)
+    assert "\x1b]8;;file:///tmp/run\x1b\\" in clipped
+    assert "\x1b]8;;\x1b\\" in clipped
+    assert clipped.endswith("...")
+    visible = re.sub(r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-9;?]*[A-Za-z]", "", clipped)
+    assert len(visible) <= 25
+
+
+def test_status_bar_customization_via_config_env_and_extension(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     # Usage formatting helpers across providers
@@ -315,8 +416,8 @@ def test_final_output_footer_customization_via_config_env_and_extension(
     assert format_tokens(gm_usage) == "1 token"
     assert format_cost(gm_usage) == "$0.2500"
 
-    rendered = render_final_footer(
-        DEFAULT_FINAL_OUTPUT,
+    rendered = render_status_bar(
+        DEFAULT_STATUS_BAR,
         run_id="abcdef123456",
         run_dir=tmp_path,
         agent="claude",
@@ -328,18 +429,19 @@ def test_final_output_footer_customization_via_config_env_and_extension(
     )
     assert rendered == f"{tmp_path.resolve()} | 1 token | $0.2500 | wall 1.5s"
 
-    # Config template precedence: RIO_FINAL_OUTPUT > config.json > default
+    # Config template precedence: RIO_STATUS_BAR > RIO_FINAL_OUTPUT > config.status_bar > default
     cfg_home = tmp_path / "cfg"
     cfg_home.mkdir()
     (cfg_home / "config.json").write_text(
-        json.dumps({"final_output": "{agent}:{model} ({tokens})"}), encoding="utf-8"
+        json.dumps({"status_bar": "{agent}:{model} ({tokens})"}), encoding="utf-8"
     )
+    monkeypatch.delenv("RIO_STATUS_BAR", raising=False)
     monkeypatch.delenv("RIO_FINAL_OUTPUT", raising=False)
-    assert load_final_output_template(cfg_home) == "{agent}:{model} ({tokens})"
-    monkeypatch.setenv("RIO_FINAL_OUTPUT", "")
-    assert load_final_output_template(cfg_home) == ""
+    assert load_status_bar_template(cfg_home) == "{agent}:{model} ({tokens})"
+    monkeypatch.setenv("RIO_STATUS_BAR", "")
+    assert load_status_bar_template(cfg_home) == ""
 
-    # End-to-end: empty RIO_FINAL_OUTPUT suppresses footer completely
+    # End-to-end: empty RIO_STATUS_BAR suppresses status bar completely
     bin_dir = tmp_path / "bin"
     _write_fake_cli(
         bin_dir,
@@ -355,7 +457,7 @@ print(json.dumps({"type": "result", "result": "Answer."}), flush=True)
     monkeypatch.setenv("PATH", str(bin_dir))
     monkeypatch.setenv("RIO_PROGRAM_STATUS", "0")
     monkeypatch.setenv("RIO_PROGRESS", "1")
-    monkeypatch.setenv("RIO_FINAL_OUTPUT", "")
+    monkeypatch.setenv("RIO_STATUS_BAR", "")
     monkeypatch.setattr(agents, "SYSTEM_BIN_DIRS", ())
     project = tmp_path / "proj"
     project.mkdir()
@@ -368,13 +470,15 @@ print(json.dumps({"type": "result", "result": "Answer."}), flush=True)
     assert final_row == 0
     assert all(line == "" for line in rows)
 
-    # End-to-end: extension final_output hook customizes both text and footer
+    # End-to-end: extension final_output hook customizes both text and status bar
     ext = tmp_path / "custom_out.py"
     ext.write_text(
         "from rio.extensions import ExtensionAPI, FinalOutputEvent, FinalOutputResult\n"
         "def setup(rio: ExtensionAPI) -> None:\n"
         "    def fmt(ev: FinalOutputEvent, _ctx: object) -> FinalOutputResult:\n"
-        '        return FinalOutputResult(text=f"[ok] {ev.text}", footer=f"custom:{ev.agent}")\n'
+        "        return FinalOutputResult(\n"
+        '            text=f"[ok] {ev.text}", status_bar=f"custom:{ev.agent}"\n'
+        "        )\n"
         '    rio.on("final_output", fmt)\n',
         encoding="utf-8",
     )
@@ -469,7 +573,7 @@ def test_cost_estimation_four_decimals_and_api_wall_duration(tmp_path: Path) -> 
     assert format_duration(4.2, 3.1) == "api 3.1s / wall 4.2s"
     assert format_duration(4.2, None) == "wall 4.2s"
 
-    rendered = render_final_footer(
+    rendered = render_status_bar(
         "{cost} | {duration} | api={api_duration} wall={wall_duration}",
         run_id="12345678",
         run_dir=tmp_path,

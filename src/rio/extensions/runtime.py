@@ -838,7 +838,7 @@ class ExtensionRuntime:
             ctx,
             FinalOutputResult,
             lambda _cur, p: {
-                k: v for k, v in (("text", p.text), ("footer", p.footer)) if v is not None
+                k: v for k, v in (("text", p.text), ("status_bar", p.status_bar)) if v is not None
             },
         )
 

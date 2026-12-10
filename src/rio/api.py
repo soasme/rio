@@ -16,6 +16,7 @@ import signal
 import subprocess
 import tempfile
 import threading
+import time
 import uuid
 from collections.abc import Callable, Generator, Mapping, Sequence
 from contextlib import contextmanager, suppress
@@ -57,6 +58,13 @@ from rio.inbox import (
 from rio.mcp_client import McpClient, McpServerConfig, load_servers
 from rio.mcp_skills import SkillCatalog
 from rio.net import NetManager, NetPolicy
+from rio.sessions import (
+    SessionRecord,
+    append_session_event,
+    utc_now_iso,
+    validate_run_id,
+    write_session_meta,
+)
 from rio.snapshots import RestoreResult, SnapshotError, SnapshotRecord, SnapshotStore
 from rio.snapshots import load_snapshots_enabled as _load_snapshots_enabled
 from rio.telemetry import TelemetryContext, TelemetrySpan, run_in_span, safe_span_attrs
@@ -332,6 +340,7 @@ def run(
     capture_output: bool = True,
     on_stdout: Callable[[str], None] | None = None,
     on_event: Callable[[dict[str, Any]], None] | None = None,
+    run_id: str | None = None,
     runs_root: Path | None = None,
     cancel: threading.Event | None = None,
     telemetry: TelemetryContext | None = None,
@@ -372,13 +381,33 @@ def run(
 
     root = runs_root if runs_root is not None else runs_dir()
     ensure_private_dir(root)
-    home = ensure_private_dir(root / uuid.uuid4().hex)
+    resolved_run_id = validate_run_id(run_id) if run_id is not None else uuid.uuid4().hex
+    home = ensure_private_dir(root / resolved_run_id)
 
     snap_store: SnapshotStore | None = None
     snap_id: str | None = None
     if snapshot or _load_snapshots_enabled():
         snap_store = SnapshotStore(resolved_cwd)
         snap_id = snap_store.create(label=f"run:{home.name}").snapshot_id
+
+    started_at = utc_now_iso()
+    started_mono = time.monotonic()
+    with suppress(OSError):
+        write_session_meta(
+            home,
+            SessionRecord(
+                run_id=home.name,
+                run_dir=home,
+                task=task,
+                agent=agent,
+                model=model,
+                thinking=thinking,
+                cwd=str(resolved_cwd),
+                status="running",
+                snapshot_id=snap_id,
+                started_at=started_at,
+            ),
+        )
 
     launcher = _launcher if _launcher is not None else _default_launcher
 
@@ -433,9 +462,19 @@ def run(
     stderr_chunks: list[str] = []
     all_events: list[dict[str, Any]] = []
     usage = RunUsage()
+    last_result_text = ""
 
     def _on_event_tracked(event: dict[str, Any]) -> None:
+        nonlocal last_result_text
         usage.ingest_event(event)
+        if event.get("type") == "result":
+            for key in ("result", "response", "text"):
+                val = event.get(key)
+                if isinstance(val, str) and val.strip():
+                    last_result_text = val
+                    break
+        with suppress(OSError):
+            append_session_event(home, event)
         if on_event is not None:
             on_event(event)
 
@@ -445,6 +484,8 @@ def run(
         nonlocal code
         current_task = task
         iteration = 0
+        final_status = "error"
+        final_returncode: int | None = None
         try:
             while True:
                 spec_run = Run(
@@ -509,10 +550,41 @@ def run(
                     iteration += 1
                     continue
                 break
+            final_returncode = code
+            final_status = "done" if code == 0 else "error"
+        except KeyboardInterrupt:
+            final_returncode = 130
+            final_status = "interrupted"
+            raise
         finally:
             if snap_store is not None and snap_id is not None:
                 with suppress(SnapshotError):
                     snap_store.finalize(snap_id)
+            wall_s = max(0.0, time.monotonic() - started_mono)
+            with suppress(OSError):
+                write_session_meta(
+                    home,
+                    SessionRecord(
+                        run_id=home.name,
+                        run_dir=home,
+                        task=task,
+                        agent=agent,
+                        model=model or usage.model,
+                        thinking=thinking,
+                        cwd=str(resolved_cwd),
+                        status=final_status,
+                        returncode=final_returncode,
+                        snapshot_id=snap_id,
+                        started_at=started_at,
+                        finished_at=utc_now_iso(),
+                        wall_duration_s=wall_s,
+                        api_duration_s=usage.api_duration_s,
+                        final_text=last_result_text
+                        or ("".join(stdout_chunks) if fmt != "json" else ""),
+                        stderr="".join(stderr_chunks),
+                        usage=usage.to_dict(),
+                    ),
+                )
 
         result = RunResult(
             returncode=code,

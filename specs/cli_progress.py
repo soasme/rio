@@ -1,9 +1,10 @@
-"""Ephemeral thinking/progress block and pluggable CliUi lifecycle in `rio run`.
+"""Live top status bar, ephemeral thinking block, and pluggable CliUi lifecycle in `rio run`.
 
-Models `rio.cli.progress.ProgressDisplay` + pluggable `CliUi` protocol:
-- Each update erases the previous block before drawing the new height (no line appending).
+Models `rio.cli.progress.ProgressDisplay` + `DefaultCliUi` + pluggable `CliUi` protocol:
+- Each update erases the previous block before redrawing the top status bar + thinking lines.
 - Cursor is hidden only while lines are drawn and restored on clear (normal exit or interrupt).
-- Final assistant text is printed only after the thinking block is completely erased.
+- On completion, the ephemeral block is erased first, then the finalized status bar header is
+  printed on top (if enabled) BEFORE the final assistant text (no footer).
 - Custom or default `CliUi` never activates in `--format=json` mode and always pairs `start`
   with a terminal `finish` (normal or interrupted) with no events delivered after finish.
 
@@ -30,7 +31,7 @@ from temporal_typing import (
     spec,
 )
 
-Phase = Literal["idle", "active", "cleared", "done"]
+Phase = Literal["idle", "active", "cleared", "header_done", "done"]
 
 
 @spec(
@@ -39,21 +40,25 @@ Phase = Literal["idle", "active", "cleared", "done"]
             s.phase == "idle"
             and s.drawn_lines == 0
             and not s.cursor_hidden
+            and not s.header_printed
             and not s.final_printed
-            and not s.footer_printed
         )
     ),
     bounded_height=Invariant(lambda s: 0 <= s.drawn_lines <= s.max_lines),
     cursor_hidden_iff_drawn=Invariant(lambda s: s.cursor_hidden == (s.drawn_lines > 0)),
-    cleared_before_final_text=Invariant(
+    cleared_before_output=Invariant(
         lambda s: implies(
-            s.final_printed or s.footer_printed,
+            s.header_printed or s.final_printed,
             s.drawn_lines == 0 and not s.cursor_hidden,
         )
     ),
+    no_header_after_final_text=Invariant(
+        lambda s: implies(s.phase == "header_done", not s.final_printed)
+    ),
     cleared_leaves_zero_lines=Invariant(
         lambda s: implies(
-            s.phase in ("cleared", "done"), s.drawn_lines == 0 and not s.cursor_hidden
+            s.phase in ("cleared", "header_done", "done"),
+            s.drawn_lines == 0 and not s.cursor_hidden,
         )
     ),
 )
@@ -62,8 +67,8 @@ class ProgressBlock(Protocol):
     phase: State[Phase]
     drawn_lines: State[int]
     cursor_hidden: State[bool]
+    header_printed: State[bool]
     final_printed: State[bool]
-    footer_printed: State[bool]
 
     def start(
         self,
@@ -104,19 +109,30 @@ class ProgressBlock(Protocol):
         Modifies("phase", "drawn_lines", "cursor_hidden"),
     ]: ...
 
-    def print_final(
-        self, with_footer: bool
+    def print_status_bar(
+        self, enabled: bool
     ) -> Annotated[
         None,
-        Requires(lambda s, with_footer: s.phase == "cleared"),
+        Requires(lambda s, enabled: s.phase == "cleared"),
         Action(
-            lambda s, with_footer: (
-                prime(s.phase) == "done"
-                and prime(s.final_printed) == True  # noqa: E712
-                and prime(s.footer_printed) == with_footer
+            lambda s, enabled: (
+                prime(s.phase) == "header_done" and prime(s.header_printed) == enabled
             )
         ),
-        Modifies("phase", "final_printed", "footer_printed"),
+        Modifies("phase", "header_printed"),
+    ]: ...
+
+    def print_final(
+        self,
+    ) -> Annotated[
+        None,
+        Requires(lambda s: s.phase == "header_done"),
+        Action(
+            lambda s: (
+                prime(s.phase) == "done" and prime(s.final_printed) == True  # noqa: E712
+            )
+        ),
+        Modifies("phase", "final_printed"),
     ]: ...
 
 

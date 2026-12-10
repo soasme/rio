@@ -67,6 +67,13 @@ from rio.inbox import ActiveRun, EventRecord
 from rio.mcp_client import McpServerConfig
 from rio.net import NetPolicy
 from rio.prompts import PromptTemplate, list_prompts, load_prompt, render_prompt, substitute_prompt
+from rio.sessions import (
+    SessionHistory,
+    SessionRecord,
+    list_sessions,
+    load_session_history,
+    resolve_session,
+)
 from rio.snapshots import (
     RestoreResult,
     SnapshotConflictError,
@@ -126,6 +133,8 @@ __all__ = [
     "RunUiStart",
     "RunUsage",
     "Session",
+    "SessionHistory",
+    "SessionRecord",
     "SnapshotConflictError",
     "SnapshotError",
     "SnapshotRecord",
@@ -139,9 +148,12 @@ __all__ = [
     "exec_code",
     "list_prompts",
     "list_runs",
+    "list_sessions",
     "load_prompt",
+    "load_session_history",
     "parse_json_line",
     "render_prompt",
+    "resolve_session",
     "run",
     "runs_dir",
     "steer",
