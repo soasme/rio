@@ -1,3 +1,8 @@
+# 0.17.1
+
+* feat(cli): pin live top status bar and add rio session history inspector ([#234](https://github.com/soasme/rio/pull/234))
+* feat(cli): add pluggable extension CLI UI and refine cost/duration footer ([#233](https://github.com/soasme/rio/pull/233))
+
 # 0.17.0
 
 * feat(cli): add explicit --mcp-config PATH option across CLI, ACP, and SDK ([#232](https://github.com/soasme/rio/pull/232))
