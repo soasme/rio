@@ -34,7 +34,8 @@ Paths are deduplicated by resolved path while preserving first-seen order. Untru
 | `register_tool` | `register_tool(tool: ToolDefinition)` | Registers a callable tool. Cannot override `"python"` or a tool owned by another extension (same extension may re-register). |
 | `set_tool_exposure` | `set_tool_exposure(name, exposure)` | Changes a tool between `"codemode"`, `"direct"`, and `"hidden"`. Call it during setup: agent CLIs read the tool list once at launch (Claude Code's `--allowedTools` is fixed), so a change mid-session is not seen. |
 | `get_tools` | `get_tools() -> list[ToolInfo]` | Returns sorted metadata snapshots for all registered extension tools. |
-| `register_vfs` | `register_vfs(namespace, *, description, read, write=None)` | Mounts `/mnt/<namespace>/` in Small Python's `open()` and adds it to `/mnt/`. Cannot override reserved OAFS namespaces (`fs`, `dev`, `env`, `cmd`, `proc`, `net`, `srv`, `mnt`, `doc`, `mcp`, `skills`, `inbox`, `ext`) or another extension's mount. |
+| `register_vfs` | `register_vfs(namespace, *, description, read, write=None)` | Mounts `/mnt/<namespace>/` in Small Python's `open()` and adds it to `/mnt/`. Cannot override reserved OAFS namespaces (`dev`, `env`, `cmd`, `net`, `mnt`, `tmp`, `mcp`, `skills`, `inbox`, `ext`, `scratch`) or another extension's mount. |
+| `register_backend` | `register_backend(backend: ExecutionBackend)` | Registers a pluggable OAFS execution backend (`cmd`, `workspace`, `net`, `env`, `close`). Makes OAFS location-transparent so a sandbox, container, micro-VM, or remote host can execute requests while Rio keeps hooks, policy, and agent CLIs on the host. When `workspace` is set, Small Python does not mount the host `cwd`. |
 | `register_mcp_server` | `register_mcp_server(name, config)` | Programmatically registers a stdio or Streamable HTTP `McpServerConfig` (or dict). Must specify exactly one of `command` or `url`. User `~/.config/rio/mcp.json` and ACP session servers take precedence on name collisions. |
 | `unregister_mcp_server` | `unregister_mcp_server(name)` | Removes an MCP server registered by the same extension. |
 | `register_command` | `register_command(name, handler, *, description="")` | Registers a workflow command `handler(argv: list[str], ctx: ExtensionContext) -> int \| None`, invoked via `rio ext run <name>`. |
@@ -105,6 +106,7 @@ Every event handler, tool `execute()`, VFS callback, and workflow command receiv
 | `ctx.exec(command, *, timeout_s=30, cwd=None)` | `ExecResult` | Run a host command (`str` via `bash -c` or `list[str]`) in its own process group; returns `ExecResult(returncode, stdout, stderr, timed_out)`. |
 | `ctx.create_snapshot(label="")` | `SnapshotRecord` | Capture a git-safe out-of-repo snapshot of `ctx.cwd`. |
 | `ctx.restore_snapshot(snapshot_id, *, force=False)` | `RestoreResult` | Conflict-checked restore of a snapshot. |
+| `ctx.call_tool(name, arguments=None)` | `Any` | Invoke another registered extension tool with recursion-depth protection (`MAX_NESTED_TOOL_DEPTH = 16`). |
 | `ctx.run_agent(task, *, agent="claude", model=None, cwd=None, snapshot=False, append_system="")` | `AgentRunResult` | Launch a bare ADE loop as a sub-workflow step (available in `"run"` and `"command"` modes; returns `AgentRunResult(returncode, run_dir, snapshot_id)`). |
 
 ## Workflow Examples

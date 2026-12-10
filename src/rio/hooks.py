@@ -222,4 +222,4 @@ def install_hooks(runtime: ExtensionRuntime, config: HookConfig, cwd: Path) -> N
         if config.post_mcp:
             rio.on("after_mcp", after_mcp)
 
-    runtime.load_setup("shell_hooks", setup, source="~/.config/rio/config.json")
+    runtime.load_setup("shell_hooks", setup, source="~/.config/rio/config.json", replaceable=True)

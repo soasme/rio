@@ -9,6 +9,7 @@ import os
 import signal
 import stat
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -16,7 +17,7 @@ from collections.abc import Generator, Mapping
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, TextIO
 
 _O_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
 
@@ -255,3 +256,18 @@ def stage_launch_files(
     finally:
         for lock_fd in locks:
             os.close(lock_fd)
+
+
+@contextmanager
+def guard_stdout() -> Generator[TextIO, None, None]:
+    """Reserve the current ``sys.stdout`` for structured protocol output.
+
+    Inside the context, ``sys.stdout`` points at ``sys.stderr`` so stray ``print()``
+    calls from extensions or libraries cannot corrupt JSON/JSON-RPC frames.
+    """
+    protocol_out = sys.stdout
+    sys.stdout = sys.stderr
+    try:
+        yield protocol_out
+    finally:
+        sys.stdout = protocol_out

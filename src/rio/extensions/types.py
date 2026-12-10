@@ -25,9 +25,9 @@ from contextlib import suppress
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, get_args
+from typing import TYPE_CHECKING, Any, Literal, Protocol, get_args
 
-from rio._util import append_private_jsonl, kill_process_group
+from rio._util import CallScope, append_private_jsonl, kill_process_group
 from rio.inbox import EventInbox, EventPriority
 from rio.snapshots import RestoreResult, SnapshotRecord, SnapshotStore
 
@@ -36,8 +36,9 @@ if TYPE_CHECKING:
 
 API_VERSION = 1
 MAX_CONTINUATIONS = 8
+MAX_NESTED_TOOL_DEPTH = 16
 RESERVED_VFS_NAMESPACES = frozenset(
-    {"dev", "env", "cmd", "net", "mnt", "tmp", "mcp", "skills", "inbox", "ext"}
+    {"dev", "env", "cmd", "net", "mnt", "tmp", "mcp", "skills", "inbox", "ext", "scratch"}
 )
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 
@@ -444,6 +445,88 @@ class VfsProvider:
     extension: str = ""
 
 
+class CmdHandle(Protocol):
+    """Running command handle returned by an extension ``CmdBackend``."""
+
+    @property
+    def pid(self) -> int: ...
+
+    def wait(self, timeout_s: float | None = None) -> int: ...
+
+    def kill(self) -> None: ...
+
+
+@dataclass
+class CmdStartRequest:
+    """Validated ``/cmd/`` execution request passed to an extension ``CmdBackend``."""
+
+    command: str
+    cwd: Path
+    rel_cwd: str
+    env: dict[str, str]
+    timeout_s: int
+    out_path: Path
+    err_path: Path
+
+
+@dataclass
+class CmdBackend:
+    """Extension backend deciding where and how ``/cmd/`` commands run."""
+
+    start: Callable[[CmdStartRequest, ExtensionContext], CmdHandle]
+    is_dir: Callable[[str, ExtensionContext], bool] | None = None
+
+
+@dataclass
+class WorkspaceBackend:
+    """Extension backend deciding where and how workspace files are read, written, and listed.
+
+    When registered, Small Python does not mount the host workspace directory; every
+    workspace ``open()`` routes through these callbacks with containment-checked
+    POSIX relative paths (``""`` for workspace root).
+    """
+
+    read: Callable[[str, ExtensionContext], bytes]
+    write: Callable[[str, bytes, bool, ExtensionContext], None]
+    list_dir: Callable[[str, ExtensionContext], list[str]]
+    is_dir: Callable[[str, ExtensionContext], bool] | None = None
+
+
+@dataclass
+class NetBackend:
+    """Extension backend deciding where and how ``/net/`` requests execute."""
+
+    read: Callable[[list[str], CallScope | None, ExtensionContext], str]
+    write: Callable[[list[str], str, CallScope | None, ExtensionContext], str]
+    close: Callable[[], None] | None = None
+
+
+@dataclass
+class ExecutionBackend:
+    """Pluggable execution backend making OAFS transparent to where work runs.
+
+    Each capability (``cmd``, ``workspace``, ``net``, ``env``) is optional and
+    orthogonal; omitted capabilities fall back to Rio's local host runtime.
+    """
+
+    name: str
+    description: str = ""
+    cmd: CmdBackend | None = None
+    workspace: WorkspaceBackend | None = None
+    net: NetBackend | None = None
+    env: Callable[[ExtensionContext], Mapping[str, str]] | None = None
+    close: Callable[[], None] | None = None
+    extension: str = ""
+
+    def __post_init__(self) -> None:
+        if not valid_name(self.name):
+            raise ValueError(f"Invalid backend name: {self.name!r}")
+        if self.cmd is None and self.workspace is None and self.net is None and self.env is None:
+            raise ValueError(
+                "ExecutionBackend must provide at least one of cmd, workspace, net, or env"
+            )
+
+
 @dataclass
 class FlagDefinition:
     """Custom CLI flag registered by an extension."""
@@ -523,6 +606,7 @@ class ExtensionInfo:
     name: str
     source: str
     api_version: int = API_VERSION
+    replaceable: bool = False
 
 
 # =============================================================================
@@ -680,6 +764,10 @@ class ExtensionContext:
 
     def restore_snapshot(self, snapshot_id: str, *, force: bool = False) -> RestoreResult:
         return SnapshotStore(self.cwd, root=self._snapshots_root).restore(snapshot_id, force=force)
+
+    def call_tool(self, name: str, arguments: dict[str, Any] | None = None) -> Any:
+        """Invoke another registered extension tool with recursion-depth protection."""
+        return self._runtime.execute_tool(name, dict(arguments or {}), self)
 
     def run_agent(
         self,

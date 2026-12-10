@@ -289,18 +289,28 @@ class _Connection:
         config: McpServerConfig,
         *,
         on_notification: NotificationCallback | None = None,
+        cwd: Path | None = None,
     ) -> None:
         self.name = name
         self.config = config
         self._on_notification = on_notification
+        self._cwd = cwd.resolve() if cwd is not None else None
         self.next_id = 0
         self._id_lock = threading.Lock()
         self._write_lock = threading.Lock()
         self._pending_lock = threading.Lock()
+        self._cache_lock = threading.Lock()
+        self._oauth_lock = threading.Lock()
         self._pending: dict[int, tuple[threading.Event, list[dict[str, Any]]]] = {}
         self._stdio_eof = False
         self._stdio_error: str | None = None
         self._reader_thread: threading.Thread | None = None
+        self._sse_thread: threading.Thread | None = None
+        self._sse_resp: Any = None
+        self._closed = False
+        self._last_progress = 0.0
+        self._tools_cache: list[dict[str, Any]] | None = None
+        self._resources_cache: list[dict[str, Any]] | None = None
         self.process: subprocess.Popen[bytes] | None = None
         self.session_id: str | None = None
         self.bearer_token: str | None = None
@@ -339,11 +349,17 @@ class _Connection:
     def _initialize(self) -> None:
         """Run the MCP ``initialize`` handshake (again, after an HTTP session expires)."""
         self.protocol_version = None
+        with self._cache_lock:
+            self._tools_cache = None
+            self._resources_cache = None
+        client_caps: dict[str, Any] = {"extensions": {TASKS_EXTENSION: {}}}
+        if self._cwd is not None:
+            client_caps["roots"] = {}
         init_result = self.request(
             "initialize",
             {
                 "protocolVersion": PROTOCOL_VERSION,
-                "capabilities": {"extensions": {TASKS_EXTENSION: {}}},
+                "capabilities": client_caps,
                 "clientInfo": {"name": "rio", "version": "0"},
             },
         )
@@ -355,17 +371,108 @@ class _Connection:
             if isinstance(exts, dict):
                 self.server_extensions = dict(exts)
         self._notify("notifications/initialized")
+        if (
+            self.config.url
+            and self._on_notification is not None
+            and not self._closed
+            and (self._sse_thread is None or not self._sse_thread.is_alive())
+        ):
+            self._sse_thread = threading.Thread(
+                target=self._listen_http_sse,
+                name=f"rio-mcp-sse-{self.name}",
+                daemon=True,
+            )
+            self._sse_thread.start()
 
     def _dispatch_notification(self, message: dict[str, Any]) -> None:
         method = message.get("method")
         if not isinstance(method, str) or not method:
             return
+        if method == "notifications/tools/list_changed":
+            with self._cache_lock:
+                self._tools_cache = None
+        elif method == "notifications/resources/list_changed":
+            with self._cache_lock:
+                self._resources_cache = None
+        elif method == "notifications/progress":
+            self._last_progress = time.monotonic()
         raw_params = message.get("params")
         params: dict[str, Any] = raw_params if isinstance(raw_params, dict) else {}
         cb = self._on_notification
         if cb is not None:
             with suppress(Exception):
                 cb(self.name, method, params)
+
+    def _listen_http_sse(self) -> None:
+        """Listen to optional Streamable HTTP GET SSE notifications with Last-Event-ID."""
+        assert self.config.url is not None
+        last_event_id: str | None = None
+        backoff = 0.25
+        while not self._closed:
+            headers = {
+                **self.config.resolved_headers(),
+                "Accept": "text/event-stream",
+            }
+            if self.bearer_token:
+                headers["Authorization"] = f"Bearer {self.bearer_token}"
+            if self.session_id:
+                headers["Mcp-Session-Id"] = self.session_id
+            if self.protocol_version:
+                headers["MCP-Protocol-Version"] = self.protocol_version
+            if last_event_id:
+                headers["Last-Event-ID"] = last_event_id
+            req = urllib.request.Request(self.config.url, headers=headers, method="GET")
+            try:
+                resp = _NO_REDIRECT_OPENER.open(req, timeout=REQUEST_TIMEOUT_S)
+            except urllib.error.HTTPError as exc:
+                if exc.code in (400, 401, 403, 404, 405, 501):
+                    return
+                if self._closed:
+                    return
+                time.sleep(min(backoff, 5.0))
+                backoff = min(backoff * 2, 5.0)
+                continue
+            except OSError:
+                if self._closed:
+                    return
+                time.sleep(min(backoff, 5.0))
+                backoff = min(backoff * 2, 5.0)
+                continue
+            self._sse_resp = resp
+            try:
+                ctype = str(resp.headers.get("Content-Type", "")).lower()
+                if "text/event-stream" not in ctype:
+                    return
+                backoff = 0.25
+                data_lines: list[str] = []
+                while not self._closed:
+                    raw = resp.readline(MAX_STDIO_LINE_BYTES + 1)
+                    if not raw:
+                        break
+                    line = raw.decode("utf-8", errors="replace").rstrip("\r\n")
+                    if not line:
+                        if data_lines:
+                            with suppress(ValueError):
+                                parsed = json.loads("\n".join(data_lines))
+                                if isinstance(parsed, dict) and "method" in parsed:
+                                    self._dispatch_notification(parsed)
+                            data_lines = []
+                    elif line.startswith("id:"):
+                        val = line[3:].strip()
+                        if val:
+                            last_event_id = val
+                    elif line.startswith("data:"):
+                        val = line[5:]
+                        data_lines.append(val[1:] if val.startswith(" ") else val)
+            except OSError:
+                pass
+            finally:
+                with suppress(Exception):
+                    resp.close()
+                self._sse_resp = None
+            if not self._closed:
+                time.sleep(min(backoff, 5.0))
+                backoff = min(backoff * 2, 5.0)
 
     def _read_stdio_loop(self) -> None:
         proc = self.process
@@ -414,10 +521,15 @@ class _Connection:
     def _answer_server_request(self, msg: dict[str, Any]) -> None:
         """Reply to a server-to-client request so the server never waits forever."""
         reply: dict[str, Any] = {"jsonrpc": "2.0", "id": msg["id"]}
-        if msg.get("method") == "ping":
+        method = msg.get("method")
+        if method == "ping":
             reply["result"] = {}
+        elif method == "roots/list" and self._cwd is not None:
+            reply["result"] = {
+                "roots": [{"uri": self._cwd.as_uri(), "name": self._cwd.name or str(self._cwd)}]
+            }
         else:
-            reply["error"] = {"code": -32601, "message": f"Method not found: {msg.get('method')}"}
+            reply["error"] = {"code": -32601, "message": f"Method not found: {method}"}
         with suppress(McpClientError):
             self._send(reply, expect_reply=False)
 
@@ -528,8 +640,14 @@ class _Connection:
 
     def _wait_reply(self, ev: threading.Event, scope: CallScope | None) -> None:
         if scope is None:
-            if not ev.wait(timeout=REQUEST_TIMEOUT_S):
-                raise _GaveUp(f"{self.name}: timed out waiting for response")
+            deadline = time.monotonic() + REQUEST_TIMEOUT_S
+            seen_progress = self._last_progress
+            while not ev.wait(timeout=min(max(deadline - time.monotonic(), 0.0), 0.1)):
+                if self._last_progress > seen_progress:
+                    seen_progress = self._last_progress
+                    deadline = max(deadline, seen_progress + REQUEST_TIMEOUT_S)
+                if time.monotonic() >= deadline:
+                    raise _GaveUp(f"{self.name}: timed out waiting for response")
             return
         while not ev.wait(timeout=min(scope.remaining(), 0.1)):
             if scope.cancel.is_set():
@@ -582,20 +700,34 @@ class _Connection:
         except OSError:
             raise McpClientError(f"{self.name}: HTTP transport failed") from None
 
+    def _refresh_oauth(
+        self, oauth: McpOAuth, www_authenticate: str, previous_token: str | None
+    ) -> None:
+        """Singleflight OAuth token refresh shared across concurrent 401/403 responses."""
+        assert self.config.url is not None
+        with self._oauth_lock:
+            if self.bearer_token is not None and self.bearer_token != previous_token:
+                return
+            try:
+                self.bearer_token = client_credentials_token(
+                    self.config.url, oauth, www_authenticate
+                )
+            except McpAuthError as exc:
+                raise McpClientError(f"{self.name}: OAuth failed ({exc})") from None
+
     def _send_http(
         self, message: dict[str, Any], payload: str, scope: CallScope | None
     ) -> list[dict[str, Any]]:
         assert self.config.url is not None
+        token_before = self.bearer_token
         status, resp_headers, body = self._post_http(message, payload, scope)
         oauth = self.config.resolved_oauth()
-        if status == 401 and oauth is not None:
-            # Expired or missing token: fetch a fresh one and retry this request once.
-            try:
-                self.bearer_token = client_credentials_token(
-                    self.config.url, oauth, resp_headers.get("www-authenticate", "")
-                )
-            except McpAuthError as exc:
-                raise McpClientError(f"{self.name}: OAuth failed ({exc})") from None
+        www_auth = resp_headers.get("www-authenticate", "")
+        if oauth is not None and (
+            status == 401 or (status == 403 and "insufficient_scope" in www_auth.lower())
+        ):
+            # Expired, missing, or insufficient-scope token: refresh once and retry.
+            self._refresh_oauth(oauth, www_auth, token_before)
             status, resp_headers, body = self._post_http(message, payload, scope)
         if status == 404 and self.session_id and self.protocol_version:
             # The server ended our session: start a new one and retry this request once.
@@ -634,7 +766,28 @@ class _Connection:
         return found
 
     def tools(self) -> list[dict[str, Any]]:
-        return self._paginate("tools/list", "tools")
+        with self._cache_lock:
+            if self._tools_cache is not None:
+                return list(self._tools_cache)
+        fetched = self._paginate("tools/list", "tools")
+        with self._cache_lock:
+            self._tools_cache = list(fetched)
+        return fetched
+
+    def resources(self) -> list[dict[str, Any]]:
+        with self._cache_lock:
+            if self._resources_cache is not None:
+                return list(self._resources_cache)
+        fetched = self._paginate("resources/list", "resources")
+        with self._cache_lock:
+            self._resources_cache = list(fetched)
+        return fetched
+
+    def resource_templates(self) -> list[dict[str, Any]]:
+        return self._paginate("resources/templates/list", "resourceTemplates")
+
+    def read_resource(self, uri: str, scope: CallScope | None = None) -> dict[str, Any]:
+        return self.request("resources/read", {"uri": uri}, scope)
 
     def call_tool(
         self, tool_name: str, args: dict[str, Any], scope: CallScope | None = None
@@ -707,6 +860,11 @@ class _Connection:
         return self._paginate("skills/list", "skills")
 
     def close(self) -> None:
+        self._closed = True
+        if self._sse_resp is not None:
+            with suppress(Exception):
+                self._sse_resp.close()
+            self._sse_resp = None
         if self.process is not None:
             if self.process.poll() is None:
                 kill_process_group(self.process)
@@ -715,6 +873,9 @@ class _Connection:
         if self._reader_thread is not None and self._reader_thread.is_alive():
             self._reader_thread.join(timeout=2.0)
             self._reader_thread = None
+        if self._sse_thread is not None and self._sse_thread.is_alive():
+            self._sse_thread.join(timeout=1.0)
+            self._sse_thread = None
 
 
 _NAME_PARAM = {
@@ -772,11 +933,13 @@ class McpClient:
         on_notification: NotificationCallback | None = None,
         extensions: ExtensionRuntime | None = None,
         ext_ctx: ExtensionContext | None = None,
+        cwd: Path | None = None,
     ) -> None:
         self.servers = dict(servers)
         self.on_notification = on_notification
         self.extensions = extensions
         self.ext_ctx = ext_ctx
+        self.cwd = cwd.resolve() if cwd is not None else None
         self.connections: dict[str, _Connection] = {}
         self.skill_digests: dict[tuple[str, str], str] = {}
         self.skill_sizes: dict[tuple[str, str], int] = {}
@@ -797,7 +960,7 @@ class McpClient:
             if name not in self.servers:
                 raise McpClientError(f"Unknown MCP server: {name}")
             config = self.servers[name]
-        conn = _Connection(name, config, on_notification=self.on_notification)
+        conn = _Connection(name, config, on_notification=self.on_notification, cwd=self.cwd)
         with self._lock:
             if self.closed:
                 conn.close()
@@ -812,6 +975,20 @@ class McpClient:
     def server_tools(self, server_name: str) -> list[dict[str, Any]]:
         """Return raw tool definitions from one external MCP server."""
         return self._connect(server_name).tools()
+
+    def server_resources(self, server_name: str) -> list[dict[str, Any]]:
+        """Return resource descriptors from one external MCP server."""
+        return self._connect(server_name).resources()
+
+    def server_resource_templates(self, server_name: str) -> list[dict[str, Any]]:
+        """Return resource template descriptors from one external MCP server."""
+        return self._connect(server_name).resource_templates()
+
+    def read_resource(
+        self, server_name: str, uri: str, scope: CallScope | None = None
+    ) -> dict[str, Any]:
+        """Read one resource URI from an external MCP server."""
+        return self._connect(server_name).read_resource(uri, scope)
 
     def call(self, name: str, args: dict[str, Any] | None = None) -> Any:
         """Call ``server.tool`` (polling tasks automatically when returned)."""

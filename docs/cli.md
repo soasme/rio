@@ -15,7 +15,9 @@ A subcommand is required. Bare `rio` prints usage to stderr and exits with statu
 ## `rio run`
 
 Runs a task with an agent CLI in headless mode and Rio's Small Python `python`
-codemode tool over MCP. A sole Markdown file is read as task text; otherwise the
+codemode tool over MCP. A sole Markdown file is read as task text; a leading
+`@NAME` expands user-owned `~/.config/rio/prompts/NAME.md` with positional
+arguments (`$1..$N`, `$@`, `$ARGUMENTS`, `${N:-default}`); otherwise the
 arguments are joined.
 
 | Option | Description |

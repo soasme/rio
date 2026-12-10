@@ -43,22 +43,37 @@ from rio.api import (
     steer,
 )
 from rio.extensions import (
+    CmdBackend,
+    CmdHandle,
+    CmdStartRequest,
+    ExecutionBackend,
     ExtensionAPI,
     ExtensionBlockedError,
     ExtensionContext,
     ExtensionError,
     ExtensionRuntime,
+    NetBackend,
     ToolDefinition,
+    WorkspaceBackend,
 )
 from rio.inbox import ActiveRun, EventRecord
 from rio.mcp_client import McpServerConfig
 from rio.net import NetPolicy
+from rio.prompts import PromptTemplate, list_prompts, load_prompt, render_prompt, substitute_prompt
 from rio.snapshots import (
     RestoreResult,
     SnapshotConflictError,
     SnapshotError,
     SnapshotRecord,
     SnapshotStore,
+)
+from rio.telemetry import (
+    NOOP_TELEMETRY,
+    InMemoryTelemetry,
+    RecordedEvent,
+    RecordedSpan,
+    TelemetryContext,
+    TelemetrySpan,
 )
 from rio.tools import CodeResult
 from rio.version import current_version
@@ -68,21 +83,31 @@ __version__ = current_version()
 __all__ = [
     "AGENT_SPECS",
     "API_VERSION",
+    "NOOP_TELEMETRY",
     "OUTPUT_FORMATS",
     "ActiveRun",
     "AgentName",
     "AgentSpec",
+    "CmdBackend",
+    "CmdHandle",
+    "CmdStartRequest",
     "CodeResult",
     "EventRecord",
+    "ExecutionBackend",
     "ExtensionAPI",
     "ExtensionBlockedError",
     "ExtensionContext",
     "ExtensionError",
     "ExtensionRuntime",
+    "InMemoryTelemetry",
     "Launch",
     "McpServerConfig",
+    "NetBackend",
     "NetPolicy",
     "OutputFormat",
+    "PromptTemplate",
+    "RecordedEvent",
+    "RecordedSpan",
     "RestoreResult",
     "Run",
     "RunResult",
@@ -91,15 +116,22 @@ __all__ = [
     "SnapshotError",
     "SnapshotRecord",
     "SnapshotStore",
+    "TelemetryContext",
+    "TelemetrySpan",
     "ThinkingLevel",
     "ToolDefinition",
+    "WorkspaceBackend",
     "__version__",
     "exec_code",
+    "list_prompts",
     "list_runs",
+    "load_prompt",
     "parse_json_line",
+    "render_prompt",
     "run",
     "runs_dir",
     "steer",
+    "substitute_prompt",
     "validate_agent_thinking",
     "validate_output_format",
 ]

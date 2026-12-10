@@ -10,10 +10,10 @@ import uuid
 from collections.abc import Callable, Sequence
 from dataclasses import asdict
 from pathlib import Path
-from typing import Any, NoReturn, get_args
+from typing import Any, NoReturn, TextIO, get_args
 
 from rio import acp, api, mcp
-from rio._util import ensure_private_dir
+from rio._util import ensure_private_dir, guard_stdout
 from rio.acp_broker import emit_session_event, fetch_session_servers
 from rio.agents import (
     AGENTS,
@@ -42,6 +42,7 @@ from rio.inbox import (
     send_steering,
 )
 from rio.mcp_client import load_servers
+from rio.prompts import TEMPLATE_NAME_RE, render_prompt
 from rio.snapshots import (
     SnapshotConflictError,
     SnapshotError,
@@ -50,8 +51,9 @@ from rio.snapshots import (
 from rio.version import current_version
 
 
-def _emit_json(payload: dict[str, Any]) -> None:
-    print(json.dumps(payload, separators=(",", ":")), flush=True)
+def _emit_json(payload: dict[str, Any], *, stream: TextIO | None = None) -> None:
+    target = sys.stdout if stream is None else stream
+    print(json.dumps(payload, separators=(",", ":")), file=target, flush=True)
 
 
 def _add_extension_flags(
@@ -96,9 +98,10 @@ def _die(
     code: int = 1,
     *,
     output_format: OutputFormat = "compact",
+    stream: TextIO | None = None,
 ) -> NoReturn:
     if output_format == "json":
-        _emit_json({"type": "rio.error", "error": str(message), "returncode": code})
+        _emit_json({"type": "rio.error", "error": str(message), "returncode": code}, stream=stream)
     else:
         print(f"rio: error: {message}", file=sys.stderr)
     raise SystemExit(code) from None
@@ -406,7 +409,10 @@ def _execute_agent_run(
 
 def _run(args: argparse.Namespace) -> None:
     fmt: OutputFormat = args.format
-    task = _resolve_task(args.task)
+    try:
+        task = _resolve_task(args.task)
+    except (FileNotFoundError, ValueError, OSError) as exc:
+        _die(exc, output_format=fmt)
     if not task:
         args.parser.error("a task or Markdown task file is required")
     try:
@@ -418,6 +424,39 @@ def _run(args: argparse.Namespace) -> None:
     ext_paths: list[Path] = getattr(args, "_ext_paths", [])
     flag_values = _extract_extension_flags(args, runtime) if runtime is not None else {}
     status.report("working")
+    if fmt == "json":
+        with guard_stdout() as protocol_out:
+            try:
+                result = _execute_agent_run(
+                    task=task,
+                    agent=args.agent,
+                    model=args.model,
+                    thinking=args.thinking,
+                    output_format=fmt,
+                    cwd=cwd,
+                    snapshot=args.snapshot,
+                    runtime=runtime,
+                    ext_paths=ext_paths,
+                    flag_values=flag_values,
+                    on_event=lambda ev: _emit_json(ev, stream=protocol_out),
+                )
+            except KeyboardInterrupt:
+                status.report("idle")
+                raise SystemExit(130) from None
+            except (
+                ExtensionBlockedError,
+                ExtensionError,
+                SnapshotError,
+                ValueError,
+                OSError,
+            ) as exc:
+                status.report("error")
+                _die(exc, output_format=fmt, stream=protocol_out)
+            status.report("done" if result.returncode == 0 else "error")
+            _emit_json(result.to_dict(), stream=protocol_out)
+            if result.returncode:
+                raise SystemExit(result.returncode)
+        return
     try:
         result = _execute_agent_run(
             task=task,
@@ -430,7 +469,6 @@ def _run(args: argparse.Namespace) -> None:
             runtime=runtime,
             ext_paths=ext_paths,
             flag_values=flag_values,
-            on_event=_emit_json if fmt == "json" else None,
         )
     except KeyboardInterrupt:
         status.report("idle")
@@ -439,12 +477,9 @@ def _run(args: argparse.Namespace) -> None:
         status.report("error")
         _die(exc, output_format=fmt)
     status.report("done" if result.returncode == 0 else "error")
-    if fmt == "json":
-        _emit_json(result.to_dict())
-    else:
-        print(f"Run: {result.run_dir}", file=sys.stderr)
-        if result.snapshot_id is not None:
-            print(f"Snapshot: {result.snapshot_id}", file=sys.stderr)
+    print(f"Run: {result.run_dir}", file=sys.stderr)
+    if result.snapshot_id is not None:
+        print(f"Snapshot: {result.snapshot_id}", file=sys.stderr)
     if result.returncode:
         raise SystemExit(result.returncode)
 
@@ -508,7 +543,25 @@ def _acp(args: argparse.Namespace) -> None:
 def _ext_list(args: argparse.Namespace) -> None:
     runtime: ExtensionRuntime = args._ext_runtime
     loaded = runtime.loaded_extensions()
+    backend = runtime.backend()
     if args.format == "json":
+        backend_info: dict[str, Any] | None = None
+        if backend is not None:
+            backend_info = {
+                "name": backend.name,
+                "description": backend.description,
+                "extension": backend.extension,
+                "capabilities": [
+                    cap
+                    for cap, enabled in (
+                        ("cmd", backend.cmd is not None),
+                        ("workspace", backend.workspace is not None),
+                        ("net", backend.net is not None),
+                        ("env", backend.env is not None),
+                    )
+                    if enabled
+                ],
+            }
         _emit_json(
             {
                 "extensions": [asdict(ext) for ext in loaded],
@@ -540,6 +593,7 @@ def _ext_list(args: argparse.Namespace) -> None:
                 ],
                 "mcp_servers": sorted(runtime.mcp_servers()),
                 "flags": [asdict(flag) for flag in runtime.flags()],
+                "backend": backend_info,
             }
         )
         return
@@ -549,6 +603,20 @@ def _ext_list(args: argparse.Namespace) -> None:
     print("Extensions:")
     for ext in loaded:
         print(f"  {ext.name}\t(api v{ext.api_version})\t{ext.source}")
+    if backend is not None:
+        caps = ",".join(
+            cap
+            for cap, enabled in (
+                ("cmd", backend.cmd is not None),
+                ("workspace", backend.workspace is not None),
+                ("net", backend.net is not None),
+                ("env", backend.env is not None),
+            )
+            if enabled
+        )
+        desc = f"\t{backend.description}" if backend.description else ""
+        print("Backend:")
+        print(f"  {backend.name}\t[{caps}]{desc}")
     if runtime.commands():
         print("Commands:")
         for cmd in runtime.commands():
@@ -728,7 +796,9 @@ def _version(args: argparse.Namespace) -> None:
 
 
 def _resolve_task(parts: Sequence[str]) -> str:
-    """Join task arguments, expanding a sole Markdown task file."""
+    """Join task arguments, expanding ``@template`` or a sole Markdown task file."""
+    if parts and parts[0].startswith("@") and TEMPLATE_NAME_RE.fullmatch(parts[0][1:]):
+        return render_prompt(parts[0][1:], parts[1:])
     task = " ".join(parts).strip()
     path = Path(task).expanduser()
     try:

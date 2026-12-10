@@ -77,6 +77,25 @@ def aggregate(results: list[dict[str, Any]]) -> dict[str, Any]:
     return output
 
 
+def diagnose_case(baseline: dict[str, Any], candidate: dict[str, Any]) -> list[str]:
+    """Return Pi-style A/B diagnostic flags for one paired case."""
+    flags: list[str] = []
+    base_rate = float(baseline["pass_rate"])
+    cand_rate = float(candidate["pass_rate"])
+    delta = cand_rate - base_rate
+    if delta < 0:
+        flags.append("negative-delta")
+    elif delta == 0:
+        flags.append("no-lift")
+    if base_rate == 1.0:
+        flags.append("control-saturated")
+    if cand_rate == 1.0:
+        flags.append("treatment-saturated")
+    if (0.0 < base_rate < 1.0) or (0.0 < cand_rate < 1.0):
+        flags.append("flaky")
+    return flags
+
+
 def compare(baseline: dict[str, Any], candidate: dict[str, Any]) -> dict[str, Any]:
     """Report each case separately. Never label a faster failed trial an improvement."""
     required = (
@@ -121,6 +140,7 @@ def compare(baseline: dict[str, Any], candidate: dict[str, Any]) -> dict[str, An
             "candidate": new,
             "pass_rate_delta": new["pass_rate"] - old["pass_rate"],
             "successful_latency_ratio": b / a if a and b is not None else None,
+            "flags": diagnose_case(old, new),
             "observed_improvement": new["pass_rate"] > old["pass_rate"]
             or (
                 new["pass_rate"] == old["pass_rate"] == 1

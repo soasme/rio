@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import posixpath
 import tempfile
 import threading
 import time
@@ -45,7 +46,9 @@ IMPORT_HINT = (
 
 # Closure-wrapped `open()` bootstrap: leaves zero custom globals in the runtime.
 _OPEN_BOOTSTRAP = """
-def __rio_make_open(_builtin_open, _read, _exec, _list, _cwd):
+def __rio_make_open(
+    _builtin_open, _read, _exec, _list, _cwd, _has_ws, _ws_read, _ws_write, _ws_list
+):
     class _RioFile:
         def __init__(self, path, mode="r"):
             self._path = path
@@ -103,6 +106,125 @@ def __rio_make_open(_builtin_open, _read, _exec, _list, _cwd):
             self.close()
             return False
 
+    class _WorkspaceFile:
+        def __init__(self, path, mode="r"):
+            self._path = path
+            self._mode = mode
+            self._binary = "b" in mode
+            self._append = "a" in mode
+            self._writable = ("w" in mode) or ("a" in mode) or ("+" in mode)
+            self._readable = ("r" in mode) or ("+" in mode)
+            self._pos = 0
+            self._buf = b""
+            if "w" in mode:
+                _ws_write(path, b"", False)
+            elif "a" in mode:
+                if "+" in mode:
+                    try:
+                        self._buf = _ws_read(path)
+                    except FileNotFoundError:
+                        self._buf = b""
+                    self._pos = len(self._buf)
+            else:
+                try:
+                    self._buf = _ws_read(path)
+                except (IsADirectoryError, FileNotFoundError) as err:
+                    if mode not in ("r", "rt"):
+                        raise
+                    try:
+                        entries = _ws_list(path)
+                    except PermissionError:
+                        raise
+                    except Exception:
+                        raise err
+                    self._buf = "".join(name + "\\n" for name in entries).encode("utf-8")
+
+        def read(self, size=-1):
+            if not self._readable:
+                raise PermissionError("File not open for reading: " + self._path)
+            if self._binary:
+                if size is None or size < 0:
+                    chunk = self._buf[self._pos:]
+                    self._pos = len(self._buf)
+                    return chunk
+                chunk = self._buf[self._pos : self._pos + size]
+                self._pos += len(chunk)
+                return chunk
+            text = self._buf.decode("utf-8", errors="replace")
+            if size is None or size < 0:
+                chunk = text[self._pos:]
+                self._pos = len(text)
+                return chunk
+            chunk = text[self._pos : self._pos + size]
+            self._pos += len(chunk)
+            return chunk
+
+        def readline(self):
+            rest = self.read()
+            if not rest:
+                return b"" if self._binary else ""
+            nl = b"\\n" if self._binary else "\\n"
+            idx = rest.find(nl)
+            if idx < 0:
+                return rest
+            line = rest[: idx + 1]
+            self._pos -= len(rest) - len(line)
+            return line
+
+        def readlines(self):
+            return self.read().splitlines(True)
+
+        def __iter__(self):
+            return iter(self.readlines())
+
+        def write(self, data):
+            if not self._writable:
+                raise PermissionError("File not open for writing: " + self._path)
+            if self._binary:
+                if not isinstance(data, (bytes, bytearray)):
+                    raise TypeError("write() argument must be bytes")
+                raw = bytes(data)
+            else:
+                if not isinstance(data, str):
+                    raise TypeError("write() argument must be str")
+                raw = data.encode("utf-8")
+            if self._append:
+                _ws_write(self._path, raw, True)
+                self._buf = self._buf + raw
+                if self._binary:
+                    self._pos = len(self._buf)
+                else:
+                    self._pos = len(self._buf.decode("utf-8", errors="replace"))
+            else:
+                self._buf = self._buf[:self._pos] + raw + self._buf[self._pos + len(raw):]
+                self._pos += len(raw) if self._binary else len(data)
+                _ws_write(self._path, self._buf, False)
+            return len(data)
+
+        def writelines(self, lines):
+            for line in lines:
+                self.write(line)
+
+        def seek(self, pos):
+            self._pos = pos
+            return pos
+
+        def tell(self):
+            return self._pos
+
+        def flush(self):
+            pass
+
+        def close(self):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            self.close()
+            return False
+
     _VFS_PREFIXES = ("/dev", "/env", "/cmd", "/net", "/mnt")
 
     def _is_vfs(path):
@@ -118,9 +240,18 @@ def __rio_make_open(_builtin_open, _read, _exec, _list, _cwd):
                 return True
         return False
 
+    def _is_tmp(path):
+        if not isinstance(path, str):
+            return False
+        if _cwd != "/" and (path == _cwd or path.startswith(_cwd + "/")):
+            return False
+        return path == "/tmp" or path.startswith("/tmp/")
+
     def open(path, mode="r", *args, **kwargs):
         if _is_vfs(path):
             return _RioFile(path, mode)
+        if _has_ws and not _is_tmp(path):
+            return _WorkspaceFile(path, mode)
         try:
             return _builtin_open(path, mode, *args, **kwargs)
         except (IsADirectoryError, PermissionError, FileNotFoundError) as err:
@@ -139,9 +270,40 @@ def __rio_make_open(_builtin_open, _read, _exec, _list, _cwd):
 
     return open
 
-open = __rio_make_open(open, __rio_read__, __rio_exec__, __rio_list__, __rio_cwd__)
+open = __rio_make_open(
+    open,
+    __rio_read__,
+    __rio_exec__,
+    __rio_list__,
+    __rio_cwd__,
+    globals().pop("__rio_has_ws__", False),
+    globals().pop("__rio_ws_read__", None),
+    globals().pop("__rio_ws_write__", None),
+    globals().pop("__rio_ws_list__", None),
+)
 del __rio_make_open, __rio_read__, __rio_exec__, __rio_list__, __rio_cwd__
 """
+
+
+def resolve_workspace_rel(path: str, cwd: Path) -> str:
+    """Resolve ``path`` lexically inside ``cwd`` without touching the host filesystem."""
+    if not isinstance(path, str) or "\x00" in path:
+        raise PermissionError(f"Permission denied: {path!r}")
+    cwd_posix = cwd.resolve().as_posix().rstrip("/") or "/"
+    if path.startswith("/"):
+        norm = posixpath.normpath(path)
+        if norm == cwd_posix:
+            return ""
+        prefix = "/" if cwd_posix == "/" else cwd_posix + "/"
+        if norm.startswith(prefix):
+            return norm[len(prefix) :]
+        raise PermissionError(f"Permission denied: {path!r}")
+    norm = posixpath.normpath(path)
+    if norm == ".":
+        return ""
+    if norm == ".." or norm.startswith("../"):
+        raise PermissionError(f"Permission denied: {path!r}")
+    return norm
 
 
 def list_dir(path: str, cwd: Path, scratch: Path) -> str:
@@ -327,7 +489,12 @@ def exec_code(
             try:
                 with small_python.Runtime(std=False, timeout=timeout, output=_write) as runtime:
                     rvfs = vfs
-                    runtime.mount(str(cwd.resolve()))
+                    backend = extensions.backend() if extensions is not None else None
+                    ws_backend = (
+                        backend.workspace if backend is not None and ext_ctx is not None else None
+                    )
+                    if ws_backend is None:
+                        runtime.mount(str(cwd.resolve()))
                     runtime.mount(scratch, "/tmp")
                     runtime.define("__rio_read__", lambda path: rvfs.read(path, scope))
                     runtime.define(
@@ -337,6 +504,28 @@ def exec_code(
                         "__rio_list__", lambda path: list_dir(path, cwd.resolve(), Path(scratch))
                     )
                     runtime["__rio_cwd__"] = str(cwd.resolve())
+                    runtime["__rio_has_ws__"] = ws_backend is not None
+                    if ws_backend is not None and ext_ctx is not None:
+                        _ws = ws_backend
+                        _ctx = ext_ctx
+                        runtime.define(
+                            "__rio_ws_read__",
+                            lambda path: _ws.read(resolve_workspace_rel(path, cwd), _ctx),
+                        )
+                        runtime.define(
+                            "__rio_ws_write__",
+                            lambda path, data, append: _ws.write(
+                                resolve_workspace_rel(path, cwd), data, append, _ctx
+                            ),
+                        )
+                        runtime.define(
+                            "__rio_ws_list__",
+                            lambda path: _ws.list_dir(resolve_workspace_rel(path, cwd), _ctx),
+                        )
+                    else:
+                        runtime.define("__rio_ws_read__", lambda _p: b"")
+                        runtime.define("__rio_ws_write__", lambda _p, _d, _a: None)
+                        runtime.define("__rio_ws_list__", lambda _p: [])
                     runtime.exec(_OPEN_BOOTSTRAP, "<rio-bootstrap>")
                     watcher = threading.Thread(
                         target=_watch_cancel,

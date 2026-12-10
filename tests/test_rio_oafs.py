@@ -150,7 +150,7 @@ def test_oafs_mnt_lists_extension_mounts(tmp_path: Path) -> None:
         ext_ctx=ext_ctx,
     )
     try:
-        assert vfs.read("/mnt/") == "mcp/\nskills/\ninbox\next/\nmemo/\n"
+        assert vfs.read("/mnt/") == "mcp/\nskills/\ninbox\nscratch/\next/\nmemo/\n"
         assert vfs.read("/mnt/mcp/") == "docs/\n"
         assert vfs.read("/mnt/ext/") == "ping\n"
         assert vfs.read("/mnt/memo/x") == "hi\n"
