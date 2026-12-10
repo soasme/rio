@@ -46,6 +46,20 @@ theorem format_outputs_are_disjoint (fmt : String) (h : fmt ∈ outputFormats) :
   simp [outputFormats] at h
   rcases h with rfl | rfl <;> decide
 
+/-- Ephemeral thinking/progress block: active only in `compact` human mode,
+    never in `json` mode even when forced via environment override. -/
+def progressEnabled (override : Option Bool) (terminal : Bool) (fmt : String) : Bool :=
+  if fmt == "compact" then override.getD terminal else false
+
+theorem json_mode_never_enables_progress (override : Option Bool) (terminal : Bool) :
+    progressEnabled override terminal "json" = false := rfl
+
+theorem progress_override_wins_in_compact (on terminal : Bool) :
+    progressEnabled (some on) terminal "compact" = on := rfl
+
+theorem progress_uses_tty_in_compact (terminal : Bool) :
+    progressEnabled none terminal "compact" = terminal := rfl
+
 -- OSC 7501 program status. The environment override wins over terminal detection.
 def statusEnabled (override : Option Bool) (terminal : Bool) : Bool :=
   override.getD terminal

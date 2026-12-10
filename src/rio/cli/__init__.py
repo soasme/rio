@@ -24,7 +24,7 @@ from rio.agents import (
     validate_agent_thinking,
 )
 from rio.api import _exit_on_signals, _Launcher, _LaunchOutcome, launch_spec, runs_dir
-from rio.cli import status
+from rio.cli import progress, status
 from rio.extensions.runtime import ExtensionRuntime, discover_extension_paths
 from rio.extensions.types import (
     AgentRunResult,
@@ -387,6 +387,7 @@ def _execute_agent_run(
     ext_paths: Sequence[Path] = (),
     flag_values: dict[str, bool | str] | None = None,
     append_system: str = "",
+    capture_output: bool = False,
     on_event: Callable[[dict[str, Any]], None] | None = None,
 ) -> api.RunResult:
     return api.run(
@@ -401,7 +402,7 @@ def _execute_agent_run(
         extension_runtime=runtime,
         extension_flags=flag_values,
         append_system=append_system,
-        capture_output=False,
+        capture_output=capture_output,
         on_event=on_event,
         _launcher=_active_launcher(),
     )
@@ -456,6 +457,41 @@ def _run(args: argparse.Namespace) -> None:
             _emit_json(result.to_dict(), stream=protocol_out)
             if result.returncode:
                 raise SystemExit(result.returncode)
+        return
+    if progress.enabled(sys.stderr, output_format=fmt) and _active_launcher() is None:
+        display = progress.ProgressDisplay(sys.stderr)
+        try:
+            with display:
+                result = _execute_agent_run(
+                    task=task,
+                    agent=args.agent,
+                    model=args.model,
+                    thinking=args.thinking,
+                    output_format="json",
+                    cwd=cwd,
+                    snapshot=args.snapshot,
+                    runtime=runtime,
+                    ext_paths=ext_paths,
+                    flag_values=flag_values,
+                    capture_output=True,
+                    on_event=display.on_event,
+                )
+        except KeyboardInterrupt:
+            status.report("idle")
+            raise SystemExit(130) from None
+        except (ExtensionBlockedError, ExtensionError, SnapshotError, ValueError, OSError) as exc:
+            status.report("error")
+            _die(exc, output_format=fmt)
+        status.report("done" if result.returncode == 0 else "error")
+        final_text = display.final_text
+        if final_text:
+            print(final_text.rstrip("\n"))
+        if result.returncode:
+            if result.stderr.strip():
+                sys.stderr.write(result.stderr)
+                if not result.stderr.endswith("\n"):
+                    sys.stderr.write("\n")
+            raise SystemExit(result.returncode)
         return
     try:
         result = _execute_agent_run(
