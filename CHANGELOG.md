@@ -1,3 +1,7 @@
+# 0.17.0
+
+* feat(cli): add explicit --mcp-config PATH option across CLI, ACP, and SDK ([#232](https://github.com/soasme/rio/pull/232))
+
 # 0.16.0
 
 * feat(cli): make human final output customizable with session | tokens | cost default ([#231](https://github.com/soasme/rio/pull/231))
