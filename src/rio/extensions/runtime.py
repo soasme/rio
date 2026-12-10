@@ -18,6 +18,7 @@ from rio._util import config_dir, load_user_config
 from rio.extensions.types import (
     API_VERSION,
     MAX_CONTINUATIONS,
+    MAX_NESTED_TOOL_DEPTH,
     RESERVED_VFS_NAMESPACES,
     VALID_EVENTS,
     AfterCmdEvent,
@@ -37,6 +38,7 @@ from rio.extensions.types import (
     EntryRecord,
     EventBus,
     EventName,
+    ExecutionBackend,
     ExtensionBlockedError,
     ExtensionContext,
     ExtensionError,
@@ -65,6 +67,7 @@ log = logging.getLogger(__name__)
 _CURRENT_CONTEXT: contextvars.ContextVar[ExtensionContext | None] = contextvars.ContextVar(
     "rio_ext_context", default=None
 )
+_TOOL_DEPTH: contextvars.ContextVar[int] = contextvars.ContextVar("rio_ext_tool_depth", default=0)
 
 
 class _FromDict(Protocol):
@@ -200,6 +203,10 @@ class ExtensionAPI:
         )
         self._runtime._register_vfs(self._name, provider)
 
+    def register_backend(self, backend: ExecutionBackend) -> None:
+        """Register a pluggable OAFS execution backend (cmd, workspace, net, env)."""
+        self._runtime._register_backend(self._name, backend)
+
     def register_mcp_server(self, name: str, config: McpServerConfig | dict[str, Any]) -> None:
         """Programmatically register an external MCP server for this session."""
         parsed = (
@@ -276,8 +283,27 @@ class ExtensionRuntime:
         self._commands: dict[str, CommandDefinition] = {}
         self._flags: dict[str, FlagDefinition] = {}
         self._flag_values: dict[str, bool | str] = {}
+        self._backend: ExecutionBackend | None = None
+        self._backend_closed = False
+        self._replaceable: set[str] = set()
         self._active_context: ExtensionContext | None = None
         self._shutdown_done = False
+
+    def _can_replace(self, owner: str, new_ext: str) -> bool:
+        return owner == new_ext or (owner in self._replaceable and new_ext not in self._replaceable)
+
+    def _unload_extension(self, name: str) -> None:
+        self._loaded = [info for info in self._loaded if info.name != name]
+        self._replaceable.discard(name)
+        for event, items in list(self._handlers.items()):
+            self._handlers[event] = [(ext, h) for ext, h in items if ext != name]
+        self._tools = {k: v for k, v in self._tools.items() if v.extension != name}
+        self._vfs = {k: v for k, v in self._vfs.items() if v.extension != name}
+        self._mcp_servers = {k: v for k, v in self._mcp_servers.items() if v[0] != name}
+        self._commands = {k: v for k, v in self._commands.items() if v.extension != name}
+        self._flags = {k: v for k, v in self._flags.items() if v.extension != name}
+        if self._backend is not None and self._backend.extension == name:
+            self._backend = None
 
     @property
     def active_context(self) -> ExtensionContext | None:
@@ -287,16 +313,44 @@ class ExtensionRuntime:
         with self._lock:
             return list(self._loaded)
 
-    def load_setup(self, name: str, setup_fn: SetupFn, *, source: str = "<memory>") -> None:
+    def load_setup(
+        self,
+        name: str,
+        setup_fn: SetupFn,
+        *,
+        source: str = "<memory>",
+        replaceable: bool = False,
+    ) -> None:
         """Register an in-memory extension factory ``setup(rio)``."""
         if not valid_name(name):
             raise ExtensionError(f"Invalid extension name: {name!r}")
-        if any(info.name == name for info in self.loaded_extensions()):
-            raise ExtensionError(f"Extension {name!r} is already loaded")
-        api = ExtensionAPI(self, name)
-        setup_fn(api)
         with self._lock:
-            self._loaded.append(ExtensionInfo(name=name, source=source, api_version=API_VERSION))
+            existing = next((info for info in self._loaded if info.name == name), None)
+            if existing is not None:
+                if existing.replaceable and not replaceable:
+                    self._unload_extension(name)
+                elif replaceable:
+                    return
+                else:
+                    raise ExtensionError(f"Extension {name!r} is already loaded")
+            if replaceable:
+                self._replaceable.add(name)
+        api = ExtensionAPI(self, name)
+        try:
+            setup_fn(api)
+        except Exception:
+            with self._lock:
+                self._unload_extension(name)
+            raise
+        with self._lock:
+            self._loaded.append(
+                ExtensionInfo(
+                    name=name,
+                    source=source,
+                    api_version=API_VERSION,
+                    replaceable=replaceable,
+                )
+            )
 
     def load_path(self, path: Path) -> None:
         """Import one Python extension file and call its ``setup(rio)`` entrypoint."""
@@ -361,7 +415,7 @@ class ExtensionRuntime:
             raise ExtensionError("Cannot override core tool 'python'")
         with self._lock:
             existing = self._tools.get(tool.name)
-            if existing is not None and existing.extension != extension:
+            if existing is not None and not self._can_replace(existing.extension, extension):
                 raise ExtensionError(
                     f"Tool {tool.name!r} is already registered by extension {existing.extension!r}"
                 )
@@ -410,7 +464,16 @@ class ExtensionRuntime:
             raise KeyError(f"Unknown extension tool: {name}")
         if direct_only and tool.exposure != "direct":
             raise KeyError(f"Tool {name!r} is not exposed directly")
-        return tool.execute(args, ctx)
+        depth = _TOOL_DEPTH.get()
+        if depth >= MAX_NESTED_TOOL_DEPTH:
+            raise ExtensionError(
+                f"Nested extension tool call depth exceeded ({MAX_NESTED_TOOL_DEPTH})"
+            )
+        token = _TOOL_DEPTH.set(depth + 1)
+        try:
+            return tool.execute(args, ctx)
+        finally:
+            _TOOL_DEPTH.reset(token)
 
     def _register_vfs(self, extension: str, provider: VfsProvider) -> None:
         ns = provider.namespace
@@ -420,11 +483,42 @@ class ExtensionRuntime:
             raise ExtensionError(f"Cannot override reserved OAFS namespace: {ns!r}")
         with self._lock:
             existing = self._vfs.get(ns)
-            if existing is not None and existing.extension != extension:
+            if existing is not None and not self._can_replace(existing.extension, extension):
                 raise ExtensionError(
                     f"VFS namespace /mnt/{ns}/ is already registered by {existing.extension!r}"
                 )
             self._vfs[ns] = provider
+
+    def _register_backend(self, extension: str, backend: ExecutionBackend) -> None:
+        with self._lock:
+            existing = self._backend
+            if existing is not None and not self._can_replace(existing.extension, extension):
+                raise ExtensionError(
+                    f"Execution backend is already registered by extension {existing.extension!r}"
+                )
+            self._backend = replace(backend, extension=extension)
+            self._backend_closed = False
+
+    def backend(self) -> ExecutionBackend | None:
+        with self._lock:
+            return self._backend
+
+    def close_backend(self) -> None:
+        with self._lock:
+            if self._backend_closed or self._backend is None:
+                return
+            self._backend_closed = True
+            backend = self._backend
+        if backend.net is not None and backend.net.close is not None:
+            try:
+                backend.net.close()
+            except Exception:
+                log.debug("Backend net.close() failed", exc_info=True)
+        if backend.close is not None:
+            try:
+                backend.close()
+            except Exception:
+                log.debug("Backend close() failed", exc_info=True)
 
     def vfs_mounts(self) -> list[VfsProvider]:
         with self._lock:
@@ -439,7 +533,7 @@ class ExtensionRuntime:
             raise ExtensionError(f"Invalid MCP server name: {name!r}")
         with self._lock:
             existing = self._mcp_servers.get(name)
-            if existing is not None and existing[0] != extension:
+            if existing is not None and not self._can_replace(existing[0], extension):
                 raise ExtensionError(
                     f"MCP server {name!r} is already registered by {existing[0]!r}"
                 )
@@ -460,7 +554,7 @@ class ExtensionRuntime:
             raise ExtensionError(f"Invalid command name: {cmd.name!r}")
         with self._lock:
             existing = self._commands.get(cmd.name)
-            if existing is not None and existing.extension != extension:
+            if existing is not None and not self._can_replace(existing.extension, extension):
                 raise ExtensionError(
                     f"Command {cmd.name!r} is already registered by {existing.extension!r}"
                 )
@@ -488,7 +582,7 @@ class ExtensionRuntime:
             raise ExtensionError(f"Invalid flag name: {flag.name!r}")
         with self._lock:
             existing = self._flags.get(flag.name)
-            if existing is not None and existing.extension != extension:
+            if existing is not None and not self._can_replace(existing.extension, extension):
                 raise ExtensionError(
                     f"Flag --{flag.name} is already registered by {existing.extension!r}"
                 )

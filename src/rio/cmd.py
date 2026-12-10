@@ -28,7 +28,7 @@ from rio.tools import MAX_OUTPUT_BYTES, MAX_TIMEOUT_S, truncate_middle
 
 if TYPE_CHECKING:
     from rio.extensions.runtime import ExtensionRuntime
-    from rio.extensions.types import ExtensionContext
+    from rio.extensions.types import CmdHandle, ExtensionContext
 
 MAX_CMD_TIMEOUT_S = MAX_TIMEOUT_S
 MAX_CMD_OUTPUT_BYTES = MAX_OUTPUT_BYTES
@@ -71,10 +71,27 @@ def _output(path: Path) -> str:
     return truncate_middle(path, MAX_CMD_OUTPUT_BYTES) if path.is_file() else ""
 
 
+class _SubprocessHandle:
+    """Default local-host ``CmdHandle`` wrapping a subprocess in its own process group."""
+
+    def __init__(self, proc: subprocess.Popen[bytes]) -> None:
+        self._proc = proc
+
+    @property
+    def pid(self) -> int:
+        return self._proc.pid
+
+    def wait(self, timeout_s: float | None = None) -> int:
+        return self._proc.wait(timeout=timeout_s)
+
+    def kill(self) -> None:
+        kill_process_group(self._proc)
+
+
 class _Job:
     def __init__(self, info: CmdJobInfo) -> None:
         self.info = info
-        self.proc: subprocess.Popen[bytes] | None = None
+        self.handle: CmdHandle | None = None
         self.done = threading.Event()
         self.thread: threading.Thread | None = None
         self.killed = False
@@ -164,7 +181,24 @@ class CmdManager:
                 wdir = (job.info.wdir / arg).resolve()
                 if not wdir.is_relative_to(self.cwd):
                     raise PermissionError(f"Directory outside the workspace: {arg!r}")
-                if not wdir.is_dir():
+                rel_dir = "" if wdir == self.cwd else wdir.relative_to(self.cwd).as_posix()
+                backend = self.extensions.backend() if self.extensions is not None else None
+                if backend is not None and self.ext_ctx is not None:
+                    if backend.cmd is not None and backend.cmd.is_dir is not None:
+                        exists = backend.cmd.is_dir(rel_dir, self.ext_ctx)
+                    elif backend.workspace is not None and backend.workspace.is_dir is not None:
+                        exists = backend.workspace.is_dir(rel_dir, self.ext_ctx)
+                    elif backend.workspace is not None:
+                        try:
+                            backend.workspace.list_dir(rel_dir, self.ext_ctx)
+                            exists = True
+                        except OSError:
+                            exists = False
+                    else:
+                        exists = wdir.is_dir()
+                else:
+                    exists = wdir.is_dir()
+                if not exists:
                     raise FileNotFoundError(f"No such directory: {arg!r}")
                 job.info.wdir = wdir
             elif verb == "exec":
@@ -188,29 +222,56 @@ class CmdManager:
             if not (1 <= timeout_s <= MAX_CMD_TIMEOUT_S):
                 raise ValueError(f"timeout_s must be an integer from 1 to {MAX_CMD_TIMEOUT_S}")
         info = job.info
+        backend = self.extensions.backend() if self.extensions is not None else None
+        raw_env = (
+            backend.env(self.ext_ctx)
+            if backend is not None and backend.env is not None and self.ext_ctx is not None
+            else os.environ
+        )
+        filtered_env = filter_env(raw_env, self.env_policy)
+        rel_cwd = "" if info.wdir == self.cwd else info.wdir.relative_to(self.cwd).as_posix()
+        out_file: Any = None
+        err_file: Any = None
         with self._lock:
             if self._closed:
                 raise OSError("Command device is closed")
             ensure_private_dir(self.out_dir)
-            out_file = info.out_path.open("wb")
-            err_file = info.err_path.open("wb")
             started = time.monotonic()
-            try:
-                proc = subprocess.Popen(
-                    ["bash", "-c", command],
-                    cwd=info.wdir,
-                    env=filter_env(os.environ, self.env_policy),
-                    stdin=subprocess.DEVNULL,
-                    stdout=out_file,
-                    stderr=err_file,
-                    start_new_session=True,
+            if backend is not None and backend.cmd is not None and self.ext_ctx is not None:
+                from rio.extensions.types import CmdStartRequest
+
+                handle: CmdHandle = backend.cmd.start(
+                    CmdStartRequest(
+                        command=command,
+                        cwd=info.wdir,
+                        rel_cwd=rel_cwd,
+                        env=filtered_env,
+                        timeout_s=timeout_s,
+                        out_path=info.out_path,
+                        err_path=info.err_path,
+                    ),
+                    self.ext_ctx,
                 )
-            except Exception:
-                out_file.close()
-                err_file.close()
-                raise
-            job.proc = proc
-            info.command, info.pid, info.state = command, proc.pid, "Execute"
+            else:
+                out_file = info.out_path.open("wb")
+                err_file = info.err_path.open("wb")
+                try:
+                    proc = subprocess.Popen(
+                        ["bash", "-c", command],
+                        cwd=info.wdir,
+                        env=filtered_env,
+                        stdin=subprocess.DEVNULL,
+                        stdout=out_file,
+                        stderr=err_file,
+                        start_new_session=True,
+                    )
+                except Exception:
+                    out_file.close()
+                    err_file.close()
+                    raise
+                handle = _SubprocessHandle(proc)
+            job.handle = handle
+            info.command, info.pid, info.state = command, handle.pid, "Execute"
 
         tool_call_id = f"rio-cmd-{self._instance_id}-{info.n}"
         self._emit(
@@ -226,25 +287,32 @@ class CmdManager:
 
         def _monitor() -> None:
             timed_out = False
+            rc: int | None = None
             try:
                 try:
-                    proc.wait(timeout=timeout_s)
-                except subprocess.TimeoutExpired:
+                    rc = handle.wait(timeout_s)
+                except (TimeoutError, subprocess.TimeoutExpired):
                     timed_out = True
-                    kill_process_group(proc)
-                    proc.wait()
+                    with suppress(Exception):
+                        handle.kill()
+                    with suppress(Exception):
+                        rc = handle.wait(5)
+                except Exception:
+                    rc = 1
             finally:
-                out_file.close()
-                err_file.close()
+                if out_file is not None:
+                    out_file.close()
+                if err_file is not None:
+                    err_file.close()
                 with self._lock:
                     info.real_ms = int((time.monotonic() - started) * 1000)
-                    info.returncode = proc.returncode
+                    info.returncode = rc
                     if job.killed:
                         info.exit_status = "killed"
                     elif timed_out:
                         info.exit_status = f"timeout after {timeout_s}s"
-                    elif proc.returncode != 0:
-                        info.exit_status = f"exit {proc.returncode}"
+                    elif rc != 0:
+                        info.exit_status = f"exit {rc}"
                     info.state = "Done"
                     final = replace(info)
                 shown = _output(final.out_path) + _output(final.err_path)
@@ -283,10 +351,11 @@ class CmdManager:
 
     def _kill(self, job: _Job) -> None:
         with self._lock:
-            if job.proc is None or job.info.state == "Done":
+            if job.handle is None or job.info.state == "Done":
                 return
             job.killed = True
-            kill_process_group(job.proc)
+            with suppress(Exception):
+                job.handle.kill()
         job.done.wait(timeout=5)
 
     def _await(self, n: str, name: str, scope: CallScope | None) -> CmdJobInfo:
@@ -317,9 +386,10 @@ class CmdManager:
             self._closed = True
             jobs = list(self._jobs.values())
             for job in jobs:
-                if job.proc is not None and job.info.state != "Done":
+                if job.handle is not None and job.info.state != "Done":
                     job.killed = True
-                    kill_process_group(job.proc)
+                    with suppress(Exception):
+                        job.handle.kill()
         for job in jobs:
             if job.thread is not None:
                 job.thread.join(timeout=5)

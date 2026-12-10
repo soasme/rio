@@ -260,7 +260,7 @@ theorem ext_never_loads_from_repo (user repo₁ repo₂ explicit : List String) 
     loadUserExtensionsOnly user repo₁ explicit = loadUserExtensionsOnly user repo₂ explicit := rfl
 
 def reservedVfsNamespaces : List String :=
-  ["dev", "env", "cmd", "net", "mnt", "tmp", "mcp", "skills", "inbox", "ext"]
+  ["dev", "env", "cmd", "net", "mnt", "tmp", "mcp", "skills", "inbox", "ext", "scratch"]
 
 def canMountVfs (ns : String) : Bool := !(ns ∈ reservedVfsNamespaces)
 
@@ -275,7 +275,34 @@ theorem ext_reserved_vfs_protected :
     canMountVfs "skills" = false ∧
     canMountVfs "inbox" = false ∧
     canMountVfs "ext" = false ∧
+    canMountVfs "scratch" = false ∧
     canMountVfs "plan" = true := by decide
+
+/-- Execution backend isolation: when an extension provides a workspace backend,
+    the host workspace is never mounted directly into Small Python. -/
+def mountsHostWorkspace (hasWorkspaceBackend : Bool) : Bool := !hasWorkspaceBackend
+
+theorem workspace_backend_disables_host_mount :
+    mountsHostWorkspace true = false := rfl
+
+/-- Replaceable built-in extensions yield to user extensions; two non-replaceable
+    extensions claiming the same backend conflict. -/
+def canRegisterCapability (sameOwner existingReplaceable newReplaceable : Bool) : Bool :=
+  sameOwner || (existingReplaceable && !newReplaceable)
+
+theorem non_replaceable_conflict_rejected :
+    canRegisterCapability false false false = false := rfl
+
+theorem user_replaces_builtin_extension :
+    canRegisterCapability false true false = true := rfl
+
+/-- Bounded `/mnt/scratch/` writes must stay within per-file and total byte caps. -/
+def scratchWriteAllowed (fileBytes newTotal fileLimit totalLimit : Nat) : Bool :=
+  fileBytes ≤ fileLimit && newTotal ≤ totalLimit
+
+theorem oversized_scratch_file_rejected (total limit : Nat) :
+    scratchWriteAllowed (limit + 1) total limit total = false := by
+  simp [scratchWriteAllowed]
 
 def extGuardAllows (returnedBlock raisedError : Bool) : Bool := !returnedBlock && !raisedError
 

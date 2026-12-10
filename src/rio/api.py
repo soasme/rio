@@ -59,6 +59,7 @@ from rio.mcp_skills import SkillCatalog
 from rio.net import NetManager, NetPolicy
 from rio.snapshots import RestoreResult, SnapshotError, SnapshotRecord, SnapshotStore
 from rio.snapshots import load_snapshots_enabled as _load_snapshots_enabled
+from rio.telemetry import TelemetryContext, TelemetrySpan, run_in_span, safe_span_attrs
 from rio.tools import DEFAULT_TIMEOUT_S, MAX_TIMEOUT_S, CodeResult, timeout_ok
 from rio.tools import exec_code as _exec_code_raw
 from rio.vfs import RioVfs
@@ -219,16 +220,13 @@ def launch_spec(
                         proc_raw.wait()
 
         try:
-            proc: subprocess.Popen[str] = subprocess.Popen(
+            proc: subprocess.Popen[bytes] = subprocess.Popen(
                 argv,
                 cwd=cwd,
                 env=env,
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE if capture_output else None,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
                 start_new_session=True,
             )
         except FileNotFoundError:
@@ -251,7 +249,7 @@ def launch_spec(
             def _drain_stderr() -> None:
                 assert proc.stderr is not None
                 for chunk in proc.stderr:
-                    stderr_parts.append(chunk)
+                    stderr_parts.append(chunk.decode("utf-8", errors="replace"))
 
             stderr_thread = threading.Thread(
                 target=_drain_stderr, name="rio-run-stderr", daemon=True
@@ -262,7 +260,9 @@ def launch_spec(
         events: list[dict[str, Any]] = []
         try:
             assert proc.stdout is not None
-            for line in proc.stdout:
+            # Binary readline splits strictly on LF (0x0A), never on bare CR or U+2028/U+2029.
+            for raw_line in proc.stdout:
+                line = raw_line.decode("utf-8", errors="replace")
                 if capture_output:
                     stdout_parts.append(line)
                 if on_stdout is not None:
@@ -331,6 +331,7 @@ def run(
     on_event: Callable[[dict[str, Any]], None] | None = None,
     runs_root: Path | None = None,
     cancel: threading.Event | None = None,
+    telemetry: TelemetryContext | None = None,
     _launcher: _Launcher | None = None,
 ) -> RunResult:
     """Run ``task`` with a headless agent CLI and Rio's Small Python codemode MCP server.
@@ -426,82 +427,105 @@ def run(
     stdout_chunks: list[str] = []
     stderr_chunks: list[str] = []
     all_events: list[dict[str, Any]] = []
-    current_task = task
-    iteration = 0
-    try:
-        while True:
-            spec_run = Run(
-                task=current_task,
-                cwd=resolved_cwd,
-                home=home,
-                model=model,
-                thinking=thinking,
-                output_format=fmt,
-                mcp_servers=all_mcp_names,
-                extensions=list(ext_paths),
-                extension_flags=dict(flag_values),
-                direct_tools=direct_tools,
-            )
-            if append_system:
-                spec_run = replace(
-                    spec_run,
-                    system_override=f"{spec_run.system.rstrip()}\n\n{append_system}",
-                )
-            if runtime is not None and ext_ctx is not None:
-                spec_run = runtime.prepare_run(
-                    spec_run, agent=agent, run_id=home.name, iteration=iteration, ctx=ext_ctx
-                )
-            outcome = launcher(
-                AGENTS[agent](spec_run),
-                resolved_cwd,
-                fmt,
-                capture_output,
-                on_stdout,
-                on_event,
-                cancel,
-            )
-            code = outcome.returncode
-            if outcome.stdout:
-                stdout_chunks.append(outcome.stdout)
-            if outcome.stderr:
-                stderr_chunks.append(outcome.stderr)
-            if outcome.events:
-                all_events.extend(outcome.events)
-            next_task = (
-                runtime.finish_run(
-                    spec_run,
-                    agent=agent,
-                    run_id=home.name,
-                    returncode=code,
-                    cancelled=bool(cancel and cancel.is_set()),
-                    iteration=iteration,
-                    ctx=ext_ctx,
-                )
-                if runtime is not None and ext_ctx is not None
-                else None
-            )
-            if code == 0 and next_task:
-                current_task = next_task
-                iteration += 1
-                continue
-            break
-    finally:
-        if snap_store is not None and snap_id is not None:
-            with suppress(SnapshotError):
-                snap_store.finalize(snap_id)
 
-    return RunResult(
-        returncode=code,
-        run_id=home.name,
-        run_dir=home,
-        agent=agent,
-        model=model,
-        thinking=thinking,
-        output_format=fmt,
-        snapshot_id=snap_id,
-        stdout="".join(stdout_chunks),
-        stderr="".join(stderr_chunks),
-        events=all_events,
+    def _execute(span: TelemetrySpan) -> RunResult:
+        nonlocal code
+        current_task = task
+        iteration = 0
+        try:
+            while True:
+                spec_run = Run(
+                    task=current_task,
+                    cwd=resolved_cwd,
+                    home=home,
+                    model=model,
+                    thinking=thinking,
+                    output_format=fmt,
+                    mcp_servers=all_mcp_names,
+                    extensions=list(ext_paths),
+                    extension_flags=dict(flag_values),
+                    direct_tools=direct_tools,
+                )
+                if append_system:
+                    spec_run = replace(
+                        spec_run,
+                        system_override=f"{spec_run.system.rstrip()}\n\n{append_system}",
+                    )
+                if runtime is not None and ext_ctx is not None:
+                    spec_run = runtime.prepare_run(
+                        spec_run, agent=agent, run_id=home.name, iteration=iteration, ctx=ext_ctx
+                    )
+                launch_arg = AGENTS[agent](spec_run)
+                outcome = run_in_span(
+                    span,
+                    "rio.agent.launch",
+                    lambda _s, _spec=launch_arg: launcher(
+                        _spec,
+                        resolved_cwd,
+                        fmt,
+                        capture_output,
+                        on_stdout,
+                        on_event,
+                        cancel,
+                    ),
+                    attributes={"agent": agent, "iteration": iteration, "format": fmt},
+                )
+                code = outcome.returncode
+                if outcome.stdout:
+                    stdout_chunks.append(outcome.stdout)
+                if outcome.stderr:
+                    stderr_chunks.append(outcome.stderr)
+                if outcome.events:
+                    all_events.extend(outcome.events)
+                next_task = (
+                    runtime.finish_run(
+                        spec_run,
+                        agent=agent,
+                        run_id=home.name,
+                        returncode=code,
+                        cancelled=bool(cancel and cancel.is_set()),
+                        iteration=iteration,
+                        ctx=ext_ctx,
+                    )
+                    if runtime is not None and ext_ctx is not None
+                    else None
+                )
+                if code == 0 and next_task:
+                    current_task = next_task
+                    iteration += 1
+                    continue
+                break
+        finally:
+            if snap_store is not None and snap_id is not None:
+                with suppress(SnapshotError):
+                    snap_store.finalize(snap_id)
+
+        result = RunResult(
+            returncode=code,
+            run_id=home.name,
+            run_dir=home,
+            agent=agent,
+            model=model,
+            thinking=thinking,
+            output_format=fmt,
+            snapshot_id=snap_id,
+            stdout="".join(stdout_chunks),
+            stderr="".join(stderr_chunks),
+            events=all_events,
+        )
+        safe_span_attrs(span, {"returncode": result.returncode, "ok": result.ok})
+        return result
+
+    return run_in_span(
+        telemetry,
+        "rio.run",
+        _execute,
+        attributes={
+            "agent": agent,
+            "model": model,
+            "format": fmt,
+            "run_id": home.name,
+        },
     )
 
 
@@ -523,6 +547,7 @@ class Session:
         hooks: HookConfig | None = None,
         skills_dirs: list[Path] | None = None,
         register_inbox: bool = False,
+        telemetry: TelemetryContext | None = None,
     ) -> None:
         self.cwd = (Path(cwd) if cwd is not None else Path.cwd()).resolve()
         if not self.cwd.is_dir():
@@ -541,6 +566,7 @@ class Session:
         self._call_count = 0
         self._lock = threading.Lock()
         self._closed = False
+        self._telemetry = telemetry
 
         self.inbox = EventInbox(self.run_dir, self.cwd, register=register_inbox)
         hook_cfg = hooks if hooks is not None else load_hooks()
@@ -574,6 +600,7 @@ class Session:
             on_notification=self.inbox.push_mcp_notification,
             extensions=rt,
             ext_ctx=self.ext_ctx,
+            cwd=self.cwd,
         )
         self.cmd_manager = CmdManager(self.cwd, self.out_dir, extensions=rt, ext_ctx=self.ext_ctx)
         self.net_manager = NetManager(policy=net_policy)
@@ -609,19 +636,31 @@ class Session:
             raise ValueError(f"timeout_s must be an integer from 1 to {MAX_TIMEOUT_S}.")
         with self._lock:
             self._call_count += 1
-            out_file = self.out_dir / f"{self._call_count:04d}.txt"
-        return _exec_code_raw(
-            code,
-            timeout_s,
-            self.cwd,
-            out_file,
-            vfs=self.vfs,
-            mcp_client=self.mcp_client,
-            cmd_manager=self.cmd_manager,
-            inbox=self.inbox,
-            extensions=self.extensions,
-            ext_ctx=self.ext_ctx,
-            cancel=cancel,
+            call_num = self._call_count
+            out_file = self.out_dir / f"{call_num:04d}.txt"
+
+        def _do(span: TelemetrySpan) -> CodeResult:
+            res = _exec_code_raw(
+                code,
+                timeout_s,
+                self.cwd,
+                out_file,
+                vfs=self.vfs,
+                mcp_client=self.mcp_client,
+                cmd_manager=self.cmd_manager,
+                inbox=self.inbox,
+                extensions=self.extensions,
+                ext_ctx=self.ext_ctx,
+                cancel=cancel,
+            )
+            safe_span_attrs(span, {"returncode": res.returncode, "ok": res.ok})
+            return res
+
+        return run_in_span(
+            self._telemetry,
+            "rio.session.exec",
+            _do,
+            attributes={"run_id": self.run_id, "call_num": call_num, "timeout_s": timeout_s},
         )
 
     def steer(
@@ -661,6 +700,8 @@ class Session:
         self._closed = True
         self.net_manager.close()
         self.cmd_manager.close()
+        if self.extensions is not None:
+            self.extensions.close_backend()
         self.mcp_client.close()
         self.inbox.close()
         if self._tempdir is not None:

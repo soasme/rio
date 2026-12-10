@@ -15,16 +15,23 @@ returns the reply.
 from __future__ import annotations
 
 import ast
+import difflib
 import getpass
 import json
 import os
 import platform
 import secrets
 import time
+from collections.abc import Iterable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from rio._util import CallScope
+from rio._util import (
+    CallScope,
+    assert_no_symlink_escape,
+    ensure_private_dir,
+    write_private_bytes,
+)
 from rio.cmd import CMD_FILES, CmdManager
 from rio.inbox import (
     DEFAULT_WAIT_TIMEOUT_S,
@@ -50,6 +57,15 @@ _DEV_FILES = ("null", "pid", "random", "sysname", "time", "user")
 ROOT_INDEX = "".join(f"{name}/\n" for name in (*OAFS_ROOTS, "tmp"))
 
 _NET_CONN_FILES = ("ctl", "data", "listen", "local", "remote", "status")
+MAX_SCRATCH_FILE_BYTES = 256 * 1024  # 256 KiB per scratch file
+MAX_SCRATCH_TOTAL_BYTES = 1024 * 1024  # 1 MiB total per run
+
+
+def _suggest(name: str, candidates: Iterable[str]) -> str:
+    matches = difflib.get_close_matches(name, list(candidates), n=3, cutoff=0.5)
+    if not matches:
+        return ""
+    return f" Did you mean: {', '.join(matches)}?"
 
 
 def parse_call_args(payload: str) -> dict[str, Any]:
@@ -97,6 +113,7 @@ class RioVfs:
         extensions: ExtensionRuntime | None = None,
         ext_ctx: ExtensionContext | None = None,
         net_manager: NetManager | None = None,
+        scratch_dir: Path | None = None,
     ) -> None:
         self.cwd = cwd.resolve()
         self.mcp_client = mcp_client
@@ -106,12 +123,19 @@ class RioVfs:
         self.inbox = inbox
         self.extensions = extensions
         self.ext_ctx = ext_ctx
+        self.scratch_dir: Path | None = (
+            scratch_dir.resolve()
+            if scratch_dir is not None
+            else (inbox.run_dir / "scratch" if inbox is not None else None)
+        )
 
     def _root_index(self) -> str:
         return ROOT_INDEX
 
     def _read_mnt_index(self) -> str:
         names = ["mcp/", "skills/", "inbox"]
+        if self.scratch_dir is not None:
+            names.append("scratch/")
         if self.extensions is not None:
             if self.extensions.codemode_tools():
                 names.append("ext/")
@@ -151,6 +175,8 @@ class RioVfs:
             return self._read_skills(sub, trailing_slash=trailing_slash)
         if mount == "inbox":
             return self._read_inbox(sub, scope)
+        if mount == "scratch":
+            return self._read_scratch(sub)
         if mount == "ext":
             return self._read_ext(sub)
         if self.extensions is not None and self.ext_ctx is not None:
@@ -169,11 +195,13 @@ class RioVfs:
             if namespace == "cmd":
                 return self._write_cmd(rest, payload, path)
             if namespace == "net":
-                return self._write_net(rest, payload, path)
+                return self._write_net(rest, payload, path, scope)
             if namespace == "mnt" and rest:
                 mount, sub = rest[0], rest[1:]
                 if mount == "mcp":
                     return self._write_mcp(sub, payload, path, scope)
+                if mount == "scratch" and sub:
+                    return self._write_scratch(sub, payload)
                 if mount == "ext" and len(sub) == 1:
                     return self._write_ext(sub[0], payload)
                 if self.extensions is not None and self.ext_ctx is not None:
@@ -210,7 +238,13 @@ class RioVfs:
         raise FileNotFoundError(f"No such device: /dev/{'/'.join(rest)}")
 
     def _read_env(self, rest: list[str]) -> str:
-        safe = filter_env(os.environ, self.cmd_manager.env_policy)
+        backend = self.extensions.backend() if self.extensions is not None else None
+        raw_env = (
+            backend.env(self.ext_ctx)
+            if backend is not None and backend.env is not None and self.ext_ctx is not None
+            else os.environ
+        )
+        safe = filter_env(raw_env, self.cmd_manager.env_policy)
         if not rest:
             names = sorted(safe)
             return "\n".join(names) + ("\n" if names else "")
@@ -249,6 +283,9 @@ class RioVfs:
         raise FileNotFoundError(f"Unknown net protocol: /net/{raw}")
 
     def _read_net(self, rest: list[str], scope: CallScope | None = None) -> str:
+        backend = self.extensions.backend() if self.extensions is not None else None
+        if backend is not None and backend.net is not None and self.ext_ctx is not None:
+            return backend.net.read(rest, scope, self.ext_ctx)
         if not rest:
             return "cs\ndns\n" + "".join(f"{proto}/\n" for proto in NET_PROTOS)
         if rest in (["cs"], ["dns"]):
@@ -287,7 +324,12 @@ class RioVfs:
                 raise PermissionError(f"Virtual file is write-only: /net/{proto}/{conn_id}/ctl")
         raise FileNotFoundError(f"No such net path: /net/{'/'.join(rest)}")
 
-    def _write_net(self, rest: list[str], payload: str, path: str) -> str:
+    def _write_net(
+        self, rest: list[str], payload: str, path: str, scope: CallScope | None = None
+    ) -> str:
+        backend = self.extensions.backend() if self.extensions is not None else None
+        if backend is not None and backend.net is not None and self.ext_ctx is not None:
+            return backend.net.write(rest, payload, scope, self.ext_ctx)
         if rest == ["cs"]:
             return self.net_manager.cs(payload)
         if rest == ["dns"]:
@@ -320,7 +362,12 @@ class RioVfs:
                         f'call: with open("/mnt/ext/{info.name}", "r+") as f: '
                         "f.write(repr({...})); result = eval(f.read())\n"
                     )
-            raise FileNotFoundError(f"Unknown extension tool: {name}")
+            hint = _suggest(name, (info.name for info in tools))
+            raise FileNotFoundError(
+                f"Unknown extension tool: {name}.{hint}"
+                if hint
+                else f"Unknown extension tool: {name}"
+            )
         raise FileNotFoundError(f"No such extension path: /mnt/ext/{'/'.join(rest)}")
 
     def _write_ext(self, tool_name: str, payload: str) -> str:
@@ -330,8 +377,62 @@ class RioVfs:
         try:
             result = self.extensions.execute_tool(tool_name, args, self.ext_ctx)
         except KeyError:
-            raise FileNotFoundError(f"Unknown extension tool: {tool_name}") from None
+            hint = _suggest(tool_name, (info.name for info in self.extensions.codemode_tools()))
+            msg = (
+                f"Unknown extension tool: {tool_name}.{hint}"
+                if hint
+                else f"Unknown extension tool: {tool_name}"
+            )
+            raise FileNotFoundError(msg) from None
         return repr(result)
+
+    def _require_scratch(self) -> Path:
+        if self.scratch_dir is None:
+            raise FileNotFoundError("Scratch store is not enabled for this runtime")
+        return ensure_private_dir(self.scratch_dir)
+
+    def _scratch_target(self, rest: list[str]) -> Path:
+        root = self._require_scratch()
+        target = root.joinpath(*rest)
+        assert_no_symlink_escape(target, root)
+        return target
+
+    def _read_scratch(self, rest: list[str]) -> str:
+        root = self._require_scratch()
+        if not rest:
+            names = sorted(
+                c.name + "/" if c.is_dir() else c.name for c in root.iterdir() if not c.is_symlink()
+            )
+            return "".join(f"{name}\n" for name in names)
+        target = self._scratch_target(rest)
+        if target.is_dir():
+            names = sorted(
+                c.name + "/" if c.is_dir() else c.name
+                for c in target.iterdir()
+                if not c.is_symlink()
+            )
+            return "".join(f"{name}\n" for name in names)
+        if not target.is_file():
+            raise FileNotFoundError(f"No such scratch file: /mnt/scratch/{'/'.join(rest)}")
+        return target.read_text(encoding="utf-8", errors="replace")
+
+    def _write_scratch(self, rest: list[str], payload: str) -> str:
+        root = self._require_scratch()
+        data = payload.encode("utf-8")
+        if len(data) > MAX_SCRATCH_FILE_BYTES:
+            raise ValueError(f"Scratch file exceeds {MAX_SCRATCH_FILE_BYTES} bytes limit")
+        target = self._scratch_target(rest)
+        if target.is_dir():
+            raise IsADirectoryError(
+                f"Cannot overwrite scratch directory: /mnt/scratch/{'/'.join(rest)}"
+            )
+        existing_size = target.stat().st_size if target.is_file() else 0
+        total = sum(p.stat().st_size for p in root.rglob("*") if p.is_file() and not p.is_symlink())
+        if total - existing_size + len(data) > MAX_SCRATCH_TOTAL_BYTES:
+            raise ValueError(f"Scratch store exceeds {MAX_SCRATCH_TOTAL_BYTES} bytes total limit")
+        ensure_private_dir(target.parent)
+        write_private_bytes(target, data, mode=0o600)
+        return f"ok {len(data)}\n"
 
     def _require_inbox(self) -> EventInbox:
         if self.inbox is None:
@@ -377,7 +478,11 @@ class RioVfs:
             return "".join(f"{name}/\n" for name in sorted(self.mcp_client.servers))
         server = rest[0]
         if server not in self.mcp_client.servers:
-            raise FileNotFoundError(f"Unknown MCP server: {server}")
+            hint = _suggest(server, self.mcp_client.servers)
+            msg = (
+                f"Unknown MCP server: {server}.{hint}" if hint else f"Unknown MCP server: {server}"
+            )
+            raise FileNotFoundError(msg)
         try:
             tools = self.mcp_client.server_tools(server)
         except McpClientError as exc:
@@ -397,7 +502,13 @@ class RioVfs:
                         f'call: with open("/mnt/mcp/{server}/{tool_name}", "r+") as f: '
                         "f.write(repr({...})); result = eval(f.read())\n"
                     )
-            raise FileNotFoundError(f"Unknown MCP tool: {server}.{tool_name}")
+            hint = _suggest(tool_name, (str(e.get("name", "")) for e in tools))
+            msg = (
+                f"Unknown MCP tool: {server}.{tool_name}.{hint}"
+                if hint
+                else f"Unknown MCP tool: {server}.{tool_name}"
+            )
+            raise FileNotFoundError(msg)
         raise FileNotFoundError(f"No such MCP path: /mnt/mcp/{'/'.join(rest)}")
 
     def _read_skills(self, rest: list[str], *, trailing_slash: bool) -> str:

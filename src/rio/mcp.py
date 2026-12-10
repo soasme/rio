@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any, TextIO
 
 from rio import tools
-from rio._util import ensure_private_dir
+from rio._util import ensure_private_dir, guard_stdout
 from rio.cmd import CmdManager
 from rio.extensions.runtime import ExtensionRuntime
 from rio.extensions.types import (
@@ -120,6 +120,7 @@ class Server:
             on_notification=self.inbox.push_mcp_notification,
             extensions=extensions,
             ext_ctx=self.ext_ctx,
+            cwd=cwd,
         )
         self.cmd_manager = CmdManager(
             cwd,
@@ -392,6 +393,8 @@ class Server:
             )
         self.net_manager.close()
         self.cmd_manager.close()
+        if self.extensions is not None:
+            self.extensions.close_backend()
         self.mcp_client.close()
         self.inbox.close()
 
@@ -413,13 +416,22 @@ def _error(request_id: Any, code: int, message: str) -> dict[str, Any]:
 MAX_MCP_LINE_BYTES = 16 * 1024 * 1024
 
 
-def serve(server: Server, reader: TextIO = sys.stdin, writer: TextIO = sys.stdout) -> None:
+def serve(server: Server, reader: TextIO | None = None, writer: TextIO | None = None) -> None:
     """Serve newline-delimited JSON-RPC until the client closes stdin.
 
     ``tools/call`` runs on one worker thread so ``ping`` and ``notifications/cancelled``
     are still read while a call runs. A cancelled call is stopped and gets no response.
     On EOF, running calls finish; on an exception (SIGTERM, Ctrl-C) they are cancelled.
     """
+    in_stream = sys.stdin if reader is None else reader
+    if writer is None:
+        with guard_stdout() as protocol_out:
+            _serve_loop(server, in_stream, protocol_out)
+        return
+    _serve_loop(server, in_stream, writer)
+
+
+def _serve_loop(server: Server, reader: TextIO, writer: TextIO) -> None:
     write_lock = threading.Lock()
     inflight: dict[str, threading.Event] = {}
     calls = ThreadPoolExecutor(max_workers=1, thread_name_prefix="rio-mcp-call")

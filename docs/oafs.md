@@ -80,6 +80,7 @@ Policy: cloud metadata and link-local addresses are blocked, `announce` binds to
 | `mcp/<server>/<tool>` | read: description and input schema; write `repr(args)`, read `repr(result)` |
 | `skills/` | Agent Skills as `<source>/<name>` with descriptions; files below are read-only, remote reads are SHA-256 verified |
 | `inbox` | like a plumber port: a read returns new messages (`[sender] body`), blocking until one arrives |
+| `scratch/` | bounded per-run scratch store (`<run_dir>/scratch/`, 256 KiB/file, 1 MiB total) that persists across `python` calls without modifying `cwd` |
 | `ext/<tool>` | extension tools, called like MCP tools |
 | `<ns>/` | extension mounts |
 
@@ -98,6 +99,7 @@ Blocking reads (`wait`, `data`, `listen`, `inbox`) end at the `python` call's `t
 ## Security
 
 - The sandbox has no standard library, so every effect goes through `open()`, where policy runs: `pre_cmd` hooks and extension guards before a command starts, `pre_mcp` before a tool call, `net_policy` on `/net`.
+- OAFS is location-transparent: an extension can register an `ExecutionBackend` (`rio.register_backend()`) to route workspace files, `/cmd/`, `/net/`, and `/env/` into a container, micro-VM, or remote host. When a `WorkspaceBackend` is registered, Small Python does not mount the host `cwd`.
 - `/env` and `/cmd` share one secret filter.
 - Repository files never configure MCP servers, hooks, or extensions.
 - Commands and connections belong to the session and end with it.

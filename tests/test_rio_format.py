@@ -188,8 +188,17 @@ def test_cli_subcommands_support_json_and_compact_formats(
     # ext list
     app(["ext", "list", "--format=json"])
     ext_data = json.loads(capsys.readouterr().out)
-    assert set(ext_data) == {"extensions", "commands", "tools", "vfs", "mcp_servers", "flags"}
+    assert set(ext_data) == {
+        "extensions",
+        "commands",
+        "tools",
+        "vfs",
+        "mcp_servers",
+        "flags",
+        "backend",
+    }
     assert ext_data["extensions"] == []
+    assert ext_data["backend"] is None
 
     # snapshot create / list / restore
     app(["snapshot", "create", "--cwd", str(project), "--label", "init", "--format=json"])
