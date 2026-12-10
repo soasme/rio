@@ -1,3 +1,10 @@
+# 0.16.0
+
+* feat(cli): make human final output customizable with session | tokens | cost default ([#231](https://github.com/soasme/rio/pull/231))
+* feat(cli): add ephemeral thinking progress block for human rio run ([#230](https://github.com/soasme/rio/pull/230))
+* feat: add pluggable OAFS execution backends and Pi-inspired runtime upgrades ([#229](https://github.com/soasme/rio/pull/229))
+* feat: add stable Python library API and --format=json|compact output ([#228](https://github.com/soasme/rio/pull/228))
+
 # 0.15.0
 
 * fix(evals): read run metrics from the XDG state dir ([#227](https://github.com/soasme/rio/pull/227))
