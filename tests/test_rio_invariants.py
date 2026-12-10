@@ -98,6 +98,12 @@ def test_python_and_lean_models_agree_on_shared_constants() -> None:
     lean_ns = frozenset(re.findall(r'"([^"]+)"', ns_match.group(1)))
     assert lean_ns == RESERVED_VFS_NAMESPACES
 
+    # Output formats must match Lean's `outputFormats`.
+    fmt_match = re.search(r"def outputFormats : List String :=\s*\[([^\]]+)\]", lean_cli)
+    assert fmt_match is not None
+    lean_formats = tuple(re.findall(r'"([^"]+)"', fmt_match.group(1)))
+    assert lean_formats == agents.OUTPUT_FORMATS
+
     # Known agent names must match Lean's `RioCli.agents`.
     ag_match = re.search(r"def agents : List String := \[([^\]]+)\]", lean_cli)
     assert ag_match is not None
