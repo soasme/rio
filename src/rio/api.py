@@ -324,6 +324,7 @@ def run(
     cwd: Path | str | None = None,
     output_format: OutputFormat = "compact",
     snapshot: bool = False,
+    mcp_configs: Sequence[Path | str] = (),
     extensions: Sequence[Path | str] = (),
     extension_runtime: ExtensionRuntime | None = None,
     extension_flags: Mapping[str, bool | str] | None = None,
@@ -363,7 +364,8 @@ def run(
         runtime.set_flag_values(dict(extension_flags))
 
     flag_values: dict[str, bool | str] = dict(extension_flags or {})
-    configured_servers = load_servers()
+    resolved_mcp_configs = [Path(p).expanduser().resolve() for p in mcp_configs]
+    configured_servers = load_servers(extra_configs=resolved_mcp_configs)
     ext_servers = runtime.mcp_servers() if runtime is not None else {}
     all_mcp_names = sorted(configured_servers.keys() | ext_servers.keys())
     direct_tools = [t["name"] for t in runtime.direct_mcp_tools()] if runtime is not None else []
@@ -397,6 +399,7 @@ def run(
             cwd=cwd,
             output_format=output_format,
             snapshot=snapshot,
+            mcp_configs=resolved_mcp_configs,
             extensions=ext_paths,
             extension_runtime=runtime,
             extension_flags=flag_values,
@@ -452,6 +455,7 @@ def run(
                     thinking=thinking,
                     output_format=fmt,
                     mcp_servers=all_mcp_names,
+                    mcp_configs=list(resolved_mcp_configs),
                     extensions=list(ext_paths),
                     extension_flags=dict(flag_values),
                     direct_tools=direct_tools,
@@ -553,6 +557,7 @@ class Session:
         *,
         run_dir: Path | str | None = None,
         mcp_servers: Mapping[str, McpServerConfig] | None = None,
+        mcp_configs: Sequence[Path | str] = (),
         net_policy: NetPolicy | None = None,
         extensions: ExtensionRuntime | None = None,
         hooks: HookConfig | None = None,
@@ -603,6 +608,8 @@ class Session:
         merged_servers: dict[str, McpServerConfig] = {}
         if rt is not None:
             merged_servers.update(rt.mcp_servers())
+        if mcp_configs:
+            merged_servers.update(load_servers(extra_configs=mcp_configs))
         if mcp_servers is not None:
             merged_servers.update(mcp_servers)
 

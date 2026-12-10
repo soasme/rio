@@ -25,7 +25,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -258,17 +258,34 @@ def load_servers(
     home: Path | None = None,
     *,
     session_servers: dict[str, McpServerConfig] | None = None,
+    extra_configs: Sequence[Path | str] = (),
 ) -> dict[str, McpServerConfig]:
-    """Load MCP servers from ``~/.config/rio/mcp.json`` and optional ACP session servers.
+    """Load MCP servers from ``~/.config/rio/mcp.json``, explicit ``extra_configs``,
+    and optional ACP session servers.
 
-    Never auto-loads ``<cwd>/.mcp.json`` from an untrusted repository.
-    Session servers use literal values and cannot collide with user server names.
+    Never auto-loads ``<cwd>/.mcp.json`` from an untrusted repository; repository
+    files are loaded only when explicitly passed via ``extra_configs`` (``--mcp-config``).
+    Collisions across sources are rejected fail-closed.
     """
     rio_home = home or config_dir()
     servers: dict[str, McpServerConfig] = {}
-    user_config = rio_home / "mcp.json"
+    seen_paths: set[Path] = set()
+    user_config = (rio_home / "mcp.json").resolve()
     if user_config.is_file():
+        seen_paths.add(user_config)
         servers.update(_read_config_file(user_config, literal=False))
+    for raw_path in extra_configs:
+        resolved = Path(raw_path).expanduser().resolve()
+        if resolved in seen_paths:
+            continue
+        if not resolved.is_file():
+            raise ValueError(f"MCP config file does not exist: {resolved}")
+        seen_paths.add(resolved)
+        loaded = _read_config_file(resolved, literal=False)
+        overlap = sorted(servers.keys() & loaded.keys())
+        if overlap:
+            raise ValueError(f"MCP server name collision in {resolved}: {overlap}")
+        servers.update(loaded)
     if session_servers:
         overlap = sorted(servers.keys() & session_servers.keys())
         if overlap:

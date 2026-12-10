@@ -119,6 +119,7 @@ class SessionConfig:
     mcp_socket: Path | None = None
     mcp_socket_token: str | None = None
     mcp_names: list[str] = field(default_factory=list)
+    mcp_configs: list[Path] = field(default_factory=list)
     extension_paths: list[Path] = field(default_factory=list)
     extension_flags: dict[str, bool | str] = field(default_factory=dict)
     direct_tools: list[str] = field(default_factory=list)
@@ -598,6 +599,7 @@ class _Session:
                         mcp_socket=self.config.mcp_socket,
                         mcp_socket_token=self.config.mcp_socket_token,
                         mcp_servers=self.config.mcp_names,
+                        mcp_configs=self.config.mcp_configs,
                         extensions=self.config.extension_paths,
                         extension_flags=turn_ext_flags,
                         direct_tools=self.config.direct_tools,
@@ -690,6 +692,7 @@ class Server:
         runs_root: Path | None = None,
         rio_home: Path | None = None,
         runner: Runner = _default_runner,
+        mcp_configs: Sequence[Path] = (),
         extensions: Sequence[Path] = (),
         extension_runtime: ExtensionRuntime | None = None,
     ) -> None:
@@ -700,6 +703,10 @@ class Server:
         self.runs_root = runs_root or (state_dir() / "runs")
         self.rio_home = rio_home or config_dir()
         self.runner = runner
+        self.mcp_configs = [Path(p).expanduser().resolve() for p in mcp_configs]
+        if self.mcp_configs:
+            # Validate explicit --mcp-config paths fail-closed on startup.
+            load_servers(self.rio_home, extra_configs=self.mcp_configs)
         self.extension_paths = list(extensions)
         if extension_runtime is not None:
             self.extensions = extension_runtime
@@ -860,7 +867,7 @@ class Server:
             raise RpcError(-32602, "cwd must be an existing absolute directory.")
         cwd = cwd.resolve()
         client_servers = parse_mcp_servers(params.get("mcpServers"))
-        configured = load_servers(self.rio_home)
+        configured = load_servers(self.rio_home, extra_configs=self.mcp_configs)
         overlap = sorted(configured.keys() & client_servers.keys())
         if overlap:
             raise RpcError(-32602, f"MCP server name collision with configured servers: {overlap}.")
@@ -881,6 +888,7 @@ class Server:
             mcp_socket=broker.path,
             mcp_socket_token=broker.token,
             mcp_names=all_names,
+            mcp_configs=self.mcp_configs,
             extension_paths=self.extension_paths,
             direct_tools=direct_tools,
         )
@@ -997,11 +1005,19 @@ def serve(
     agent: str = "claude",
     model: str | None = None,
     thinking: str | None = None,
+    mcp_configs: Sequence[Path] = (),
     extensions: Sequence[Path] = (),
 ) -> int:
     """Serve ACP v1 on stdin/stdout until EOF, SIGTERM, or client disconnect."""
     wire = _StdioWire()
-    server = Server(wire.send, agent=agent, model=model, thinking=thinking, extensions=extensions)
+    server = Server(
+        wire.send,
+        agent=agent,
+        model=model,
+        thinking=thinking,
+        mcp_configs=mcp_configs,
+        extensions=extensions,
+    )
     buffer = b""
     previous = signal.getsignal(signal.SIGTERM)
 

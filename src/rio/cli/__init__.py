@@ -127,6 +127,17 @@ def _add_extension_arg(parser: argparse.ArgumentParser) -> None:
     )
 
 
+def _add_mcp_config_arg(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--mcp-config",
+        dest="mcp_configs",
+        action="append",
+        type=Path,
+        default=[],
+        help="Load an explicit MCP server config JSON file (repeatable).",
+    )
+
+
 def _add_format_arg(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--format",
@@ -190,6 +201,7 @@ def build_parser(
         help="Capture a git-safe workspace snapshot before running for conflict-checked rollback.",
     )
     _add_format_arg(run_parser)
+    _add_mcp_config_arg(run_parser)
     _add_extension_arg(run_parser)
     _add_extension_flags(run_parser, extra_flags, output_format=output_format)
     run_parser.set_defaults(handler=_run, parser=run_parser)
@@ -206,6 +218,7 @@ def build_parser(
         type=Path,
         help="Optional private Unix socket serving session MCP servers.",
     )
+    _add_mcp_config_arg(mcp_parser)
     _add_extension_arg(mcp_parser)
     mcp_parser.set_defaults(handler=_mcp)
 
@@ -224,6 +237,7 @@ def build_parser(
         choices=thinking_choices,
         help="Default reasoning effort level for new ACP sessions.",
     )
+    _add_mcp_config_arg(acp_parser)
     _add_extension_arg(acp_parser)
     acp_parser.set_defaults(handler=_acp)
 
@@ -247,6 +261,7 @@ def build_parser(
         "-a", "--agent", choices=list(AGENTS), default="claude", help="Default agent CLI."
     )
     ext_run.add_argument("-m", "--model", help="Default model name.")
+    _add_mcp_config_arg(ext_run)
     _add_extension_arg(ext_run)
     _add_extension_flags(ext_run, extra_flags, output_format=output_format)
     ext_run.set_defaults(handler=_ext_run)
@@ -384,6 +399,7 @@ def _execute_agent_run(
     thinking: str | None = None,
     output_format: OutputFormat = "compact",
     snapshot: bool = False,
+    mcp_configs: Sequence[Path] = (),
     runtime: ExtensionRuntime | None = None,
     ext_paths: Sequence[Path] = (),
     flag_values: dict[str, bool | str] | None = None,
@@ -399,6 +415,7 @@ def _execute_agent_run(
         cwd=cwd,
         output_format=output_format,
         snapshot=snapshot,
+        mcp_configs=mcp_configs,
         extensions=ext_paths,
         extension_runtime=runtime,
         extension_flags=flag_values,
@@ -437,6 +454,7 @@ def _run(args: argparse.Namespace) -> None:
                     output_format=fmt,
                     cwd=cwd,
                     snapshot=args.snapshot,
+                    mcp_configs=args.mcp_configs,
                     runtime=runtime,
                     ext_paths=ext_paths,
                     flag_values=flag_values,
@@ -471,6 +489,7 @@ def _run(args: argparse.Namespace) -> None:
                     output_format="json",
                     cwd=cwd,
                     snapshot=args.snapshot,
+                    mcp_configs=args.mcp_configs,
                     runtime=runtime,
                     ext_paths=ext_paths,
                     flag_values=flag_values,
@@ -545,6 +564,7 @@ def _run(args: argparse.Namespace) -> None:
             output_format=fmt,
             cwd=cwd,
             snapshot=args.snapshot,
+            mcp_configs=args.mcp_configs,
             runtime=runtime,
             ext_paths=ext_paths,
             flag_values=flag_values,
@@ -570,7 +590,7 @@ def _mcp(args: argparse.Namespace) -> None:
     sock_path: Path | None = args.mcp_socket
     try:
         session_servers = fetch_session_servers(sock_path, token) if sock_path is not None else None
-        servers = load_servers(session_servers=session_servers)
+        servers = load_servers(session_servers=session_servers, extra_configs=args.mcp_configs)
         runtime, _paths = _load_runtime(args.extensions)
         raw_flags = os.environ.get("RIO_EXT_FLAGS")
         if raw_flags:
@@ -611,6 +631,7 @@ def _acp(args: argparse.Namespace) -> None:
             agent=args.agent,
             model=args.model,
             thinking=args.thinking,
+            mcp_configs=args.mcp_configs,
             extensions=args.extensions,
         )
     except (ExtensionError, ValueError) as exc:
@@ -744,6 +765,7 @@ def _ext_run(args: argparse.Namespace) -> None:
             cwd=cwd,
             output_format=output_format,
             snapshot=snapshot,
+            mcp_configs=args.mcp_configs,
             runtime=runtime,
             ext_paths=ext_paths,
             flag_values=flag_values,
