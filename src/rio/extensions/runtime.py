@@ -34,6 +34,7 @@ from rio.extensions.types import (
     BeforePythonResult,
     BeforeRunEvent,
     BeforeRunResult,
+    CliUiProvider,
     CommandDefinition,
     EntryRecord,
     EventBus,
@@ -210,6 +211,10 @@ class ExtensionAPI:
         """Register a pluggable OAFS execution backend (cmd, workspace, net, env)."""
         self._runtime._register_backend(self._name, backend)
 
+    def register_ui(self, ui: CliUiProvider) -> None:
+        """Register a custom human-mode CLI UI replacing Rio's default progress & output."""
+        self._runtime._register_ui(self._name, ui)
+
     def register_mcp_server(self, name: str, config: McpServerConfig | dict[str, Any]) -> None:
         """Programmatically register an external MCP server for this session."""
         parsed = (
@@ -288,6 +293,7 @@ class ExtensionRuntime:
         self._flag_values: dict[str, bool | str] = {}
         self._backend: ExecutionBackend | None = None
         self._backend_closed = False
+        self._ui: CliUiProvider | None = None
         self._replaceable: set[str] = set()
         self._active_context: ExtensionContext | None = None
         self._shutdown_done = False
@@ -307,6 +313,8 @@ class ExtensionRuntime:
         self._flags = {k: v for k, v in self._flags.items() if v.extension != name}
         if self._backend is not None and self._backend.extension == name:
             self._backend = None
+        if self._ui is not None and self._ui.extension == name:
+            self._ui = None
 
     @property
     def active_context(self) -> ExtensionContext | None:
@@ -505,6 +513,19 @@ class ExtensionRuntime:
     def backend(self) -> ExecutionBackend | None:
         with self._lock:
             return self._backend
+
+    def _register_ui(self, extension: str, ui: CliUiProvider) -> None:
+        with self._lock:
+            existing = self._ui
+            if existing is not None and not self._can_replace(existing.extension, extension):
+                raise ExtensionError(
+                    f"CLI UI is already registered by extension {existing.extension!r}"
+                )
+            self._ui = replace(ui, extension=extension)
+
+    def ui_provider(self) -> CliUiProvider | None:
+        with self._lock:
+            return self._ui
 
     def close_backend(self) -> None:
         with self._lock:

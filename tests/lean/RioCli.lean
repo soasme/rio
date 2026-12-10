@@ -61,22 +61,82 @@ theorem progress_uses_tty_in_compact (terminal : Bool) :
     progressEnabled none terminal "compact" = terminal := rfl
 
 /-- Customizable final output footer: `RIO_FINAL_OUTPUT` > config > default
-    `{session} | {tokens} | {cost}`. Empty string suppresses the footer. -/
-def defaultFinalOutput : String := "{session} | {tokens} | {cost}"
+    `{session} | {tokens} | {cost} | {duration}`. Empty string suppresses the footer. -/
+def defaultFinalOutput : String := "{session} | {tokens} | {cost} | {duration}"
 
 def resolveFinalOutput (envOverride configTemplate : Option String) : String :=
   match envOverride with
   | some s => s
   | none => configTemplate.getD defaultFinalOutput
 
-theorem default_footer_is_session_tokens_cost :
-    resolveFinalOutput none none = "{session} | {tokens} | {cost}" := rfl
+theorem default_footer_is_session_tokens_cost_duration :
+    resolveFinalOutput none none = "{session} | {tokens} | {cost} | {duration}" := rfl
 
 theorem env_footer_overrides_config (env cfg : String) :
     resolveFinalOutput (some env) (some cfg) = env := rfl
 
 theorem empty_env_footer_disables_output (cfg : Option String) :
     resolveFinalOutput (some "") cfg = "" := rfl
+
+/-- CLI UI selection for `rio run`: extensions can replace the entire human-mode UI,
+    while `--format=json` and `RIO_PROGRESS=0` always keep UI disabled. -/
+inductive UiMode where
+  | none
+  | defaultUi
+  | customUi
+  deriving DecidableEq, Repr
+
+def selectCliUi (fmt : String) (override : Option Bool) (terminal : Bool)
+    (hasCustom : Bool) : UiMode :=
+  if fmt != "compact" then
+    .none
+  else if override == some false then
+    .none
+  else if hasCustom then
+    .customUi
+  else if override.getD terminal then
+    .defaultUi
+  else
+    .none
+
+theorem json_mode_never_enables_ui (override : Option Bool) (terminal hasCustom : Bool) :
+    selectCliUi "json" override terminal hasCustom = .none := rfl
+
+theorem progress_zero_disables_custom_ui (terminal hasCustom : Bool) :
+    selectCliUi "compact" (some false) terminal hasCustom = .none := rfl
+
+theorem custom_ui_replaces_default_in_compact (terminal : Bool) :
+    selectCliUi "compact" none terminal true = .customUi := rfl
+
+/-- Extension UI registration is single-owner unless the existing UI opts into `replaceable`. -/
+structure UiSlot where
+  owner : String
+  replaceable : Bool
+  deriving DecidableEq, Repr
+
+def registerUi (current : Option UiSlot) (owner : String) (replaceable : Bool) :
+    Except String UiSlot :=
+  match current with
+  | none => .ok { owner, replaceable }
+  | some slot =>
+    if slot.owner == owner || slot.replaceable then
+      .ok { owner, replaceable }
+    else
+      .error "conflict"
+
+theorem non_replaceable_ui_rejects_other_owner (a b : String) (h : a ≠ b) :
+    registerUi (some { owner := a, replaceable := false }) b false = .error "conflict" := by
+  simp [registerUi, h]
+
+theorem replaceable_ui_allows_override (a b : String) (rep : Bool) :
+    registerUi (some { owner := a, replaceable := true }) b rep =
+      .ok { owner := b, replaceable := rep } := by
+  simp [registerUi]
+
+theorem same_owner_may_replace_ui (a : String) (rep1 rep2 : Bool) :
+    registerUi (some { owner := a, replaceable := rep1 }) a rep2 =
+      .ok { owner := a, replaceable := rep2 } := by
+  simp [registerUi]
 
 -- OSC 7501 program status. The environment override wins over terminal detection.
 def statusEnabled (override : Option Bool) (terminal : Bool) : Bool :=

@@ -196,9 +196,11 @@ def test_cli_subcommands_support_json_and_compact_formats(
         "mcp_servers",
         "flags",
         "backend",
+        "ui",
     }
     assert ext_data["extensions"] == []
     assert ext_data["backend"] is None
+    assert ext_data["ui"] is None
 
     # snapshot create / list / restore
     app(["snapshot", "create", "--cwd", str(project), "--label", "init", "--format=json"])

@@ -1,12 +1,15 @@
-"""Ephemeral thinking/progress block lifecycle in `rio run` human mode.
+"""Ephemeral thinking/progress block and pluggable CliUi lifecycle in `rio run`.
 
-Models `rio.cli.progress.ProgressDisplay` + final-text emission:
+Models `rio.cli.progress.ProgressDisplay` + pluggable `CliUi` protocol:
 - Each update erases the previous block before drawing the new height (no line appending).
 - Cursor is hidden only while lines are drawn and restored on clear (normal exit or interrupt).
 - Final assistant text is printed only after the thinking block is completely erased.
+- Custom or default `CliUi` never activates in `--format=json` mode and always pairs `start`
+  with a terminal `finish` (normal or interrupted) with no events delivered after finish.
 
 Expected:
     progress_block_model: PASS
+    cli_ui_lifecycle_model: PASS
 """
 
 from __future__ import annotations
@@ -121,5 +124,76 @@ progress_block_model = Model(
     ProgressBlock,
     constants={"max_lines": 3},
     domains={int: (1, 2, 3), bool: (False, True)},
+    check_deadlock=False,
+)
+
+
+UiKind = Literal["none", "default", "custom"]
+UiPhase = Literal["idle", "running", "finished"]
+
+
+@spec(
+    init=Init(
+        lambda s: (
+            s.phase == "idle" and s.ui_kind == "none" and s.events_seen == 0 and not s.interrupted
+        )
+    ),
+    json_never_uses_ui=Invariant(
+        lambda s: implies(s.is_json, s.ui_kind == "none" and s.phase == "idle")
+    ),
+    events_only_after_start=Invariant(
+        lambda s: implies(s.events_seen > 0, s.ui_kind != "none" and s.phase != "idle")
+    ),
+    interrupted_implies_finished=Invariant(lambda s: implies(s.interrupted, s.phase == "finished")),
+)
+class CliUiLifecycle(Protocol):
+    is_json: Constant[bool]
+    has_custom: Constant[bool]
+    phase: State[UiPhase]
+    ui_kind: State[UiKind]
+    events_seen: State[int]
+    interrupted: State[bool]
+
+    def start(
+        self,
+    ) -> Annotated[
+        None,
+        Requires(lambda s: not s.is_json and s.phase == "idle"),
+        Action(
+            lambda s: (
+                prime(s.phase) == "running"
+                and prime(s.ui_kind) == ("custom" if s.has_custom else "default")
+            )
+        ),
+        Modifies("phase", "ui_kind"),
+    ]: ...
+
+    def on_event(
+        self,
+    ) -> Annotated[
+        None,
+        Requires(lambda s: s.phase == "running" and s.events_seen < 2),
+        Action(lambda s: prime(s.events_seen) == s.events_seen + 1),
+        Modifies("events_seen"),
+    ]: ...
+
+    def finish(
+        self, interrupted: bool
+    ) -> Annotated[
+        None,
+        Requires(lambda s, interrupted: s.phase == "running"),
+        Action(
+            lambda s, interrupted: (
+                prime(s.phase) == "finished" and prime(s.interrupted) == interrupted
+            )
+        ),
+        Modifies("phase", "interrupted"),
+    ]: ...
+
+
+cli_ui_lifecycle_model = Model(
+    CliUiLifecycle,
+    constants={"is_json": False, "has_custom": True},
+    domains={bool: (False, True)},
     check_deadlock=False,
 )

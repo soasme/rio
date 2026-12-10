@@ -21,12 +21,12 @@ from typing import Any, TextIO
 
 from rio._util import load_user_config
 from rio.agents import OutputFormat
-from rio.extensions.types import RunUsage
+from rio.extensions.types import RunUiFinish, RunUiStart, RunUsage
 
 MAX_BODY_LINES = 5
 DEFAULT_COLUMNS = 80
 TICK_INTERVAL_S = 0.5
-DEFAULT_FINAL_OUTPUT = "{session} | {tokens} | {cost}"
+DEFAULT_FINAL_OUTPUT = "{session} | {tokens} | {cost} | {duration}"
 
 _ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b.")
 _TEMPLATE_KEY_RE = re.compile(r"\{([a-z_]+)\}")
@@ -131,13 +131,30 @@ def format_tokens(usage: RunUsage) -> str:
     return "1 token" if total == 1 else f"{total:,} tokens"
 
 
-def format_cost(usage: RunUsage) -> str:
-    """Format USD cost for the final output footer."""
-    if usage.cost_usd is None:
+def format_cost(usage: RunUsage, *, model: str | None = None) -> str:
+    """Format exact or estimated USD cost up to four decimal places (``$0.xxxx``)."""
+    cost, estimated = usage.resolved_cost(model)
+    if cost is None:
         return "-"
-    if usage.cost_usd < 0.01:
-        return f"${usage.cost_usd:.4f}"
-    return f"${usage.cost_usd:.2f}"
+    prefix = "~$" if estimated else "$"
+    return f"{prefix}{cost:.4f}"
+
+
+def format_seconds(seconds: float) -> str:
+    """Format a duration in seconds compactly (``4.2s`` or ``1m12.3s``)."""
+    clamped = max(0.0, seconds)
+    if clamped < 60.0:
+        return f"{clamped:.1f}s"
+    minutes = int(clamped) // 60
+    rem = clamped - minutes * 60
+    return f"{minutes}m{rem:.1f}s"
+
+
+def format_duration(wall_s: float, api_s: float | None = None) -> str:
+    """Format API and wall duration (``api 3.1s / wall 4.2s`` or ``wall 4.2s``)."""
+    if api_s is not None:
+        return f"api {format_seconds(api_s)} / wall {format_seconds(wall_s)}"
+    return f"wall {format_seconds(wall_s)}"
 
 
 def load_final_output_template(home: Path | None = None) -> str:
@@ -161,6 +178,7 @@ def render_final_footer(
     returncode: int,
     duration_s: float,
     usage: RunUsage,
+    api_duration_s: float | None = None,
     snapshot_id: str | None = None,
     hyperlink: bool = True,
 ) -> str:
@@ -173,6 +191,7 @@ def render_final_footer(
         osc8_link(resolved.as_uri(), f"session:{short_id}") if hyperlink else str(resolved)
     )
     total_tok = usage.effective_total_tokens
+    effective_api_s = api_duration_s if api_duration_s is not None else usage.api_duration_s
     values: dict[str, str] = {
         "session": session_field,
         "run_id": run_id,
@@ -182,10 +201,12 @@ def render_final_footer(
         "input_tokens": "-" if usage.input_tokens is None else str(usage.input_tokens),
         "output_tokens": "-" if usage.output_tokens is None else str(usage.output_tokens),
         "total_tokens": "-" if total_tok is None else str(total_tok),
-        "cost": format_cost(usage),
+        "cost": format_cost(usage, model=model),
         "agent": agent,
-        "model": model or "-",
-        "duration": f"{duration_s:.1f}s",
+        "model": model or usage.model or "-",
+        "duration": format_duration(duration_s, effective_api_s),
+        "api_duration": "-" if effective_api_s is None else format_seconds(effective_api_s),
+        "wall_duration": format_seconds(duration_s),
         "returncode": str(returncode),
         "snapshot_id": snapshot_id or "-",
     }
@@ -528,3 +549,48 @@ class ProgressDisplay:
 
     def __exit__(self, *_exc: object) -> None:
         self.clear()
+
+
+class DefaultCliUi:
+    """Default human-mode CLI UI: ephemeral stderr thinking block + final text + dimmed footer."""
+
+    def __init__(
+        self,
+        *,
+        columns: int | None = None,
+        tick_interval_s: float = TICK_INTERVAL_S,
+    ) -> None:
+        self._columns = columns
+        self._tick_interval_s = tick_interval_s
+        self._display: ProgressDisplay | None = None
+        self._stream: TextIO = sys.stderr
+
+    def start(self, info: RunUiStart) -> None:
+        self._stream = info.stream
+        self._display = ProgressDisplay(
+            info.stream,
+            columns=self._columns,
+            tick_interval_s=self._tick_interval_s,
+        )
+        self._display.start()
+
+    def on_event(self, event: dict[str, Any]) -> None:
+        if self._display is not None:
+            self._display.on_event(event)
+
+    def finish(self, info: RunUiFinish) -> None:
+        if self._display is not None:
+            self._display.clear()
+            self._display = None
+        if info.interrupted:
+            return
+        if info.text:
+            print(info.text.rstrip("\n"))
+        if info.footer:
+            self._stream.write(f"{_DIM}{info.footer}{_RESET}\n")
+            self._stream.flush()
+        if info.returncode and info.stderr.strip():
+            self._stream.write(info.stderr)
+            if not info.stderr.endswith("\n"):
+                self._stream.write("\n")
+            self._stream.flush()

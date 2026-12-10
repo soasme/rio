@@ -6,6 +6,7 @@ import argparse
 import json
 import os
 import sys
+import time
 import uuid
 from collections.abc import Callable, Sequence
 from dataclasses import asdict
@@ -28,11 +29,14 @@ from rio.cli import progress, status
 from rio.extensions.runtime import ExtensionRuntime, discover_extension_paths
 from rio.extensions.types import (
     AgentRunResult,
+    CliUi,
     ExtensionBlockedError,
     ExtensionContext,
     ExtensionError,
     FinalOutputEvent,
     FlagDefinition,
+    RunUiFinish,
+    RunUiStart,
 )
 from rio.inbox import (
     EventKind,
@@ -477,33 +481,102 @@ def _run(args: argparse.Namespace) -> None:
             if result.returncode:
                 raise SystemExit(result.returncode)
         return
-    if progress.enabled(sys.stderr, output_format=fmt) and _active_launcher() is None:
-        display = progress.ProgressDisplay(sys.stderr)
+    ui_provider = runtime.ui_provider() if runtime is not None else None
+    use_custom_ui = (
+        fmt == "compact" and ui_provider is not None and os.environ.get("RIO_PROGRESS") != "0"
+    )
+    use_human_ui = _active_launcher() is None and (
+        use_custom_ui or progress.enabled(sys.stderr, output_format=fmt)
+    )
+    if use_human_ui:
+        start_info = RunUiStart(
+            task=task,
+            agent=args.agent,
+            model=args.model,
+            thinking=args.thinking,
+            cwd=cwd,
+            stream=sys.stderr,
+        )
+        ui: CliUi
+        if ui_provider is not None and runtime is not None:
+            ui_ctx = ExtensionContext(
+                cwd=cwd,
+                run_dir=runs_dir(),
+                run_id="",
+                mode="run",
+                runtime=runtime,
+                flag_overrides=flag_values,
+            )
+            ui = ui_provider.create(start_info, ui_ctx)
+        else:
+            ui = progress.DefaultCliUi()
+        state = progress.ProgressState()
+        started_at = time.monotonic()
+
+        def _handle_ui_event(event: dict[str, Any]) -> None:
+            progress.apply_event(state, event)
+            ui.on_event(event)
+
+        ui.start(start_info)
         try:
-            with display:
-                result = _execute_agent_run(
-                    task=task,
+            result = _execute_agent_run(
+                task=task,
+                agent=args.agent,
+                model=args.model,
+                thinking=args.thinking,
+                output_format="json",
+                cwd=cwd,
+                snapshot=args.snapshot,
+                mcp_configs=args.mcp_configs,
+                runtime=runtime,
+                ext_paths=ext_paths,
+                flag_values=flag_values,
+                capture_output=True,
+                on_event=_handle_ui_event,
+            )
+        except KeyboardInterrupt:
+            wall_s = max(0.0, time.monotonic() - started_at)
+            ui.finish(
+                RunUiFinish(
+                    text="",
+                    footer="",
+                    run_id="",
+                    run_dir=runs_dir(),
                     agent=args.agent,
                     model=args.model,
-                    thinking=args.thinking,
-                    output_format="json",
-                    cwd=cwd,
-                    snapshot=args.snapshot,
-                    mcp_configs=args.mcp_configs,
-                    runtime=runtime,
-                    ext_paths=ext_paths,
-                    flag_values=flag_values,
-                    capture_output=True,
-                    on_event=display.on_event,
+                    returncode=130,
+                    wall_duration_s=wall_s,
+                    api_duration_s=state.usage.api_duration_s,
+                    usage=state.usage,
+                    interrupted=True,
                 )
-        except KeyboardInterrupt:
+            )
             status.report("idle")
             raise SystemExit(130) from None
         except (ExtensionBlockedError, ExtensionError, SnapshotError, ValueError, OSError) as exc:
+            wall_s = max(0.0, time.monotonic() - started_at)
+            ui.finish(
+                RunUiFinish(
+                    text="",
+                    footer="",
+                    run_id="",
+                    run_dir=runs_dir(),
+                    agent=args.agent,
+                    model=args.model,
+                    returncode=1,
+                    wall_duration_s=wall_s,
+                    api_duration_s=state.usage.api_duration_s,
+                    usage=state.usage,
+                    stderr=str(exc),
+                    interrupted=True,
+                )
+            )
             status.report("error")
             _die(exc, output_format=fmt)
+        wall_s = max(0.0, time.monotonic() - started_at)
+        api_s = state.usage.api_duration_s
         status.report("done" if result.returncode == 0 else "error")
-        final_text = display.final_text
+        final_text = state.resolved_final_text()
         template = progress.load_final_output_template()
         footer = progress.render_final_footer(
             template,
@@ -512,8 +585,9 @@ def _run(args: argparse.Namespace) -> None:
             agent=args.agent,
             model=args.model,
             returncode=result.returncode,
-            duration_s=display.elapsed_s,
-            usage=display.usage,
+            duration_s=wall_s,
+            api_duration_s=api_s,
+            usage=state.usage,
             snapshot_id=result.snapshot_id,
             hyperlink=True,
         )
@@ -536,23 +610,32 @@ def _run(args: argparse.Namespace) -> None:
                     model=args.model,
                     returncode=result.returncode,
                     snapshot_id=result.snapshot_id,
-                    duration_s=display.elapsed_s,
-                    usage=display.usage,
+                    duration_s=wall_s,
+                    api_duration_s=api_s,
+                    usage=state.usage,
                 ),
                 out_ctx,
             )
             final_text = transformed.text
             footer = transformed.footer
-        if final_text:
-            print(final_text.rstrip("\n"))
-        if footer:
-            sys.stderr.write(f"\x1b[2m{footer}\x1b[0m\n")
-            sys.stderr.flush()
+        ui.finish(
+            RunUiFinish(
+                text=final_text,
+                footer=footer,
+                run_id=result.run_id,
+                run_dir=result.run_dir,
+                agent=args.agent,
+                model=args.model,
+                returncode=result.returncode,
+                snapshot_id=result.snapshot_id,
+                wall_duration_s=wall_s,
+                api_duration_s=api_s,
+                usage=state.usage,
+                stderr=result.stderr,
+                interrupted=False,
+            )
+        )
         if result.returncode:
-            if result.stderr.strip():
-                sys.stderr.write(result.stderr)
-                if not result.stderr.endswith("\n"):
-                    sys.stderr.write("\n")
             raise SystemExit(result.returncode)
         return
     try:
@@ -644,6 +727,7 @@ def _ext_list(args: argparse.Namespace) -> None:
     runtime: ExtensionRuntime = args._ext_runtime
     loaded = runtime.loaded_extensions()
     backend = runtime.backend()
+    ui_provider = runtime.ui_provider()
     if args.format == "json":
         backend_info: dict[str, Any] | None = None
         if backend is not None:
@@ -662,6 +746,15 @@ def _ext_list(args: argparse.Namespace) -> None:
                     if enabled
                 ],
             }
+        ui_info: dict[str, Any] | None = (
+            {
+                "name": ui_provider.name,
+                "description": ui_provider.description,
+                "extension": ui_provider.extension,
+            }
+            if ui_provider is not None
+            else None
+        )
         _emit_json(
             {
                 "extensions": [asdict(ext) for ext in loaded],
@@ -694,6 +787,7 @@ def _ext_list(args: argparse.Namespace) -> None:
                 "mcp_servers": sorted(runtime.mcp_servers()),
                 "flags": [asdict(flag) for flag in runtime.flags()],
                 "backend": backend_info,
+                "ui": ui_info,
             }
         )
         return
@@ -717,6 +811,10 @@ def _ext_list(args: argparse.Namespace) -> None:
         desc = f"\t{backend.description}" if backend.description else ""
         print("Backend:")
         print(f"  {backend.name}\t[{caps}]{desc}")
+    if ui_provider is not None:
+        desc = f"\t{ui_provider.description}" if ui_provider.description else ""
+        print("UI:")
+        print(f"  {ui_provider.name}{desc}")
     if runtime.commands():
         print("Commands:")
         for cmd in runtime.commands():

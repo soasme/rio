@@ -26,7 +26,7 @@ from contextlib import suppress
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, Protocol, get_args
+from typing import TYPE_CHECKING, Any, Literal, Protocol, TextIO, get_args
 
 from rio._util import CallScope, append_private_jsonl, kill_process_group
 from rio.inbox import EventInbox, EventPriority
@@ -213,9 +213,35 @@ def _opt_nonneg_float(obj: dict[str, Any], *keys: str) -> float | None:
     return None
 
 
+# Fallback USD per 1M (input, output) token estimates when an agent CLI omits exact cost.
+_MODEL_PRICE_PER_M: tuple[tuple[str, tuple[float, float]], ...] = (
+    ("claude-opus", (15.0, 75.0)),
+    ("opus", (15.0, 75.0)),
+    ("claude-sonnet", (3.0, 15.0)),
+    ("sonnet", (3.0, 15.0)),
+    ("claude-haiku", (0.8, 4.0)),
+    ("haiku", (0.8, 4.0)),
+    ("gpt-5", (2.5, 10.0)),
+    ("codex", (1.5, 6.0)),
+    ("o3", (2.0, 8.0)),
+    ("gemini-2.5-pro", (1.25, 10.0)),
+    ("gemini-2.5-flash", (0.15, 0.60)),
+)
+
+
+def _model_rates(model: str | None) -> tuple[float, float] | None:
+    if not model:
+        return None
+    low = model.strip().lower()
+    for token, rates in _MODEL_PRICE_PER_M:
+        if token in low:
+            return rates
+    return None
+
+
 @dataclass
 class RunUsage:
-    """Token and cost usage reported by the agent CLI (``None`` when unavailable)."""
+    """Token, cost, and duration metrics reported by the agent CLI (``None`` when unavailable)."""
 
     input_tokens: int | None = None
     output_tokens: int | None = None
@@ -224,6 +250,9 @@ class RunUsage:
     total_tokens: int | None = None
     cost_usd: float | None = None
     session_id: str | None = None
+    model: str | None = None
+    api_duration_ms: int | None = None
+    duration_ms: int | None = None
 
     @property
     def effective_total_tokens(self) -> int | None:
@@ -234,6 +263,26 @@ class RunUsage:
             return (self.input_tokens or 0) + (self.output_tokens or 0)
         return None
 
+    @property
+    def api_duration_s(self) -> float | None:
+        """API duration in seconds, if reported by the agent CLI."""
+        return None if self.api_duration_ms is None else self.api_duration_ms / 1000.0
+
+    def resolved_cost(self, model: str | None = None) -> tuple[float | None, bool]:
+        """Return ``(cost_usd, is_estimated)`` using exact CLI cost or token-rate estimate."""
+        if self.cost_usd is not None:
+            return self.cost_usd, False
+        rates = _model_rates(model or self.model)
+        if rates is None:
+            return None, False
+        if self.input_tokens is None and self.output_tokens is None:
+            if self.total_tokens is None:
+                return None, False
+            return (self.total_tokens * rates[0]) / 1_000_000.0, True
+        inp = self.input_tokens or 0
+        out = self.output_tokens or 0
+        return (inp * rates[0] + out * rates[1]) / 1_000_000.0, True
+
     def _merge_mapping(self, data: dict[str, Any], *, overwrite: bool) -> None:
         inp = _opt_nonneg_int(data, "input_tokens", "promptTokens", "prompt_tokens")
         out = _opt_nonneg_int(data, "output_tokens", "responseTokens", "completion_tokens")
@@ -243,6 +292,10 @@ class RunUsage:
         )
         cw = _opt_nonneg_int(data, "cache_creation_input_tokens", "cache_write_tokens")
         cost = _opt_nonneg_float(data, "total_cost_usd", "cost_usd", "costUsd")
+        api_ms = _opt_nonneg_int(
+            data, "duration_api_ms", "api_duration_ms", "latencyMs", "latency_ms"
+        )
+        dur_ms = _opt_nonneg_int(data, "duration_ms", "durationMs")
         if inp is not None and (overwrite or self.input_tokens is None):
             self.input_tokens = inp
         if out is not None and (overwrite or self.output_tokens is None):
@@ -255,17 +308,32 @@ class RunUsage:
             self.cache_write_tokens = cw
         if cost is not None and (overwrite or self.cost_usd is None):
             self.cost_usd = cost
+        if api_ms is not None and (overwrite or self.api_duration_ms is None):
+            self.api_duration_ms = api_ms
+        if dur_ms is not None and (overwrite or self.duration_ms is None):
+            self.duration_ms = dur_ms
 
     def ingest_event(self, event: dict[str, Any]) -> None:
-        """Update session ID, token counts, and USD cost from one NDJSON agent event."""
+        """Update session ID, model, tokens, cost, and API duration from one NDJSON event."""
         for key in ("session_id", "thread_id"):
             sid = event.get(key)
             if isinstance(sid, str) and sid.strip():
                 self.session_id = sid.strip()
                 break
+        raw_model = event.get("model")
+        if isinstance(raw_model, str) and raw_model.strip():
+            self.model = raw_model.strip()
         top_cost = _opt_nonneg_float(event, "total_cost_usd", "cost_usd", "costUsd")
         if top_cost is not None:
             self.cost_usd = top_cost
+        top_api_ms = _opt_nonneg_int(
+            event, "duration_api_ms", "api_duration_ms", "latencyMs", "latency_ms"
+        )
+        if top_api_ms is not None:
+            self.api_duration_ms = top_api_ms
+        top_dur_ms = _opt_nonneg_int(event, "duration_ms", "durationMs")
+        if top_dur_ms is not None:
+            self.duration_ms = top_dur_ms
         is_summary = event.get("type") in ("result", "turn.completed")
         usage = event.get("usage")
         if isinstance(usage, dict):
@@ -273,11 +341,28 @@ class RunUsage:
         stats = event.get("stats")
         if isinstance(stats, dict):
             self._merge_mapping(stats, overwrite=is_summary)
+            models_stats = stats.get("models")
+            if isinstance(models_stats, dict) and self.api_duration_ms is None:
+                total_lat = 0
+                found_lat = False
+                for mdata in models_stats.values():
+                    if isinstance(mdata, dict) and isinstance(mdata.get("api"), dict):
+                        lat = _opt_nonneg_int(mdata["api"], "totalLatencyMs", "latencyMs")
+                        if lat is not None:
+                            total_lat += lat
+                            found_lat = True
+                if found_lat:
+                    self.api_duration_ms = total_lat
         message = event.get("message")
-        if isinstance(message, dict) and isinstance(message.get("usage"), dict):
-            self._merge_mapping(message["usage"], overwrite=False)
+        if isinstance(message, dict):
+            msg_model = message.get("model")
+            if isinstance(msg_model, str) and msg_model.strip() and not self.model:
+                self.model = msg_model.strip()
+            if isinstance(message.get("usage"), dict):
+                self._merge_mapping(message["usage"], overwrite=False)
 
     def to_dict(self) -> dict[str, Any]:
+        est_cost, is_est = self.resolved_cost()
         return {
             "input_tokens": self.input_tokens,
             "output_tokens": self.output_tokens,
@@ -285,6 +370,11 @@ class RunUsage:
             "cache_write_tokens": self.cache_write_tokens,
             "total_tokens": self.effective_total_tokens,
             "cost_usd": self.cost_usd,
+            "estimated_cost_usd": round(est_cost, 6) if est_cost is not None else None,
+            "cost_estimated": is_est,
+            "api_duration_ms": self.api_duration_ms,
+            "duration_ms": self.duration_ms,
+            "model": self.model,
             "session_id": self.session_id,
         }
 
@@ -302,6 +392,7 @@ class FinalOutputEvent:
     model: str | None = None
     snapshot_id: str | None = None
     duration_s: float = 0.0
+    api_duration_s: float | None = None
     usage: RunUsage = field(default_factory=RunUsage)
 
 
@@ -319,6 +410,61 @@ class FinalOutputResult:
     @classmethod
     def from_dict(cls, data: Any) -> FinalOutputResult:
         return _from_mapping(cls, data, frozenset({"text", "footer"}))
+
+
+@dataclass
+class RunUiStart:
+    """Context passed when a human-mode ``rio run`` CLI UI starts."""
+
+    task: str
+    agent: str
+    model: str | None
+    thinking: str | None
+    cwd: Path
+    stream: TextIO
+
+
+@dataclass
+class RunUiFinish:
+    """Final state passed to a CLI UI when ``rio run`` completes or is interrupted."""
+
+    text: str
+    footer: str
+    run_id: str
+    run_dir: Path
+    agent: str
+    model: str | None
+    returncode: int
+    snapshot_id: str | None = None
+    wall_duration_s: float = 0.0
+    api_duration_s: float | None = None
+    usage: RunUsage = field(default_factory=RunUsage)
+    stderr: str = ""
+    interrupted: bool = False
+
+
+class CliUi(Protocol):
+    """Pluggable CLI UI instance controlling progress and final output for one ``rio run``."""
+
+    def start(self, info: RunUiStart) -> None: ...
+
+    def on_event(self, event: dict[str, Any]) -> None: ...
+
+    def finish(self, info: RunUiFinish) -> None: ...
+
+
+@dataclass
+class CliUiProvider:
+    """Extension-registered CLI UI factory replacing Rio's default human-mode UI."""
+
+    name: str
+    create: Callable[[RunUiStart, ExtensionContext], CliUi]
+    description: str = ""
+    extension: str = ""
+
+    def __post_init__(self) -> None:
+        if not valid_name(self.name):
+            raise ValueError(f"Invalid UI name: {self.name!r}")
 
 
 @dataclass

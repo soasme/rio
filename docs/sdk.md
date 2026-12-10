@@ -14,6 +14,7 @@ Rio exposes a stable, typed top-level Python library API (`rio.API_VERSION == 1`
 | `rio.render_prompt()`, `rio.list_prompts()`, `rio.PromptTemplate` | Load and expand user-owned `~/.config/rio/prompts/*.md` templates. |
 | `rio.InMemoryTelemetry`, `rio.TelemetryContext`, `rio.NOOP_TELEMETRY` | Zero-dependency passive callback-scoped telemetry spans for `rio.run()` and `rio.Session`. |
 | `rio.ExecutionBackend`, `rio.CmdBackend`, `rio.WorkspaceBackend`, `rio.NetBackend` | Pluggable OAFS execution backends registered via `ExtensionAPI.register_backend()`. |
+| `rio.CliUi`, `rio.CliUiProvider`, `rio.RunUiStart`, `rio.RunUiFinish` | Pluggable CLI UI contracts registered via `ExtensionAPI.register_ui()`. |
 | `rio.SnapshotStore`, `rio.ExtensionRuntime`, `rio.ExtensionAPI`, `rio.ToolDefinition`, `rio.McpServerConfig`, `rio.NetPolicy` | Re-exported stable types for snapshots, extensions, external MCP servers, and network policy. |
 
 ## Running an Agent CLI Programmatically
