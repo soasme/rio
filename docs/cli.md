@@ -1,13 +1,13 @@
 # Command-line interface
 
 ```text
-rio run [-a AGENT] [-m MODEL] [-t LEVEL] [--cwd PATH] [--snapshot] [-e EXT]... TASK...
+rio run [-a AGENT] [-m MODEL] [-t LEVEL] [--cwd PATH] [--snapshot] [--format compact|json] [-e EXT]... TASK...
 rio mcp [--cwd PATH] [--out PATH] [--mcp-socket PATH] [-e EXT]...
 rio acp [-a AGENT] [-m MODEL] [-t LEVEL] [-e EXT]...
 rio ext {list,run} ...
 rio snapshot {create,list,restore} ...
-rio steer [--list | --run RUN_ID | --cwd PATH] MESSAGE...
-rio version
+rio steer [--list | --run RUN_ID | --cwd PATH] [--format compact|json] MESSAGE...
+rio version [--format compact|json]
 ```
 
 A subcommand is required. Bare `rio` prints usage to stderr and exits with status 2.
@@ -25,6 +25,7 @@ arguments are joined.
 | `-t`, `--thinking low\|medium\|high\|xhigh\|max` | Reasoning effort level (`--effort` on `claude`/`agy`; `-c model_reasoning_effort=...` on `codex`). |
 | `--cwd PATH` | Project directory; defaults to the current directory. |
 | `--snapshot` | Capture a git-safe out-of-repo workspace snapshot before running (also enabled via `"snapshots": true` in `~/.config/rio/config.json`). |
+| `--format compact\|json` | Output format; defaults to `compact`. With `json`, Rio enables the agent CLI's streaming JSON/NDJSON flag, forwards every JSON event line on stdout (wrapping stray plain text as `{"type":"rio.stdout","text":...}`), and appends a final `{"type":"rio.run",...}` summary line (or `{"type":"rio.error",...}` on launch error) instead of printing `Run: DIR` on stderr. |
 | `-e`, `--extension PATH` | Load a Rio extension file or package directory (repeatable; custom extension flags registered via `rio.register_flag()` are accepted directly on `rio run`). |
 
 The agent CLI writes to the terminal directly. Rio then prints `Run: DIR` on
@@ -81,7 +82,7 @@ Inspects loaded extensions (`~/.config/rio/extensions/`, `~/.config/rio/config.j
 an extension-registered workflow command with `ExtensionContext` (including `ctx.run_agent`).
 
 ```text
-rio ext list [-e PATH]...
+rio ext list [--format compact|json] [-e PATH]...
 rio ext run COMMAND [-e PATH]... [--cwd PATH] [-a AGENT] [-m MODEL] [ARGS...]
 ```
 
@@ -96,9 +97,9 @@ ignored by the workspace's `.gitignore` files, dependency and cache dirs such as
 newest 50 snapshots per workspace.
 
 ```text
-rio snapshot create [--cwd PATH] [--label TEXT]
-rio snapshot list [--cwd PATH]
-rio snapshot restore SNAPSHOT_ID [--cwd PATH] [--force]
+rio snapshot create [--cwd PATH] [--label TEXT] [--format compact|json]
+rio snapshot list [--cwd PATH] [--format compact|json]
+rio snapshot restore SNAPSHOT_ID [--cwd PATH] [--force] [--format compact|json]
 ```
 
 `restore` checks for post-run local edits and refuses to overwrite conflicted files unless
@@ -111,9 +112,9 @@ Sends human steering messages to a running Rio agent's inbox
 on its next `python` tool result, or by reading `/mnt/inbox`.
 
 ```text
-rio steer --list
+rio steer --list [--format compact|json]
 rio steer [--run RUN_ID | --cwd PATH] [--from SENDER] [--source human|agent|system] \
-          [--kind steer|notify] [--priority normal|high|interrupt] MESSAGE...
+          [--kind steer|notify] [--priority normal|high|interrupt] [--format compact|json] MESSAGE...
 ```
 
 When `--run` is omitted, Rio matches the active run whose working directory equals `--cwd`
@@ -130,6 +131,7 @@ turn; `rio steer` says so instead of `Steered`.
 | `--source human\|agent\|system` | Event source (default: `human`). |
 | `--kind steer\|notify` | Event kind (default: `steer`). |
 | `--priority normal\|high\|interrupt` | Event priority (default: `high`). |
+| `--format compact\|json` | Output format (default: `compact`). |
 
 ## Environment Variables
 
@@ -141,4 +143,4 @@ turn; `rio steer` says so instead of `Steered`.
 
 ## `rio version`
 
-Prints the installed version.
+Prints the installed version (`{"version": "..."}` with `--format json`).

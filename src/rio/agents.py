@@ -21,6 +21,8 @@ from rio.tools import MAX_TIMEOUT_S
 
 AgentName = Literal["claude", "codex", "gemini", "agy"]
 ThinkingLevel = Literal["low", "medium", "high", "xhigh", "max"]
+OutputFormat = Literal["compact", "json"]
+OUTPUT_FORMATS: tuple[OutputFormat, ...] = ("compact", "json")
 
 PROMPT = """You are a coding agent working in {cwd}. Your tool is python; its description \
 says how to reach files, commands, and services. {mcp_note}
@@ -108,6 +110,15 @@ def validate_agent_thinking(agent: str, thinking: str | None) -> None:
         raise ValueError(f"thought_level for {agent} must be one of {levels}.")
 
 
+def validate_output_format(value: str) -> OutputFormat:
+    """Validate and narrow ``value`` to an ``OutputFormat``; raise ``ValueError`` if invalid."""
+    if value == "compact":
+        return "compact"
+    if value == "json":
+        return "json"
+    raise ValueError(f"Unknown format: {value!r}. Expected one of {list(OUTPUT_FORMATS)}.")
+
+
 def load_agent_models(home: Path | None = None) -> dict[str, list[str]]:
     """Read optional per-agent model lists from user-owned ``~/.config/rio/config.json``."""
     section = load_user_config(home).get("models")
@@ -140,6 +151,7 @@ class Run:
     home: Path
     model: str | None = None
     thinking: str | None = None
+    output_format: OutputFormat = "compact"
     mcp_socket: Path | None = None
     mcp_socket_token: str | None = None
     mcp_servers: list[str] = field(default_factory=list)
@@ -148,6 +160,9 @@ class Run:
     direct_tools: list[str] = field(default_factory=list)
     system_override: str | None = None
     extra_env: dict[str, str] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        validate_output_format(self.output_format)
 
     @property
     def system(self) -> str:
@@ -202,6 +217,8 @@ def claude(run: Run) -> Launch:
         argv += ["--model", run.model]
     if run.thinking:
         argv += ["--effort", run.thinking]
+    if run.output_format == "json":
+        argv += ["--output-format", "stream-json", "--verbose"]
     allowed = ["mcp__rio__python", *(f"mcp__rio__{name}" for name in run.direct_tools)]
     return Launch(
         argv=[*argv, "--allowedTools", ",".join(allowed), "--", run.task],
@@ -239,6 +256,8 @@ def codex(run: Run) -> Launch:
         argv += ["-m", run.model]
     if run.thinking:
         argv += ["-c", f"model_reasoning_effort={json.dumps(run.thinking)}"]
+    if run.output_format == "json":
+        argv += ["--json"]
     return Launch(argv=[*argv, "--", run.task], env=run.server_env)
 
 
@@ -248,6 +267,8 @@ def gemini(run: Run) -> Launch:
     argv = ["gemini", "--yolo", "--skip-trust", f"--prompt={run.task}"]
     if run.model:
         argv += ["--model", run.model]
+    if run.output_format == "json":
+        argv += ["--output-format", "stream-json"]
     config = {
         "mcpServers": {"rio": {**run.server, "trust": True, "timeout": MAX_TIMEOUT_S * 1000}},
         "tools": {"exclude": GEMINI_BUILTINS},
@@ -271,6 +292,8 @@ def agy(run: Run) -> Launch:
         argv += ["--model", run.model]
     if run.thinking:
         argv += ["--effort", run.thinking]
+    if run.output_format == "json":
+        argv += ["--output-format", "stream-json"]
     return Launch(
         argv=[*argv, "--print-timeout", "0s"],
         env=run.server_env,

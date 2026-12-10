@@ -1,71 +1,75 @@
 # Python SDK
 
-Rio's runtime is composed of small, zero-Pydantic standard-library dataclass modules so you can embed Small Python codemode, the Plan 9 [Open Agent File System (OAFS v1)](oafs.md), MCP clients, extensions, or headless CLI launches directly in your own Python applications.
+Rio exposes a stable, typed top-level Python library API (`rio.API_VERSION == 1`, PEP 561 `py.typed`) built on standard-library dataclasses with zero Pydantic runtime dependencies.
 
-## Core Modules
+## Stable Top-Level API (`import rio`)
 
-| Module | Purpose |
+| Symbol | Purpose |
 | --- | --- |
-| `rio.tools` | `run_code()` and `call()` — execute Small Python (`std=False`) with OAFS v1 mounted at `/` |
-| `rio.vfs` | `RioVfs` — host backing store for `/` (`/dev/`, `/env/`, `/cmd/`, `/net/`, `/mnt/`) |
-| `rio.cmd` | `CmdManager` — Inferno `cmd(3)` device behind `/cmd/` |
-| `rio.net` | `NetManager`, `NetPolicy` — Plan 9 `/net/` (`tcp`, `udp`, `cs`, `dns`) |
-| `rio.mcp_client` | `McpClient`, `McpServerConfig` — lazy stdio & Streamable HTTP MCP client with OAuth, Tasks, Skills, and live notifications |
-| `rio.inbox` | `EventInbox` — ordered steering and live MCP notification queue behind `/mnt/inbox` |
-| `rio.extensions` | `ExtensionRuntime`, `ExtensionContext`, `ToolDefinition` — Extension API (v1) |
-| `rio.snapshots` | `SnapshotStore` — git-safe out-of-repo workspace snapshots with conflict-checked rollback |
-| `rio.agents` | `Run`, `AGENTS`, `resolve_launch` — launch Claude Code, Codex, Gemini CLI, or Antigravity headless |
+| `rio.run(...) -> RunResult` | Run Claude Code, Codex, Gemini CLI, or Antigravity headless with Small Python codemode over MCP, optional snapshots, extensions, cancellation, and `compact` or streaming `json` events. |
+| `rio.Session(...)` | Context-managed persistent Small Python + [OAFS v1](oafs.md) session with `.exec()`, `.steer()`, `.create_snapshot()`, and `.restore_snapshot()`. |
+| `rio.exec_code(...) -> CodeResult` | One-shot Small Python execution with OAFS v1 mounted at `/`. |
+| `rio.RunResult`, `rio.CodeResult` | Structured dataclass results with `.ok` and `.to_dict()`. |
+| `rio.steer()`, `rio.list_runs()` | Inspect and steer active Rio runs. |
+| `rio.SnapshotStore`, `rio.ExtensionRuntime`, `rio.ExtensionAPI`, `rio.ToolDefinition`, `rio.McpServerConfig`, `rio.NetPolicy` | Re-exported stable types for snapshots, extensions, external MCP servers, and network policy. |
+
+## Running an Agent CLI Programmatically
+
+`rio.run()` defaults to `capture_output=True` so stdout, stderr, and parsed JSON events are returned in `RunResult`. Pass `output_format="json"` to request streaming NDJSON from the agent CLI and optionally handle events live with `on_event`:
+
+```python
+import rio
+
+result = rio.run(
+    "Summarize README.md in one sentence.",
+    agent="claude",
+    model="sonnet",
+    cwd=".",
+    output_format="json",
+    on_event=lambda event: print(event.get("type")),
+)
+print(result.ok, result.returncode, result.run_dir)
+print(len(result.events), "events")
+```
+
+See [examples/sdk/03_headless_run.py](../examples/sdk/03_headless_run.py).
 
 ## Minimal Codemode Execution
 
 ```python
-from pathlib import Path
-from rio import tools
+import rio
 
-cwd = Path(".").resolve()
-output_file = Path("/tmp/call-0001.txt")
-
-result = tools.run_code(
+result = rio.exec_code(
     'print(open("/").read())\nprint(open("/dev/osversion").read().strip())\n',
-    timeout=10,
-    cwd=cwd,
-    out=output_file,
+    cwd=".",
+    timeout_s=10,
 )
-print(result)
+print(result.ok, result.returncode)
+print(result.output)
 ```
 
 See [examples/sdk/01_minimal.py](../examples/sdk/01_minimal.py).
 
 ## Persistent Session with Custom VFS & Extensions
 
-Share one `CmdManager`, `NetManager`, `McpClient`, `EventInbox`, and `ExtensionRuntime` across multiple turns so background `/cmd/` commands, `/net/` connections, and extension state persist between calls:
+`rio.Session` shares one `CmdManager`, `NetManager`, `McpClient`, `EventInbox`, and `ExtensionRuntime` across multiple `.exec()` calls and releases all resources when the context exits:
 
 ```python
-from pathlib import Path
-from rio import tools
-from rio.cmd import CmdManager
-from rio.extensions import ExtensionAPI, ExtensionContext, ExtensionRuntime, ToolDefinition
-from rio.inbox import EventInbox
-from rio.mcp_client import McpClient
-from rio.net import NetManager
-from rio.vfs import RioVfs
+import rio
 
-cwd = Path(".").resolve()
-run_dir = cwd / ".tmp-run"
-
-rt = ExtensionRuntime()
+rt = rio.ExtensionRuntime()
 state = {"status": "ready"}
 
 
-def setup(rio: ExtensionAPI) -> None:
-    rio.register_vfs(
+def setup(api: rio.ExtensionAPI) -> None:
+    api.register_vfs(
         "state",
         description="in-memory workflow state (/mnt/state/)",
         read=lambda rest, _slash, _ctx: state["status"] + "\n",
         write=lambda rest, body, _ctx: state.__setitem__("status", body.strip()) or "ok\n",
     )
-    rio.register_tool(
-        ToolDefinition(
+    api.register_tool(
+        rio.ToolDefinition(
             name="word_count",
             description="Count words in text",
             input_schema={"type": "object", "properties": {"text": {"type": "string"}}},
@@ -75,39 +79,41 @@ def setup(rio: ExtensionAPI) -> None:
 
 
 rt.load_setup("custom", setup)
-ctx = ExtensionContext(cwd=cwd, run_dir=run_dir, run_id=run_dir.name, mode="mcp", runtime=rt)
 
-client = McpClient({})
-cmds = CmdManager(cwd, run_dir / "out", extensions=rt, ext_ctx=ctx)
-nets = NetManager()
-inbox = EventInbox(run_dir, cwd, register=False)
-vfs = RioVfs(cwd, client, cmds, inbox=inbox, extensions=rt, ext_ctx=ctx, net_manager=nets)
-
-try:
-    out = tools.run_code(
+with rio.Session(cwd=".", extensions=rt) as session:
+    res = session.exec(
         'with open("/mnt/state/now", "w") as f:\n'
         '    f.write("running")\n'
         'print(open("/mnt/state/now").read().strip())\n'
         'with open("/mnt/ext/word_count", "r+") as f:\n'
         '    f.write(repr({"text": "plan 9 agent fs"}))\n'
         "    print(eval(f.read()))\n",
-        timeout=10,
-        cwd=cwd,
-        out=run_dir / "out" / "0001.txt",
-        vfs=vfs,
+        timeout_s=10,
     )
-    print(out)
-finally:
-    nets.close()
-    cmds.close()
-    client.close()
-    inbox.close()
+    print(res.output)
 ```
 
 See [examples/sdk/02_custom_vfs_and_hooks.py](../examples/sdk/02_custom_vfs_and_hooks.py).
 
+## Lower-Level Modules
+
+All core submodules remain directly importable for custom wiring:
+
+| Module | Purpose |
+| --- | --- |
+| `rio.api` | High-level library implementation (`run`, `Session`, `exec_code`, `RunResult`, `parse_json_line`) |
+| `rio.tools` | `exec_code()`, `run_code()`, `call()`, `CodeResult` — Small Python (`std=False`) with OAFS v1 |
+| `rio.vfs` | `RioVfs` — host backing store for `/` (`/dev/`, `/env/`, `/cmd/`, `/net/`, `/mnt/`) |
+| `rio.cmd` | `CmdManager` — Inferno `cmd(3)` device behind `/cmd/` |
+| `rio.net` | `NetManager`, `NetPolicy` — Plan 9 `/net/` (`tcp`, `udp`, `cs`, `dns`) |
+| `rio.mcp_client` | `McpClient`, `McpServerConfig` — lazy stdio & Streamable HTTP MCP client |
+| `rio.inbox` | `EventInbox` — ordered steering and live MCP notification queue behind `/mnt/inbox` |
+| `rio.extensions` | `ExtensionRuntime`, `ExtensionContext`, `ToolDefinition` — Extension API (v1) |
+| `rio.snapshots` | `SnapshotStore` — git-safe out-of-repo workspace snapshots with conflict-checked rollback |
+| `rio.agents` | `Run`, `Launch`, `AGENTS`, `resolve_launch` — agent CLI command builders |
+
 ## Embedding an MCP or ACP Server
 
-- **MCP stdio server**: instantiate `rio.mcp.Server(cwd, out_dir, extensions=rt)` and pass JSON-RPC messages to `server.handle(msg)` (or `server.serve()` for stdio).
-- **ACP v1 server**: instantiate `rio.acp.AcpServer(default_agent="claude", extension_paths=[...])` and call `server.serve()`.
-- **Runtime dependencies**: Rio wheels require only `small-python` and `cryptography` (no Pydantic or `temporal-typing` required at runtime).
+- **MCP stdio server**: instantiate `rio.mcp.Server(cwd, out_dir, extensions=rt)` and pass JSON-RPC messages to `server.handle(msg)` (or `rio.mcp.serve(server)` for stdio).
+- **ACP v1 server**: instantiate `rio.acp.Server(write, agent="claude", extensions=[...])` or call `rio.acp.serve(...)`.
+- **Runtime dependencies**: Rio wheels require only `small-python` and `cryptography`.

@@ -690,15 +690,19 @@ class ExtensionContext:
         cwd: Path | None = None,
         snapshot: bool = False,
         append_system: str = "",
+        output_format: Literal["compact", "json"] = "compact",
     ) -> AgentRunResult:
         """Run a bare ADE loop as a sub-workflow step."""
         if self._agent_runner is None:
             raise ExtensionError("run_agent() is not available in this runtime mode")
-        return self._agent_runner(
-            task=task,
-            agent=agent,
-            model=model,
-            cwd=(cwd or self.cwd).resolve(),
-            snapshot=snapshot,
-            append_system=append_system,
-        )
+        kwargs: dict[str, Any] = {
+            "task": task,
+            "agent": agent,
+            "model": model,
+            "cwd": (cwd or self.cwd).resolve(),
+            "snapshot": snapshot,
+            "append_system": append_system,
+        }
+        if output_format != "compact":
+            kwargs["output_format"] = output_format
+        return self._agent_runner(**kwargs)

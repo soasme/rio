@@ -22,6 +22,30 @@ theorem claude_is_known : selectAgent "claude" = .ok "claude" := by simp [select
 theorem unknown_agent_exits_two : selectAgent "cursor" = .error 2 := by
   simp [selectAgent, agents]
 
+/-- `--format` defaults to `compact` and accepts only `compact` or `json`. -/
+def outputFormats : List String := ["compact", "json"]
+
+def selectFormat (name : String) : Except Nat String :=
+  if name ∈ outputFormats then .ok name else .error 2
+
+theorem compact_is_known_format : selectFormat "compact" = .ok "compact" := by
+  simp [selectFormat, outputFormats]
+
+theorem json_is_known_format : selectFormat "json" = .ok "json" := by
+  simp [selectFormat, outputFormats]
+
+theorem unknown_format_exits_two : selectFormat "yaml" = .error 2 := by
+  simp [selectFormat, outputFormats]
+
+/-- In `json` mode, `rio run` emits structured records on stdout instead of `Run:` on stderr. -/
+def emitsJsonSummary (fmt : String) : Bool := fmt == "json"
+def emitsStderrRunLine (fmt : String) : Bool := fmt == "compact"
+
+theorem format_outputs_are_disjoint (fmt : String) (h : fmt ∈ outputFormats) :
+    emitsJsonSummary fmt ≠ emitsStderrRunLine fmt := by
+  simp [outputFormats] at h
+  rcases h with rfl | rfl <;> decide
+
 -- OSC 7501 program status. The environment override wins over terminal detection.
 def statusEnabled (override : Option Bool) (terminal : Bool) : Bool :=
   override.getD terminal

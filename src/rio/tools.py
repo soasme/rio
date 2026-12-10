@@ -6,6 +6,7 @@ import tempfile
 import threading
 import time
 from contextlib import suppress
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any
 
@@ -223,7 +224,45 @@ def call(
     )
 
 
-def run_code(
+@dataclass
+class CodeResult:
+    """Structured result of one Small Python codemode execution."""
+
+    output: str
+    text: str
+    out_file: Path
+    returncode: int
+    duration_s: float
+    timed_out: bool = False
+    cancelled: bool = False
+    worker_error: bool = False
+
+    @property
+    def ok(self) -> bool:
+        """Return True if execution exited 0 without timeout, cancellation, or worker error."""
+        return (
+            self.returncode == 0
+            and not self.timed_out
+            and not self.cancelled
+            and not self.worker_error
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        """Serialize this execution result to a JSON-compatible dictionary."""
+        return {
+            "output": self.output,
+            "text": self.text,
+            "out_file": str(self.out_file),
+            "returncode": self.returncode,
+            "duration_s": round(self.duration_s, 3),
+            "timed_out": self.timed_out,
+            "cancelled": self.cancelled,
+            "worker_error": self.worker_error,
+            "ok": self.ok,
+        }
+
+
+def exec_code(
     code: str,
     timeout: int,
     cwd: Path,
@@ -236,10 +275,11 @@ def run_code(
     extensions: ExtensionRuntime | None = None,
     ext_ctx: ExtensionContext | None = None,
     cancel: threading.Event | None = None,
-) -> str:
-    """Execute ``code`` in a fresh Small Python runtime; full output stays in ``out``.
+) -> CodeResult:
+    """Execute ``code`` in a fresh Small Python runtime and return a structured ``CodeResult``.
 
-    ``timeout`` also bounds blocking OAFS reads; setting ``cancel`` stops the call.
+    Full output stays in ``out``; ``timeout`` also bounds blocking OAFS reads;
+    setting ``cancel`` stops the call.
     """
     started = time.monotonic()
     scope = CallScope(started + timeout, cancel if cancel is not None else threading.Event())
@@ -324,7 +364,8 @@ def run_code(
             cmds.close()
 
     seconds = time.monotonic() - started
-    if stopped.is_set():
+    cancelled = stopped.is_set()
+    if cancelled:
         status = f"[cancelled, {seconds:.1f}s]"
     elif killed:
         status = f"[killed after {timeout}s timeout]"
@@ -333,7 +374,50 @@ def run_code(
     else:
         status = f"[exit {exit_code}, {seconds:.1f}s]"
     shown = truncate_middle(out, MAX_OUTPUT_BYTES)
-    return (shown.rstrip("\n") + "\n" if shown.strip() else "") + status
+    text = (shown.rstrip("\n") + "\n" if shown.strip() else "") + status
+    return CodeResult(
+        output=shown,
+        text=text,
+        out_file=out,
+        returncode=exit_code,
+        duration_s=seconds,
+        timed_out=killed,
+        cancelled=cancelled,
+        worker_error=worker_error,
+    )
+
+
+def run_code(
+    code: str,
+    timeout: int,
+    cwd: Path,
+    out: Path,
+    *,
+    vfs: RioVfs | None = None,
+    mcp_client: McpClient | None = None,
+    cmd_manager: CmdManager | None = None,
+    inbox: EventInbox | None = None,
+    extensions: ExtensionRuntime | None = None,
+    ext_ctx: ExtensionContext | None = None,
+    cancel: threading.Event | None = None,
+) -> str:
+    """Execute ``code`` in a fresh Small Python runtime; full output stays in ``out``.
+
+    ``timeout`` also bounds blocking OAFS reads; setting ``cancel`` stops the call.
+    """
+    return exec_code(
+        code,
+        timeout,
+        cwd,
+        out,
+        vfs=vfs,
+        mcp_client=mcp_client,
+        cmd_manager=cmd_manager,
+        inbox=inbox,
+        extensions=extensions,
+        ext_ctx=ext_ctx,
+        cancel=cancel,
+    ).text
 
 
 def _watch_cancel(

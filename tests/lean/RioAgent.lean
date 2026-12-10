@@ -313,6 +313,30 @@ theorem every_agent_gets_rio (name : String) : (launchFor name).hasRioServer = t
 
 theorem agy_keeps_its_builtins : (launchFor "agy").builtinsOff = false := rfl
 
+/-- `--format=json` passes each agent CLI's streaming JSON/JSONL flag; `compact` adds none. -/
+def jsonStreamFlags (agent : String) (jsonMode : Bool) : List String :=
+  if !jsonMode then []
+  else match agent with
+    | "claude" => ["--output-format", "stream-json", "--verbose"]
+    | "codex" => ["--json"]
+    | "gemini" => ["--output-format", "stream-json"]
+    | "agy" => ["--output-format", "stream-json"]
+    | _ => []
+
+theorem compact_adds_no_json_flags (agent : String) :
+    jsonStreamFlags agent false = [] := rfl
+
+theorem every_supported_agent_has_json_flags :
+    (jsonStreamFlags "claude" true).isEmpty = false ∧
+    (jsonStreamFlags "codex" true).isEmpty = false ∧
+    (jsonStreamFlags "gemini" true).isEmpty = false ∧
+    (jsonStreamFlags "agy" true).isEmpty = false := by
+  decide
+
+theorem claude_json_requires_verbose :
+    "--verbose" ∈ jsonStreamFlags "claude" true := by
+  decide
+
 
 /-! ## Codemode `open()` routing
 

@@ -5,20 +5,25 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import signal
-import subprocess
 import sys
 import uuid
-from collections.abc import Generator, Sequence
-from contextlib import contextmanager, suppress
-from dataclasses import replace
+from collections.abc import Callable, Sequence
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any, NoReturn, get_args
 
-from rio import acp, mcp
-from rio._util import ensure_private_dir, stage_launch_files, state_dir
+from rio import acp, api, mcp
+from rio._util import ensure_private_dir
 from rio.acp_broker import emit_session_event, fetch_session_servers
-from rio.agents import AGENTS, THINKING_LABELS, Launch, Run, resolve_launch, validate_agent_thinking
+from rio.agents import (
+    AGENTS,
+    OUTPUT_FORMATS,
+    THINKING_LABELS,
+    Launch,
+    OutputFormat,
+    validate_agent_thinking,
+)
+from rio.api import _exit_on_signals, _Launcher, _LaunchOutcome, launch_spec, runs_dir
 from rio.cli import status
 from rio.extensions.runtime import ExtensionRuntime, discover_extension_paths
 from rio.extensions.types import (
@@ -41,13 +46,19 @@ from rio.snapshots import (
     SnapshotConflictError,
     SnapshotError,
     SnapshotStore,
-    load_snapshots_enabled,
 )
 from rio.version import current_version
 
 
+def _emit_json(payload: dict[str, Any]) -> None:
+    print(json.dumps(payload, separators=(",", ":")), flush=True)
+
+
 def _add_extension_flags(
-    parser: argparse.ArgumentParser, extra_flags: Sequence[FlagDefinition]
+    parser: argparse.ArgumentParser,
+    extra_flags: Sequence[FlagDefinition],
+    *,
+    output_format: OutputFormat = "compact",
 ) -> None:
     for flag in extra_flags:
         dest = f"ext_flag__{flag.name}"
@@ -62,7 +73,10 @@ def _add_extension_flags(
                 default = str(flag.default) if flag.default is not False else ""
                 parser.add_argument(opt, dest=dest, default=default, help=help_text)
         except argparse.ArgumentError:
-            _die(ExtensionError(f"extension {flag.extension}: flag {opt} conflicts with rio"))
+            _die(
+                ExtensionError(f"extension {flag.extension}: flag {opt} conflicts with rio"),
+                output_format=output_format,
+            )
 
 
 def _extract_extension_flags(
@@ -77,15 +91,23 @@ def _extract_extension_flags(
     return values
 
 
-def _die(message: object, code: int = 1) -> NoReturn:
-    print(f"rio: error: {message}", file=sys.stderr)
+def _die(
+    message: object,
+    code: int = 1,
+    *,
+    output_format: OutputFormat = "compact",
+) -> NoReturn:
+    if output_format == "json":
+        _emit_json({"type": "rio.error", "error": str(message), "returncode": code})
+    else:
+        print(f"rio: error: {message}", file=sys.stderr)
     raise SystemExit(code) from None
 
 
-def _resolve_cwd(raw: Path | None) -> Path:
+def _resolve_cwd(raw: Path | None, *, output_format: OutputFormat = "compact") -> Path:
     cwd = (raw or Path.cwd()).resolve()
     if not cwd.is_dir():
-        _die(f"Working directory does not exist: {cwd}")
+        _die(f"Working directory does not exist: {cwd}", output_format=output_format)
     return cwd
 
 
@@ -101,6 +123,15 @@ def _add_extension_arg(parser: argparse.ArgumentParser) -> None:
     )
 
 
+def _add_format_arg(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--format",
+        choices=OUTPUT_FORMATS,
+        default="compact",
+        help="Output format: compact (default) or json.",
+    )
+
+
 def _prescan_extensions(argv: Sequence[str]) -> list[Path]:
     pre = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
     _add_extension_arg(pre)
@@ -108,7 +139,22 @@ def _prescan_extensions(argv: Sequence[str]) -> list[Path]:
     return list(ns.extensions)
 
 
-def build_parser(*, extra_flags: Sequence[FlagDefinition] = ()) -> argparse.ArgumentParser:
+def _prescan_format(argv: Sequence[str]) -> OutputFormat:
+    for idx, token in enumerate(argv):
+        if token == "--":
+            break
+        if token == "--format=json":
+            return "json"
+        if token == "--format" and idx + 1 < len(argv) and argv[idx + 1] == "json":
+            return "json"
+    return "compact"
+
+
+def build_parser(
+    *,
+    extra_flags: Sequence[FlagDefinition] = (),
+    output_format: OutputFormat = "compact",
+) -> argparse.ArgumentParser:
     """Build Rio's command-line parser."""
     thinking_choices = tuple(THINKING_LABELS)
     parser = argparse.ArgumentParser(
@@ -139,8 +185,9 @@ def build_parser(*, extra_flags: Sequence[FlagDefinition] = ()) -> argparse.Argu
         action="store_true",
         help="Capture a git-safe workspace snapshot before running for conflict-checked rollback.",
     )
+    _add_format_arg(run_parser)
     _add_extension_arg(run_parser)
-    _add_extension_flags(run_parser, extra_flags)
+    _add_extension_flags(run_parser, extra_flags, output_format=output_format)
     run_parser.set_defaults(handler=_run, parser=run_parser)
 
     mcp_parser = commands.add_parser(
@@ -184,6 +231,7 @@ def build_parser(*, extra_flags: Sequence[FlagDefinition] = ()) -> argparse.Argu
     ext_sub = ext_parser.add_subparsers(title="actions", metavar="ACTION", required=True)
 
     ext_list = ext_sub.add_parser("list", help="list loaded extensions and capabilities")
+    _add_format_arg(ext_list)
     _add_extension_arg(ext_list)
     ext_list.set_defaults(handler=_ext_list)
 
@@ -196,7 +244,7 @@ def build_parser(*, extra_flags: Sequence[FlagDefinition] = ()) -> argparse.Argu
     )
     ext_run.add_argument("-m", "--model", help="Default model name.")
     _add_extension_arg(ext_run)
-    _add_extension_flags(ext_run, extra_flags)
+    _add_extension_flags(ext_run, extra_flags, output_format=output_format)
     ext_run.set_defaults(handler=_ext_run)
 
     snap_parser = commands.add_parser(
@@ -209,10 +257,12 @@ def build_parser(*, extra_flags: Sequence[FlagDefinition] = ()) -> argparse.Argu
     snap_create = snap_sub.add_parser("create", help="create a workspace snapshot")
     snap_create.add_argument("--cwd", type=Path, help="Working directory.")
     snap_create.add_argument("--label", default="", help="Optional human-readable label.")
+    _add_format_arg(snap_create)
     snap_create.set_defaults(handler=_snapshot_create)
 
     snap_list = snap_sub.add_parser("list", help="list snapshots for a workspace")
     snap_list.add_argument("--cwd", type=Path, help="Working directory.")
+    _add_format_arg(snap_list)
     snap_list.set_defaults(handler=_snapshot_list)
 
     snap_restore = snap_sub.add_parser("restore", help="restore a workspace snapshot")
@@ -221,6 +271,7 @@ def build_parser(*, extra_flags: Sequence[FlagDefinition] = ()) -> argparse.Argu
     snap_restore.add_argument(
         "--force", action="store_true", help="Overwrite post-run local modifications."
     )
+    _add_format_arg(snap_restore)
     snap_restore.set_defaults(handler=_snapshot_restore)
 
     steer_parser = commands.add_parser(
@@ -257,9 +308,11 @@ def build_parser(*, extra_flags: Sequence[FlagDefinition] = ()) -> argparse.Argu
         default="high",
         help="Event priority (default: high).",
     )
+    _add_format_arg(steer_parser)
     steer_parser.set_defaults(handler=_steer, parser=steer_parser)
 
     version_parser = commands.add_parser("version", help="print the installed version")
+    _add_format_arg(version_parser)
     version_parser.set_defaults(handler=_version)
     return parser
 
@@ -277,17 +330,45 @@ def app(argv: Sequence[str] | None = None) -> None:
     raw_argv = list(sys.argv[1:] if argv is None else argv)
     preloaded_runtime: ExtensionRuntime | None = None
     preloaded_paths: list[Path] = []
+    prescanned_format = _prescan_format(raw_argv)
     if raw_argv and raw_argv[0] in ("run", "ext"):
         try:
             preloaded_runtime, preloaded_paths = _load_runtime(_prescan_extensions(raw_argv[1:]))
         except ExtensionError as exc:
-            _die(exc)
+            _die(exc, output_format=prescanned_format)
     extra_flags = preloaded_runtime.flags() if preloaded_runtime is not None else []
-    parser = build_parser(extra_flags=extra_flags)
+    parser = build_parser(extra_flags=extra_flags, output_format=prescanned_format)
     args = parser.parse_args(raw_argv)
     args._ext_runtime = preloaded_runtime
     args._ext_paths = preloaded_paths
     args.handler(args)
+
+
+def launch(spec: Launch, cwd: Path) -> int:
+    """Write the launch files, run the CLI, then restore whatever the files replaced."""
+    return launch_spec(spec, cwd).returncode
+
+
+_DEFAULT_LAUNCH = launch
+
+
+def _wrap_custom_launch(fn: Callable[[Launch, Path], int]) -> _Launcher:
+    def _launcher(
+        spec: Launch,
+        cwd: Path,
+        _output_format: OutputFormat,
+        _capture_output: bool,
+        _on_stdout: Callable[[str], None] | None,
+        _on_event: Callable[[dict[str, Any]], None] | None,
+        _cancel: Any,
+    ) -> _LaunchOutcome:
+        return _LaunchOutcome(returncode=fn(spec, cwd))
+
+    return _launcher
+
+
+def _active_launcher() -> _Launcher | None:
+    return None if launch is _DEFAULT_LAUNCH else _wrap_custom_launch(launch)
 
 
 def _execute_agent_run(
@@ -297,103 +378,42 @@ def _execute_agent_run(
     model: str | None,
     cwd: Path,
     thinking: str | None = None,
+    output_format: OutputFormat = "compact",
     snapshot: bool = False,
     runtime: ExtensionRuntime | None = None,
     ext_paths: Sequence[Path] = (),
     flag_values: dict[str, bool | str] | None = None,
     append_system: str = "",
-) -> AgentRunResult:
-    configured_servers = load_servers()
-    ext_servers = runtime.mcp_servers() if runtime is not None else {}
-    all_mcp_names = sorted(configured_servers.keys() | ext_servers.keys())
-    direct_tools = [t["name"] for t in runtime.direct_mcp_tools()] if runtime is not None else []
-
-    ensure_private_dir(runs_dir())
-    home = ensure_private_dir(runs_dir() / uuid.uuid4().hex)
-    snap_store: SnapshotStore | None = None
-    snap_id: str | None = None
-    if snapshot or load_snapshots_enabled():
-        snap_store = SnapshotStore(cwd)
-        snap_id = snap_store.create(label=f"run:{home.name}").snapshot_id
-
-    ext_ctx = (
-        ExtensionContext(
-            cwd=cwd,
-            run_dir=home,
-            run_id=home.name,
-            mode="run",
-            runtime=runtime,
-            agent_runner=lambda **kw: _execute_agent_run(
-                runtime=runtime,
-                ext_paths=ext_paths,
-                flag_values=flag_values,
-                **kw,
-            ),
-        )
-        if runtime is not None
-        else None
+    on_event: Callable[[dict[str, Any]], None] | None = None,
+) -> api.RunResult:
+    return api.run(
+        task,
+        agent=agent,
+        model=model,
+        thinking=thinking,
+        cwd=cwd,
+        output_format=output_format,
+        snapshot=snapshot,
+        extensions=ext_paths,
+        extension_runtime=runtime,
+        extension_flags=flag_values,
+        append_system=append_system,
+        capture_output=False,
+        on_event=on_event,
+        _launcher=_active_launcher(),
     )
-
-    code = 0
-    current_task = task
-    iteration = 0
-    try:
-        while True:
-            run = Run(
-                task=current_task,
-                cwd=cwd,
-                home=home,
-                model=model,
-                thinking=thinking,
-                mcp_servers=all_mcp_names,
-                extensions=list(ext_paths),
-                extension_flags=dict(flag_values or {}),
-                direct_tools=direct_tools,
-            )
-            if append_system:
-                run = replace(
-                    run,
-                    system_override=f"{run.system.rstrip()}\n\n{append_system}",
-                )
-            if runtime is not None and ext_ctx is not None:
-                run = runtime.prepare_run(
-                    run, agent=agent, run_id=home.name, iteration=iteration, ctx=ext_ctx
-                )
-            code = launch(AGENTS[agent](run), cwd)
-            next_task = (
-                runtime.finish_run(
-                    run,
-                    agent=agent,
-                    run_id=home.name,
-                    returncode=code,
-                    cancelled=False,
-                    iteration=iteration,
-                    ctx=ext_ctx,
-                )
-                if runtime is not None and ext_ctx is not None
-                else None
-            )
-            if code == 0 and next_task:
-                current_task = next_task
-                iteration += 1
-                continue
-            break
-    finally:
-        if snap_store is not None and snap_id is not None:
-            with suppress(SnapshotError):
-                snap_store.finalize(snap_id)
-    return AgentRunResult(returncode=code, run_dir=home, snapshot_id=snap_id)
 
 
 def _run(args: argparse.Namespace) -> None:
+    fmt: OutputFormat = args.format
     task = _resolve_task(args.task)
     if not task:
         args.parser.error("a task or Markdown task file is required")
     try:
         validate_agent_thinking(args.agent, args.thinking)
     except ValueError as exc:
-        _die(exc)
-    cwd = _resolve_cwd(args.cwd)
+        _die(exc, output_format=fmt)
+    cwd = _resolve_cwd(args.cwd, output_format=fmt)
     runtime: ExtensionRuntime | None = getattr(args, "_ext_runtime", None)
     ext_paths: list[Path] = getattr(args, "_ext_paths", [])
     flag_values = _extract_extension_flags(args, runtime) if runtime is not None else {}
@@ -404,64 +424,29 @@ def _run(args: argparse.Namespace) -> None:
             agent=args.agent,
             model=args.model,
             thinking=args.thinking,
+            output_format=fmt,
             cwd=cwd,
             snapshot=args.snapshot,
             runtime=runtime,
             ext_paths=ext_paths,
             flag_values=flag_values,
+            on_event=_emit_json if fmt == "json" else None,
         )
     except KeyboardInterrupt:
         status.report("idle")
         raise SystemExit(130) from None
     except (ExtensionBlockedError, ExtensionError, SnapshotError, ValueError, OSError) as exc:
         status.report("error")
-        _die(exc)
+        _die(exc, output_format=fmt)
     status.report("done" if result.returncode == 0 else "error")
-    print(f"Run: {result.run_dir}", file=sys.stderr)
-    if result.snapshot_id is not None:
-        print(f"Snapshot: {result.snapshot_id}", file=sys.stderr)
+    if fmt == "json":
+        _emit_json(result.to_dict())
+    else:
+        print(f"Run: {result.run_dir}", file=sys.stderr)
+        if result.snapshot_id is not None:
+            print(f"Snapshot: {result.snapshot_id}", file=sys.stderr)
     if result.returncode:
         raise SystemExit(result.returncode)
-
-
-def runs_dir() -> Path:
-    """Where each run keeps its command output and generated agent configuration."""
-    return state_dir() / "runs"
-
-
-@contextmanager
-def _exit_on_signals() -> Generator[None, None, None]:
-    """Turn SIGTERM/SIGHUP into ``SystemExit`` so ``finally`` blocks restore launch files."""
-
-    def _exit(signum: int, _frame: Any) -> None:
-        raise SystemExit(128 + signum)
-
-    previous = {sig: signal.signal(sig, _exit) for sig in (signal.SIGTERM, signal.SIGHUP)}
-    try:
-        yield
-    finally:
-        for sig, handler in previous.items():
-            signal.signal(sig, handler)
-
-
-def launch(spec: Launch, cwd: Path) -> int:
-    """Write the launch files, run the CLI, then restore whatever the files replaced."""
-    with _exit_on_signals(), stage_launch_files(spec.files, cwd=cwd):
-        argv, env = resolve_launch(spec)
-        try:
-            proc = subprocess.Popen(argv, cwd=cwd, env=env)
-        except FileNotFoundError:
-            raise OSError(f"{spec.argv[0]} is not installed or not on PATH") from None
-        try:
-            return proc.wait()
-        finally:
-            if proc.poll() is None:
-                proc.terminate()
-                try:
-                    proc.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    proc.kill()
-                    proc.wait()
 
 
 def _mcp(args: argparse.Namespace) -> None:
@@ -523,6 +508,41 @@ def _acp(args: argparse.Namespace) -> None:
 def _ext_list(args: argparse.Namespace) -> None:
     runtime: ExtensionRuntime = args._ext_runtime
     loaded = runtime.loaded_extensions()
+    if args.format == "json":
+        _emit_json(
+            {
+                "extensions": [asdict(ext) for ext in loaded],
+                "commands": [
+                    {
+                        "name": cmd.name,
+                        "description": cmd.description,
+                        "extension": cmd.extension,
+                    }
+                    for cmd in runtime.commands()
+                ],
+                "tools": [
+                    {
+                        "name": tool.name,
+                        "exposure": tool.exposure,
+                        "description": tool.description,
+                        "extension": tool.extension,
+                    }
+                    for tool in runtime.list_tools()
+                ],
+                "vfs": [
+                    {
+                        "namespace": mount.namespace,
+                        "path": f"/mnt/{mount.namespace}/",
+                        "description": mount.description,
+                        "extension": mount.extension,
+                    }
+                    for mount in runtime.vfs_mounts()
+                ],
+                "mcp_servers": sorted(runtime.mcp_servers()),
+                "flags": [asdict(flag) for flag in runtime.flags()],
+            }
+        )
+        return
     if not loaded:
         print("(no extensions loaded)")
         return
@@ -568,17 +588,22 @@ def _ext_run(args: argparse.Namespace) -> None:
         cwd: Path = cwd,
         snapshot: bool = False,
         append_system: str = "",
+        output_format: OutputFormat = "compact",
     ) -> AgentRunResult:
-        return _execute_agent_run(
+        res = _execute_agent_run(
             task=task,
             agent=agent,
             model=model,
             cwd=cwd,
+            output_format=output_format,
             snapshot=snapshot,
             runtime=runtime,
             ext_paths=ext_paths,
             flag_values=flag_values,
             append_system=append_system,
+        )
+        return AgentRunResult(
+            returncode=res.returncode, run_dir=res.run_dir, snapshot_id=res.snapshot_id
         )
 
     ctx = ExtensionContext(
@@ -598,17 +623,25 @@ def _ext_run(args: argparse.Namespace) -> None:
 
 
 def _snapshot_create(args: argparse.Namespace) -> None:
-    cwd = _resolve_cwd(args.cwd)
+    fmt: OutputFormat = args.format
+    cwd = _resolve_cwd(args.cwd, output_format=fmt)
     try:
         record = SnapshotStore(cwd).create(label=args.label)
     except SnapshotError as exc:
-        _die(exc)
+        _die(exc, output_format=fmt)
+    if fmt == "json":
+        _emit_json(asdict(record))
+        return
     print(record.snapshot_id)
 
 
 def _snapshot_list(args: argparse.Namespace) -> None:
-    cwd = _resolve_cwd(args.cwd)
+    fmt: OutputFormat = args.format
+    cwd = _resolve_cwd(args.cwd, output_format=fmt)
     records = SnapshotStore(cwd).list()
+    if fmt == "json":
+        _emit_json({"snapshots": [asdict(record) for record in records]})
+        return
     if not records:
         print("(no snapshots)")
         return
@@ -618,11 +651,15 @@ def _snapshot_list(args: argparse.Namespace) -> None:
 
 
 def _snapshot_restore(args: argparse.Namespace) -> None:
-    cwd = _resolve_cwd(args.cwd)
+    fmt: OutputFormat = args.format
+    cwd = _resolve_cwd(args.cwd, output_format=fmt)
     try:
         result = SnapshotStore(cwd).restore(args.snapshot_id, force=args.force)
     except (SnapshotConflictError, SnapshotError) as exc:
-        _die(exc)
+        _die(exc, output_format=fmt)
+    if fmt == "json":
+        _emit_json(asdict(result))
+        return
     print(
         f"Restored {result.snapshot_id} "
         f"({len(result.restored)} updated, {len(result.removed)} removed)"
@@ -630,9 +667,13 @@ def _snapshot_restore(args: argparse.Namespace) -> None:
 
 
 def _steer(args: argparse.Namespace) -> None:
+    fmt: OutputFormat = args.format
     root = runs_dir()
     if args.list:
         active = list_active_runs(root)
+        if fmt == "json":
+            _emit_json({"runs": [asdict(item) for item in active]})
+            return
         if not active:
             print("(no active runs)")
             return
@@ -644,10 +685,10 @@ def _steer(args: argparse.Namespace) -> None:
         args.parser.error("a steering message is required (or pass --list)")
     target_id: str | None = args.run_id
     if not target_id:
-        cwd = _resolve_cwd(args.cwd)
+        cwd = _resolve_cwd(args.cwd, output_format=fmt)
         found = resolve_run_by_cwd(root, cwd)
         if found is None:
-            _die(f"No active Rio run found for {cwd}")
+            _die(f"No active Rio run found for {cwd}", output_format=fmt)
         target_id = found.run_id
     source: EventSource = args.source
     kind: EventKind = args.kind
@@ -663,7 +704,16 @@ def _steer(args: argparse.Namespace) -> None:
             priority=priority,
         )
     except (ValueError, FileNotFoundError, OSError) as exc:
-        _die(exc)
+        _die(exc, output_format=fmt)
+    if fmt == "json":
+        _emit_json(
+            {
+                "run_id": target_id,
+                "live": live,
+                "status": "steered" if live else "queued",
+            }
+        )
+        return
     if live:
         print(f"Steered {target_id}")
     else:
@@ -671,6 +721,9 @@ def _steer(args: argparse.Namespace) -> None:
 
 
 def _version(args: argparse.Namespace) -> None:
+    if args.format == "json":
+        _emit_json({"version": current_version()})
+        return
     print(current_version())
 
 
