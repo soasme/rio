@@ -7,6 +7,7 @@ import json
 import re
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -19,13 +20,24 @@ from rio.cli.progress import (
     apply_event,
     clip_width,
     format_cost,
+    format_duration,
+    format_seconds,
     format_tokens,
     load_final_output_template,
     render_final_footer,
     render_lines,
     sanitize_line,
 )
-from rio.extensions import RunUsage
+from rio.extensions import (
+    CliUiProvider,
+    ExtensionAPI,
+    ExtensionContext,
+    ExtensionError,
+    ExtensionRuntime,
+    RunUiFinish,
+    RunUiStart,
+    RunUsage,
+)
 
 
 class _Tty(io.StringIO):
@@ -252,6 +264,7 @@ print(json.dumps({
     "subtype": "success",
     "result": "Final concise answer.",
     "total_cost_usd": 0.0042,
+    "duration_api_ms": 1250,
     "usage": {"input_tokens": 1000, "output_tokens": 240},
 }), flush=True)
 """,
@@ -272,7 +285,7 @@ print(json.dumps({
 
     # Stdout contains ONLY the final text.
     assert captured.out == "Final concise answer.\n"
-    # Stderr showed thinking progress, erased it, then printed default session | token | cost.
+    # Stderr showed thinking progress, erased it, then printed default footer.
     assert "Analyzing repo" in captured.err
     assert "Running python" in captured.err
     assert "\x1b]8;;file://" in captured.err
@@ -280,7 +293,10 @@ print(json.dumps({
     assert cursor_visible is True
     visible = [line for line in rows if line]
     assert len(visible) == 1
-    assert re.fullmatch(r"session:[0-9a-f]{8} \| 1,240 tokens \| \$0\.0042", visible[0])
+    assert re.fullmatch(
+        r"session:[0-9a-f]{8} \| 1,240 tokens \| \$0\.0042 \| api 1\.2s / wall \d+\.\ds",
+        visible[0],
+    )
 
 
 def test_final_output_footer_customization_via_config_env_and_extension(
@@ -297,7 +313,7 @@ def test_final_output_footer_customization_via_config_env_and_extension(
     gm_usage = RunUsage()
     gm_usage.ingest_event({"type": "result", "stats": {"totalTokens": 1, "costUsd": 0.25}})
     assert format_tokens(gm_usage) == "1 token"
-    assert format_cost(gm_usage) == "$0.25"
+    assert format_cost(gm_usage) == "$0.2500"
 
     rendered = render_final_footer(
         DEFAULT_FINAL_OUTPUT,
@@ -310,7 +326,7 @@ def test_final_output_footer_customization_via_config_env_and_extension(
         usage=gm_usage,
         hyperlink=False,
     )
-    assert rendered == f"{tmp_path.resolve()} | 1 token | $0.25"
+    assert rendered == f"{tmp_path.resolve()} | 1 token | $0.2500 | wall 1.5s"
 
     # Config template precedence: RIO_FINAL_OUTPUT > config.json > default
     cfg_home = tmp_path / "cfg"
@@ -397,3 +413,183 @@ print(json.dumps(msg), flush=True)
     assert captured.err == ""
     events = [json.loads(line) for line in captured.out.splitlines()]
     assert [ev["type"] for ev in events] == ["item.completed", "rio.run"]
+
+
+def test_cost_estimation_four_decimals_and_api_wall_duration(tmp_path: Path) -> None:
+    # Exact cost formats to 4 decimal places without tilde
+    exact = RunUsage(input_tokens=1000, output_tokens=500, cost_usd=0.0042)
+    assert format_cost(exact) == "$0.0042"
+    assert format_cost(RunUsage(cost_usd=1.2)) == "$1.2000"
+
+    # Estimated cost from tokens + model rate prefixes with ~$ and 4 decimals
+    est = RunUsage()
+    est.ingest_event({"type": "system", "subtype": "init", "model": "claude-sonnet-4-5"})
+    est.ingest_event(
+        {
+            "type": "result",
+            "duration_api_ms": 2340,
+            "duration_ms": 3100,
+            "usage": {"input_tokens": 1000, "output_tokens": 200},
+        }
+    )
+    # 1000 * $3/1M + 200 * $15/1M = $0.003 + $0.003 = $0.0060
+    cost, is_estimated = est.resolved_cost()
+    assert is_estimated is True
+    assert cost == pytest.approx(0.006)
+    assert format_cost(est) == "~$0.0060"
+    assert est.api_duration_s == pytest.approx(2.34)
+    assert est.to_dict()["cost_estimated"] is True
+    assert est.to_dict()["estimated_cost_usd"] == pytest.approx(0.006)
+
+    # Unknown model cannot estimate cost
+    unknown = RunUsage(input_tokens=500, output_tokens=100, model="mystery-local-llm")
+    assert unknown.resolved_cost() == (None, False)
+    assert format_cost(unknown) == "-"
+
+    # Gemini nested stats.models.*.api.totalLatencyMs extraction
+    gem = RunUsage()
+    gem.ingest_event(
+        {
+            "type": "result",
+            "stats": {
+                "totalTokens": 2000,
+                "models": {
+                    "gemini-2.5-pro": {"api": {"totalLatencyMs": 1400}},
+                    "gemini-2.5-flash": {"api": {"totalLatencyMs": 600}},
+                },
+            },
+        }
+    )
+    assert gem.api_duration_ms == 2000
+    assert gem.api_duration_s == pytest.approx(2.0)
+
+    # Duration formatting helpers & template placeholders
+    assert format_seconds(4.24) == "4.2s"
+    assert format_seconds(72.34) == "1m12.3s"
+    assert format_duration(4.2, 3.1) == "api 3.1s / wall 4.2s"
+    assert format_duration(4.2, None) == "wall 4.2s"
+
+    rendered = render_final_footer(
+        "{cost} | {duration} | api={api_duration} wall={wall_duration}",
+        run_id="12345678",
+        run_dir=tmp_path,
+        agent="claude",
+        model=None,
+        returncode=0,
+        duration_s=3.5,
+        usage=est,
+        hyperlink=False,
+    )
+    assert rendered == "~$0.0060 | api 2.3s / wall 3.5s | api=2.3s wall=3.5s"
+
+
+def test_extension_register_ui_replaces_entire_cli_ui_and_respects_json_mode(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    bin_dir = tmp_path / "bin"
+    _write_fake_cli(
+        bin_dir,
+        "claude",
+        """
+import json
+print(json.dumps({"type": "system", "subtype": "init", "model": "claude-sonnet-4-5"}), flush=True)
+print(json.dumps({
+    "type": "assistant",
+    "message": {"content": [{"type": "thinking", "thinking": "Working"}]},
+}), flush=True)
+print(json.dumps({
+    "type": "result",
+    "subtype": "success",
+    "result": "Custom UI result.",
+    "duration_api_ms": 800,
+    "usage": {"input_tokens": 1000, "output_tokens": 200},
+}), flush=True)
+""",
+    )
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setenv("PATH", str(bin_dir))
+    monkeypatch.setenv("RIO_PROGRAM_STATUS", "0")
+    monkeypatch.delenv("RIO_PROGRESS", raising=False)
+    monkeypatch.setattr(agents, "SYSTEM_BIN_DIRS", ())
+    project = tmp_path / "project"
+    project.mkdir()
+
+    example_ext = Path(__file__).resolve().parents[1] / "examples" / "extensions" / "custom_ui.py"
+    assert example_ext.is_file()
+
+    # Compact mode: custom UI takes over completely (even when stderr is not a TTY)
+    app(["run", "-e", str(example_ext), "--cwd", str(project), "hello"])
+    captured = capsys.readouterr()
+    assert captured.out == "Custom UI result.\n"
+    assert "[claude] starting..." in captured.err
+    assert re.search(
+        r"\[claude\] 3 events \| 1,200 tokens \| ~\$0\.0060 \| api 0\.8s / wall \d+\.\ds",
+        captured.err,
+    )
+    # Default progress ANSI clear sequences were not emitted
+    assert "\x1b[?25l" not in captured.err
+
+    # JSON mode never activates custom UI
+    app(["run", "-e", str(example_ext), "--format=json", "--cwd", str(project), "hello"])
+    captured = capsys.readouterr()
+    assert captured.err == ""
+    events = [json.loads(line) for line in captured.out.splitlines()]
+    assert events[-1]["type"] == "rio.run"
+
+    # rio ext list reports registered UI in compact and JSON formats
+    app(["ext", "list", "-e", str(example_ext)])
+    list_out = capsys.readouterr().out
+    assert "UI:" in list_out
+    assert "minimal-ui" in list_out
+
+    app(["ext", "list", "-e", str(example_ext), "--format=json"])
+    list_json = json.loads(capsys.readouterr().out)
+    assert list_json["ui"]["name"] == "minimal-ui"
+    assert list_json["ui"]["extension"] == "custom_ui"
+
+
+def test_extension_register_ui_conflict_and_replaceable_rules() -> None:
+    class _NoopUi:
+        def start(self, info: RunUiStart) -> None:
+            _ = info
+
+        def on_event(self, event: dict[str, Any]) -> None:
+            _ = event
+
+        def finish(self, info: RunUiFinish) -> None:
+            _ = info
+
+    def _make(_info: RunUiStart, _ctx: ExtensionContext) -> _NoopUi:
+        return _NoopUi()
+
+    # Two non-replaceable UI extensions fail closed
+    rt = ExtensionRuntime()
+    rt.load_setup(
+        "ui_one",
+        lambda api: api.register_ui(CliUiProvider(name="ui-one", create=_make)),
+    )
+    with pytest.raises(ExtensionError, match="already registered"):
+        rt.load_setup(
+            "ui_two",
+            lambda api: api.register_ui(CliUiProvider(name="ui-two", create=_make)),
+        )
+    prov = rt.ui_provider()
+    assert prov is not None
+    assert prov.name == "ui-one"
+
+    # A replaceable extension's UI can be overridden by a later non-replaceable extension
+    rt2 = ExtensionRuntime()
+
+    def _setup_default(api: ExtensionAPI) -> None:
+        api.register_ui(CliUiProvider(name="base-ui", create=_make))
+
+    def _setup_override(api: ExtensionAPI) -> None:
+        api.register_ui(CliUiProvider(name="override-ui", create=_make))
+
+    rt2.load_setup("base", _setup_default, replaceable=True)
+    rt2.load_setup("override", _setup_override)
+    provider = rt2.ui_provider()
+    assert provider is not None
+    assert provider.name == "override-ui"

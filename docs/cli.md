@@ -35,16 +35,22 @@ In default human mode (`--format compact` when stderr is a terminal and `TERM` i
 not `dumb`), `rio run` shows an ephemeral in-place thinking/progress block on stderr
 that erases itself on each new update and clears completely when done, leaving only
 the final assistant text on stdout and a customizable summary footer on stderr
-(default: `{session} | {tokens} | {cost}`, where `{session}` is an OSC 8 link to the
-run directory). Customize the footer via `"final_output"` in `~/.config/rio/config.json`,
-the `RIO_FINAL_OUTPUT` environment variable (set `""` to hide), or an extension's
-`final_output` hook. Supported placeholders: `{session}`, `{run_id}`, `{run_dir}`,
-`{session_id}`, `{tokens}`, `{input_tokens}`, `{output_tokens}`, `{total_tokens}`,
-`{cost}`, `{agent}`, `{model}`, `{duration}`, `{returncode}`, `{snapshot_id}`.
-Set `RIO_PROGRESS=1` or `RIO_PROGRESS=0` to force the progress block on or off.
-When stderr is not a terminal (or `RIO_PROGRESS=0`), the agent CLI writes directly
-and Rio prints `Run: DIR` on stderr. Rio exits with the CLI's exit code; 1 if `--cwd`
-does not exist or the CLI cannot be launched, 130 on interrupt.
+(default: `{session} | {tokens} | {cost} | {duration}`, where `{session}` is an
+OSC 8 link to the run directory, `{cost}` formats exact `$0.xxxx` or model-estimated
+`~$0.xxxx` up to 4 decimal places, and `{duration}` shows `api Xs / wall Ys` when
+API latency is reported or `wall Ys` otherwise). Customize the footer via
+`"final_output"` in `~/.config/rio/config.json`, the `RIO_FINAL_OUTPUT` environment
+variable (set `""` to hide), or an extension's `final_output` hook. To replace the
+entire human-mode CLI UI (live progress, final text rendering, and footer), register
+a `CliUiProvider` in an extension via `rio.register_ui()`. Supported footer
+placeholders: `{session}`, `{run_id}`, `{run_dir}`, `{session_id}`, `{tokens}`,
+`{input_tokens}`, `{output_tokens}`, `{total_tokens}`, `{cost}`, `{agent}`,
+`{model}`, `{duration}`, `{api_duration}`, `{wall_duration}`, `{returncode}`,
+`{snapshot_id}`. Set `RIO_PROGRESS=1` or `RIO_PROGRESS=0` to force the progress
+block or custom UI on or off. When stderr is not a terminal (or `RIO_PROGRESS=0`)
+and no custom UI extension is active, the agent CLI writes directly and Rio prints
+`Run: DIR` on stderr. Rio exits with the CLI's exit code; 1 if `--cwd` does not
+exist or the CLI cannot be launched, 130 on interrupt.
 
 `rio run` reports its status to the terminal with
 [OSC 7501](https://mitchellh.com/writing/program-status-osc7501) on stderr:
@@ -154,8 +160,8 @@ turn; `rio steer` says so instead of `Steered`.
 | Variable | Surface | Purpose |
 | --- | --- | --- |
 | `RIO_PROGRAM_STATUS` | `rio run` | Set `1` or `0` to force OSC 7501 status reporting on or off. |
-| `RIO_PROGRESS` | `rio run` | Set `1` or `0` to force the ephemeral thinking/progress block on or off (default `compact` mode only). |
-| `RIO_FINAL_OUTPUT` | `rio run` | Override the human-mode final footer template (default: `{session} \| {tokens} \| {cost}`; `""` hides it). |
+| `RIO_PROGRESS` | `rio run` | Set `1` or `0` to force the ephemeral thinking/progress block on or off (also disables custom `register_ui` UIs when `0`; `compact` mode only). |
+| `RIO_FINAL_OUTPUT` | `rio run` | Override the human-mode final footer template (default: `{session} \| {tokens} \| {cost} \| {duration}`; `""` hides it). |
 | `RIO_MCP_SOCKET_TOKEN` | `rio acp` -> `rio mcp` | Per-session bearer token for `--mcp-socket` (stripped from `/cmd/` by default). |
 | `RIO_EXT_FLAGS` | `rio run` -> `rio mcp` | JSON object forwarding parsed extension CLI flag values into `rio mcp`. |
 
