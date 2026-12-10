@@ -1,8 +1,8 @@
 """Security boundaries (`rio.shellenv`, `rio.mcp_client`, `rio.acp_broker`):
 
 Models core security invariants including adversarial / rejected transitions:
-- Repository `.mcp.json` load attempts are rejected; only user and session
-  sources are accepted.
+- Repository `.mcp.json` auto-load attempts are rejected; only user, explicit
+  `--mcp-config`, and session sources are accepted.
 - `/cmd/` subprocesses never receive `RIO_MCP_SOCKET_TOKEN`, and under
   `drop_secrets=True` never receive secret-named environment variables.
 - The in-memory ACP Unix socket broker only serves credentials while open and
@@ -29,7 +29,7 @@ from temporal_typing import (
     spec,
 )
 
-ConfigSource = Literal["user", "repo", "session"]
+ConfigSource = Literal["user", "repo", "explicit", "session"]
 
 
 @spec(

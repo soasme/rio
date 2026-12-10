@@ -227,6 +227,16 @@ def loadUserAndSessionOnly (userServers _repoServers sessionServers : List Strin
 theorem repo_mcp_config_is_ignored (user repo₁ repo₂ session : List String) :
     loadUserAndSessionOnly user repo₁ session = loadUserAndSessionOnly user repo₂ session := rfl
 
+/-- Explicit `--mcp-config` paths are loaded alongside user and session configs,
+    while auto-discovered repo `.mcp.json` remains ignored. -/
+def loadAllowedMcpConfigs (user _repo explicit session : List String) : List String :=
+  user ++ explicit ++ session
+
+theorem explicit_mcp_config_preserves_repo_isolation
+    (user repo₁ repo₂ explicit session : List String) :
+    loadAllowedMcpConfigs user repo₁ explicit session =
+      loadAllowedMcpConfigs user repo₂ explicit session := rfl
+
 def envPassed (dropSecrets isSecret : Bool) : Bool := !(dropSecrets && isSecret)
 
 theorem default_env_policy_drops_secrets : envPassed true true = false := rfl

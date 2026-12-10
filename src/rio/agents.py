@@ -155,6 +155,7 @@ class Run:
     mcp_socket: Path | None = None
     mcp_socket_token: str | None = None
     mcp_servers: list[str] = field(default_factory=list)
+    mcp_configs: list[Path] = field(default_factory=list)
     extensions: list[Path] = field(default_factory=list)
     extension_flags: dict[str, bool | str] = field(default_factory=dict)
     direct_tools: list[str] = field(default_factory=list)
@@ -191,6 +192,8 @@ class Run:
         args = ["mcp", "--cwd", str(self.cwd), "--out", str(self.home / "out")]
         if self.mcp_socket is not None:
             args += ["--mcp-socket", str(self.mcp_socket)]
+        for cfg_path in self.mcp_configs:
+            args += ["--mcp-config", str(cfg_path)]
         for ext_path in self.extensions:
             args += ["--extension", str(ext_path)]
         # The installed script, not `python -m rio`: Gemini security-checks interpreter
