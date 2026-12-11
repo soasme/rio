@@ -70,5 +70,34 @@ jobs:
           name: dist
           path: dist/
 
+      # Sigstore's transparency log (Rekor) often returns 500 while signing
+      # attestations; retry with a pause. skip-existing keeps a retry after a
+      # partial upload from failing on files already on PyPI.
       - name: Publish to PyPI
+        id: publish1
+        continue-on-error: true
         uses: pypa/gh-action-pypi-publish@dc37677b2e1c63e2034f94d8a5b11f265b73ba33 # v1.14.2
+        with:
+          skip-existing: true
+
+      - name: Wait before retry
+        if: steps.publish1.outcome == 'failure'
+        run: sleep 120
+
+      - name: Publish to PyPI (retry 1)
+        id: publish2
+        if: steps.publish1.outcome == 'failure'
+        continue-on-error: true
+        uses: pypa/gh-action-pypi-publish@dc37677b2e1c63e2034f94d8a5b11f265b73ba33 # v1.14.2
+        with:
+          skip-existing: true
+
+      - name: Wait before last retry
+        if: steps.publish2.outcome == 'failure'
+        run: sleep 300
+
+      - name: Publish to PyPI (retry 2)
+        if: steps.publish2.outcome == 'failure'
+        uses: pypa/gh-action-pypi-publish@dc37677b2e1c63e2034f94d8a5b11f265b73ba33 # v1.14.2
+        with:
+          skip-existing: true
