@@ -57,6 +57,7 @@ def test_release_verifies_then_publishes(
             "packages/rio-sandbox/specs",
             "packages/rio-agents/specs",
             "packages/rio-memory/specs",
+            "packages/rio-web/specs",
         ),
         ("lake", "build"),
     ]

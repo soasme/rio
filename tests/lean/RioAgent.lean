@@ -228,6 +228,22 @@ theorem note_name_has_no_slash (name : List Char) (h : noteNameChars name = true
   revert this
   decide
 
+/-- `rio-web` `Handler._authorized`: a page needs the loopback `Host` and the token. -/
+def webServes (hostLoopback tokenOk : Bool) : Bool := hostLoopback && tokenOk
+
+/-- `Handler.do_POST`: steering also needs the token inside the form. -/
+def webSteers (hostLoopback cookieOk formToken : Bool) : Bool :=
+  webServes hostLoopback cookieOk && formToken
+
+theorem web_no_token_no_page (host : Bool) : webServes host false = false := by
+  simp [webServes]
+
+theorem web_rebinding_no_page (token : Bool) : webServes false token = false := by
+  simp [webServes]
+
+theorem web_no_form_token_no_steer (host cookie : Bool) : webSteers host cookie false = false := by
+  simp [webSteers]
+
 /-- Session MCP servers cannot collide with already-configured server names. -/
 def mergeSessionServers (configured session : List String) : Option (List String) :=
   if session.any configured.contains then none else some (configured ++ session)

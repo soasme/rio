@@ -88,6 +88,7 @@ See [examples/extensions/](examples/extensions/) and [examples/sdk/](examples/sd
 | --- | --- |
 | [`rio-agents`](packages/rio-agents/README.md) | Starts parallel subagents from codemode through `/mnt/agents`; endings arrive in the inbox, so the model keeps working. |
 | [`rio-memory`](packages/rio-memory/README.md) | Project notes and earlier sessions that carry across runs, through `/mnt/memory` and a short system prompt section. |
+| [`rio-web`](packages/rio-web/README.md) | A local, phone-friendly page of sessions, which need attention, transcripts, and steering. |
 | [`rio-sandbox`](packages/rio-sandbox/README.md) | Runs `/cmd` commands in an OS sandbox (Seatbelt on macOS, bubblewrap on Linux) with a user policy for writes, secret paths, and network. |
 
 ## Development
