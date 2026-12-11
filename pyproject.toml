@@ -34,20 +34,21 @@ packages = ["src/rio"]
 exclude = ["packages"]
 
 [tool.uv.workspace]
-members = ["packages/rio-sandbox"]
+members = ["packages/rio-sandbox", "packages/rio-agents"]
 
 [tool.uv.sources]
 rio-sandbox = { workspace = true }
+rio-agents = { workspace = true }
 
 [tool.pytest.ini_options]
-testpaths = ["tests", "packages/rio-sandbox/tests"]
+testpaths = ["tests", "packages/rio-sandbox/tests", "packages/rio-agents/tests"]
 pythonpath = ["."]
 addopts = "-ra"
 
 [tool.ruff]
 line-length = 100
 target-version = "py312"
-src = ["src", "tests", "packages/rio-sandbox/src"]
+src = ["src", "tests", "packages/rio-sandbox/src", "packages/rio-agents/src"]
 extend-exclude = ["evals/cases"]
 
 [tool.ruff.lint]
@@ -68,7 +69,7 @@ ignore = [
 
 [tool.ty.environment]
 python-version = "3.12"
-root = [".", "./src", "./packages/rio-sandbox/src"]
+root = [".", "./src", "./packages/rio-sandbox/src", "./packages/rio-agents/src"]
 
 [tool.ty.src]
 include = ["src", "tests", "scripts", "evals", "specs", "examples", "packages"]
@@ -84,6 +85,7 @@ dev = [
     "markdown>=3.7",
     "psutil>=7.0",
     "pytest>=8.0",
+    "rio-agents",
     "rio-sandbox",
     "ruff>=0.5",
     "tanny>=0.5.0",
