@@ -18,6 +18,8 @@ Rio discovers extensions in deterministic order strictly from user-owned sources
 2. Paths listed under `"extensions": [...]` in `~/.config/rio/config.json`.
 3. Explicit `-e` / `--extension PATH` CLI flags (repeatable on `rio run`, `rio mcp`, `rio acp`, `rio ext`).
 
+An entry in `config.json` or `-e` may also name an installed top-level module, such as a plugin installed with `uv tool install rio --with rio-sandbox` and listed as `"rio_sandbox"`. Rio uses a module name only when no file or directory by that name exists, and searches `sys.path` without the current directory, so a repository cannot plant a module under that name.
+
 Paths are deduplicated by resolved path while preserving first-seen order. Untrusted repository paths (such as `<cwd>/.rio/extensions/`) are **never** auto-loaded. Two extensions with the same name fail to load (`Extension 'foo' is already loaded`) instead of silently replacing each other's tools, mounts, servers, or commands.
 
 > [!IMPORTANT]
