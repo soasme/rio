@@ -9,7 +9,7 @@ check:
 	uv run --no-sync ruff format --check .
 	uv run --no-sync ty check
 	uv run --no-sync pytest
-	uv run --no-sync tanny check --root packages/rio-subagents/src src/rio/tools.py specs packages/rio-sandbox/specs packages/rio-subagents/src/rio_subagents/lifecycle.py packages/rio-subagents/specs packages/rio-memory/specs packages/rio-web/specs
+	uv run --no-sync tanny check --root packages/rio-subagents/src --root packages/rio-web/src src/rio/tools.py specs packages/rio-sandbox/specs packages/rio-subagents/src/rio_subagents/lifecycle.py packages/rio-subagents/specs packages/rio-memory/specs packages/rio-web/src/rio_web/policy.py packages/rio-web/specs
 	$(MAKE) build-docs
 	cd tests/lean && lake build
 

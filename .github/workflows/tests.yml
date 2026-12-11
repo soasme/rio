@@ -72,7 +72,7 @@ jobs:
         run: uv run --no-sync pytest
 
       - name: Check Temporal Typing specs
-        run: uv run --no-sync tanny check --root packages/rio-subagents/src src/rio/tools.py specs packages/rio-sandbox/specs packages/rio-subagents/src/rio_subagents/lifecycle.py packages/rio-subagents/specs packages/rio-memory/specs packages/rio-web/specs
+        run: uv run --no-sync tanny check --root packages/rio-subagents/src --root packages/rio-web/src src/rio/tools.py specs packages/rio-sandbox/specs packages/rio-subagents/src/rio_subagents/lifecycle.py packages/rio-subagents/specs packages/rio-memory/specs packages/rio-web/src/rio_web/policy.py packages/rio-web/specs
 
       - name: Build documentation site
         run: make build-docs

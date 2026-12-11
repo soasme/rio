@@ -1,7 +1,7 @@
 [project]
 name = "rio-web"
 version = "0.1.0"
-description = "Rio extension: a local, phone-friendly page of sessions, which need attention, and steering."
+description = "Rio extension: chat with Rio in a local web page."
 readme = "README.md"
 authors = [
     { name = "Ju Lin", email = "soasme@gmail.com" }
@@ -10,6 +10,7 @@ requires-python = ">=3.12"
 license = "MIT"
 dependencies = [
     "rio>=0.18.0",
+    "temporal-typing>=0.8.1",
 ]
 
 [project.urls]
