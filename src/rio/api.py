@@ -57,6 +57,7 @@ from rio.inbox import (
 )
 from rio.mcp_client import McpClient, McpServerConfig, load_servers
 from rio.mcp_skills import SkillCatalog
+from rio.meter import Meter
 from rio.net import NetManager, NetPolicy
 from rio.sessions import (
     SessionRecord,
@@ -462,11 +463,17 @@ def run(
     stderr_chunks: list[str] = []
     all_events: list[dict[str, Any]] = []
     usage = RunUsage()
+    meter = Meter()
+    with suppress(OSError):
+        meter.write(home)
     last_result_text = ""
 
     def _on_event_tracked(event: dict[str, Any]) -> None:
         nonlocal last_result_text
         usage.ingest_event(event)
+        if meter.ingest_event(event):
+            with suppress(OSError):
+                meter.write(home)
         if event.get("type") == "result":
             for key in ("result", "response", "text"):
                 val = event.get(key)

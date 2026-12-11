@@ -31,6 +31,7 @@ flowchart LR
 | `rio.inbox` | Human steering (`rio steer`, ACP `_rio/steer`) and live MCP event inbox (`/mnt/inbox`). |
 | `rio.extensions` | Stable Python Extension API (v1): typed lifecycle guards/transforms, custom `/mnt/<ns>/` VFS mounts, `codemode`/`direct` tools, dynamic MCP servers, workflow commands, and CLI flags. |
 | `rio.vfs` | Plan 9-style [OAFS v1](oafs.md) virtual `/` filesystem (`/dev/`, `/env/`, `/cmd/`, `/net/`, `/mnt/`) and directory reads. |
+| `rio.meter` | Track context size, tokens, cost, and elapsed time from agent CLI events in `meter.json`; format the `[meter: ...]` line. |
 | `rio.mcp` | Serve `python` and `io.modelcontextprotocol/skills` over stdio MCP. |
 | `rio.mcp_client` | Connect external stdio and Streamable HTTP MCP servers behind `/mnt/mcp/` and `/mnt/skills/`; poll `io.modelcontextprotocol/tasks` results. |
 | `rio.mcp_oauth` | MCP OAuth Client Credentials (`client_secret_basic`, `client_secret_post`, `private_key_jwt`). |
@@ -92,7 +93,7 @@ Each run or ACP session gets `~/.local/state/rio/runs/RUN_ID/`. `out/` holds the
 each codemode call (`0001.txt`, ...) and `/cmd` job (`cmd-0001.txt`, ...); generated
 settings and prompt files sit beside it, along with the `inbox/` Maildir (steering and
 MCP events), `0600` `run.json` (active run registration, removed on close) with `run.lock` (held by a live run via `flock`, so liveness survives PID reuse), and `0600`
-`entries.jsonl` (durable extension entries). ACP session MCP credentials stay in memory
+`entries.jsonl` (durable extension entries), and `0600` `meter.json` (the run meter `rio mcp` shows after each call). ACP session MCP credentials stay in memory
 behind a `0600` Unix socket that is removed when the ACP server closes. Optional
 out-of-repo snapshots live under `~/.local/state/rio/snapshots/<workspace-hash>/`. Conversation
 history, resume and usage belong to the agent CLI.

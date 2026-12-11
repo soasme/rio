@@ -27,6 +27,9 @@ OUTPUT_FORMATS: tuple[OutputFormat, ...] = ("compact", "json")
 PROMPT = """You are a coding agent working in {cwd}. Your tool is python; its description \
 says how to reach files, commands, and services. {mcp_note}
 
+Each python result ends with a [meter: ...] line: the call number, the context size, tokens \
+and cost so far, and elapsed time.
+
 When the task is done, reply without calling a tool: that reply ends the task, so say what \
 was produced and where.
 """

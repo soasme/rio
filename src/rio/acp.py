@@ -60,6 +60,7 @@ from rio.mcp_client import (
     valid_http_url,
     valid_server_name,
 )
+from rio.meter import Meter
 from rio.snapshots import SnapshotError, SnapshotStore, load_snapshots_enabled
 from rio.version import current_version
 
@@ -585,6 +586,8 @@ class _Session:
                 else None
             )
 
+            with contextlib.suppress(OSError):
+                Meter().write(self.config.home)
             try:
                 current_task = text
                 iteration = 0

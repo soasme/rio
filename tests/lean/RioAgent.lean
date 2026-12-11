@@ -63,6 +63,23 @@ theorem one_file_per_call (calls : Nat) : (outputFiles calls).length = calls := 
 theorem files_are_distinct (calls : Nat) : (outputFiles calls).Nodup := by
   simpa [outputFiles] using List.nodup_range' (s := 1) (n := calls)
 
+/-- A `python` result ends with one meter line inside a run (`meter.json` present)
+    and is unchanged outside one; the call's own lines keep their order. -/
+def withMeter (result : List String) : Option String → List String
+  | none => result
+  | some line => result ++ [line]
+
+theorem standalone_result_is_unchanged (result : List String) :
+    withMeter result none = result := rfl
+
+theorem meter_is_the_last_line (result : List String) (line : String) :
+    (withMeter result (some line)).getLast? = some line := by
+  simp [withMeter]
+
+theorem meter_keeps_the_result (result : List String) (line : String) :
+    (withMeter result (some line)).take result.length = result := by
+  simp [withMeter]
+
 /-- Session MCP servers cannot collide with already-configured server names. -/
 def mergeSessionServers (configured session : List String) : Option (List String) :=
   if session.any configured.contains then none else some (configured ++ session)
