@@ -10,6 +10,7 @@ Rio routes human steering, ACP editor steering, and live external MCP server not
 | ACP editor | `_rio/steer` JSON-RPC request or notification over `rio acp` |
 | External MCP server | Live stdio or Streamable HTTP SSE notifications (`notifications/message`, `notifications/resources/updated`, `notifications/tools/list_changed`, `notifications/progress`, `notifications/rio/steer`) |
 | Extensions | `ctx.steer(body, sender=..., priority=...)` inside any extension handler |
+| `/cmd` jobs | `notify` in `/cmd/n/ctl`: output lines and a final `end` event as `system/notify` from `cmd/n` ([OAFS](oafs.md)) |
 
 ## Delivery
 

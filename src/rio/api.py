@@ -803,7 +803,16 @@ class Session:
             ext_ctx=self.ext_ctx,
             cwd=self.cwd,
         )
-        self.cmd_manager = CmdManager(self.cwd, self.out_dir, extensions=rt, ext_ctx=self.ext_ctx)
+        inbox = self.inbox
+        self.cmd_manager = CmdManager(
+            self.cwd,
+            self.out_dir,
+            extensions=rt,
+            ext_ctx=self.ext_ctx,
+            notify=lambda sender, body, data: inbox.push(
+                source="system", kind="notify", sender=sender, body=body, data=data
+            ),
+        )
         self.net_manager = NetManager(policy=net_policy)
         self.skills = SkillCatalog(self.cwd, roots=skills_dirs)
         self.vfs = RioVfs(

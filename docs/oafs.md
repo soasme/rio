@@ -43,7 +43,7 @@ One read-only file per environment variable. Secrets are filtered out (see [Sett
 | --- | --- | --- |
 | `/cmd/` | `clone` and one `n/` per command | |
 | `/cmd/clone` | reserves `/cmd/n/` and returns `n` | a `ctl` message for a new `n`; the reply is `n` |
-| `/cmd/n/ctl` | `n` | `dir <path>` (inside the workspace), `exec <command>`, `kill` |
+| `/cmd/n/ctl` | `n` | `dir <path>` (inside the workspace), `exec <command>`, `kill`, `notify` |
 | `/cmd/n/data` | stdout, once the command exits | |
 | `/cmd/n/stderr` | stderr, once the command exits | |
 | `/cmd/n/wait` | blocks until exit: `pid user sys real 'status'` (`''` is success) | |
@@ -57,6 +57,15 @@ print(open(f"/cmd/{n}/wait").read(), open(f"/cmd/{n}/data").read())
 ```
 
 Commands run with `bash -c` in their own process group with filtered environment variables, and are killed when the session ends.
+
+`notify` (Rio's addition to `cmd(3)`, before or after `exec`) streams a command into the run's inbox. New output lines arrive about once a second as `system/notify` events from `cmd/n` (data `{"cmd": n, "stream": "stdout"|"stderr"}`, at most 50 lines and 4,000 characters each; the rest stays in `data`). One last event with data `{"cmd": n, "end": true, "status": ..., "returncode": ...}` marks the exit. Events ride on the next `python` result, or block on `/mnt/inbox`, so the model can do other work while tests run:
+
+```python
+f = open("/cmd/clone", "r+")
+f.write("notify\nexec pytest -q")
+n = f.read().strip()
+# ...other work; later results end with "[rio inbox: ...] ... from cmd/0]: exit 0 after 41.2s: pytest -q"
+```
 
 ## `/net` (`ip(3)`, `ndb(8)`)
 

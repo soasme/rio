@@ -113,6 +113,19 @@ theorem next_call_is_new (existing : List Nat) : nextCall existing ∉ existing 
 
 theorem fresh_run_starts_at_one : nextCall [] = 1 := rfl
 
+/-- `/cmd/n/ctl` verbs; `notify` streams the command into the inbox. -/
+def ctlVerbs : List String := ["dir", "exec", "kill", "notify"]
+
+theorem notify_is_a_ctl_verb : "notify" ∈ ctlVerbs := by decide
+theorem unknown_ctl_verb_is_rejected : "frob" ∉ ctlVerbs := by decide
+
+/-- One notify event shows at most 50 of a burst's lines; the rest stay in `data`. -/
+def shownLines (burst : Nat) : Nat := min burst 50
+
+theorem notify_batch_is_bounded (burst : Nat) : shownLines burst ≤ 50 := Nat.min_le_right _ _
+theorem small_batch_is_whole (burst : Nat) (h : burst ≤ 50) : shownLines burst = burst :=
+  Nat.min_eq_left h
+
 /-- Session MCP servers cannot collide with already-configured server names. -/
 def mergeSessionServers (configured session : List String) : Option (List String) :=
   if session.any configured.contains then none else some (configured ++ session)
