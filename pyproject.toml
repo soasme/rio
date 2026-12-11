@@ -30,15 +30,24 @@ packages = ["src/rio"]
 [tool.hatch.build.targets.wheel.force-include]
 "docs" = "rio/_docs"
 
+[tool.hatch.build.targets.sdist]
+exclude = ["packages"]
+
+[tool.uv.workspace]
+members = ["packages/rio-sandbox"]
+
+[tool.uv.sources]
+rio-sandbox = { workspace = true }
+
 [tool.pytest.ini_options]
-testpaths = ["tests"]
+testpaths = ["tests", "packages/rio-sandbox/tests"]
 pythonpath = ["."]
 addopts = "-ra"
 
 [tool.ruff]
 line-length = 100
 target-version = "py312"
-src = ["src", "tests"]
+src = ["src", "tests", "packages/rio-sandbox/src"]
 extend-exclude = ["evals/cases"]
 
 [tool.ruff.lint]
@@ -59,10 +68,10 @@ ignore = [
 
 [tool.ty.environment]
 python-version = "3.12"
-root = [".", "./src"]
+root = [".", "./src", "./packages/rio-sandbox/src"]
 
 [tool.ty.src]
-include = ["src", "tests", "scripts", "evals", "specs", "examples"]
+include = ["src", "tests", "scripts", "evals", "specs", "examples", "packages"]
 exclude = ["evals/cases/**"]  # Independent grading fixtures include deliberately broken code.
 
 [tool.ruff.format]
@@ -75,6 +84,7 @@ dev = [
     "markdown>=3.7",
     "psutil>=7.0",
     "pytest>=8.0",
+    "rio-sandbox",
     "ruff>=0.5",
     "tanny>=0.5.0",
     "temporal-typing>=0.8.1",

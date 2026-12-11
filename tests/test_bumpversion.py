@@ -46,7 +46,16 @@ def test_release_verifies_then_publishes(
         ("uv", "run", "--no-sync", "ruff", "format", "--check", "."),
         ("uv", "run", "--no-sync", "ty", "check"),
         ("uv", "run", "--no-sync", "pytest"),
-        ("uv", "run", "--no-sync", "tanny", "check", "src/rio/tools.py", "specs"),
+        (
+            "uv",
+            "run",
+            "--no-sync",
+            "tanny",
+            "check",
+            "src/rio/tools.py",
+            "specs",
+            "packages/rio-sandbox/specs",
+        ),
         ("lake", "build"),
     ]
     if publish:

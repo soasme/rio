@@ -5,6 +5,7 @@ on:
     tags:
       - "v[0-9]+.[0-9]+.[0-9]+"
       - "v[0-9]+.[0-9]+.[0-9]+-*"
+      - "rio-sandbox-v[0-9]+.[0-9]+.[0-9]+"
 
 permissions:
   contents: read
@@ -25,17 +26,26 @@ jobs:
       - name: Set up Python
         run: uv python install
 
+      - name: Select package from tag
+        run: |
+          case "$GITHUB_REF_NAME" in
+            rio-sandbox-v*) echo "PACKAGE=rio-sandbox" >> "$GITHUB_ENV"
+                            echo "TAG_VERSION=${GITHUB_REF_NAME#rio-sandbox-v}" >> "$GITHUB_ENV" ;;
+            v*)             echo "PACKAGE=rio" >> "$GITHUB_ENV"
+                            echo "TAG_VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV" ;;
+            *)              echo "Unknown release tag $GITHUB_REF_NAME" >&2; exit 1 ;;
+          esac
+
       - name: Check tag matches project version
         run: |
-          tag="${GITHUB_REF_NAME#v}"
-          version="$(uv version --short)"
-          if [ "$tag" != "$version" ]; then
-            echo "Tag $GITHUB_REF_NAME does not match pyproject version $version" >&2
+          version="$(uv version --short --package "$PACKAGE")"
+          if [ "$TAG_VERSION" != "$version" ]; then
+            echo "Tag $GITHUB_REF_NAME does not match $PACKAGE version $version" >&2
             exit 1
           fi
 
       - name: Build distributions
-        run: uv build
+        run: uv build --package "$PACKAGE" --out-dir dist
 
       - name: Check distributions
         run: uvx twine check --strict dist/*

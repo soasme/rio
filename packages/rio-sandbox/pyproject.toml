@@ -1,0 +1,26 @@
+[project]
+name = "rio-sandbox"
+version = "0.1.0"
+description = "Rio extension: run /cmd commands in an OS sandbox (Seatbelt on macOS, bubblewrap on Linux)."
+readme = "README.md"
+authors = [
+    { name = "Ju Lin", email = "soasme@gmail.com" }
+]
+requires-python = ">=3.12"
+license = "MIT"
+dependencies = [
+    "rio>=0.18.0",
+]
+
+[project.urls]
+Repository = "https://github.com/soasme/rio"
+
+[build-system]
+requires = ["hatchling>=1.26"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/rio_sandbox"]
+
+[tool.uv.sources]
+rio = { workspace = true }

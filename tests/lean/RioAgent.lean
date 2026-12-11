@@ -134,6 +134,21 @@ theorem cwd_is_never_searched (sysPath : List String) (cwd : String) :
     cwd ∉ moduleSearchPath sysPath cwd := by
   simp [moduleSearchPath]
 
+/-- `rio-sandbox` plugin: a command may write a path only if some allowed root contains
+    it and no denied root does (denied paths win, as the later Seatbelt rule). -/
+def sandboxWrite (allowed denied : List String) (path : String) : Bool :=
+  allowed.any (fun root => root.isPrefixOf path) && !denied.any (fun root => root.isPrefixOf path)
+
+theorem sandbox_denied_wins (allowed denied : List String) (path root : String)
+    (h : root ∈ denied) (hp : root.isPrefixOf path = true) :
+    sandboxWrite allowed denied path = false := by
+  have : denied.any (fun r => r.isPrefixOf path) = true := List.any_eq_true.mpr ⟨root, h, hp⟩
+  simp [sandboxWrite, this]
+
+theorem sandbox_nothing_allowed (denied : List String) (path : String) :
+    sandboxWrite [] denied path = false := by
+  simp [sandboxWrite]
+
 /-- Session MCP servers cannot collide with already-configured server names. -/
 def mergeSessionServers (configured session : List String) : Option (List String) :=
   if session.any configured.contains then none else some (configured ++ session)
