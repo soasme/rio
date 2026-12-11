@@ -13,6 +13,7 @@ members = [
     "rio-agents",
     "rio-memory",
     "rio-sandbox",
+    "rio-web",
 ]
 
 [[package]]
@@ -418,6 +419,7 @@ dev = [
     { name = "rio-agents" },
     { name = "rio-memory" },
     { name = "rio-sandbox" },
+    { name = "rio-web" },
     { name = "ruff" },
     { name = "tanny" },
     { name = "temporal-typing" },
@@ -441,6 +443,7 @@ dev = [
     { name = "rio-agents", editable = "packages/rio-agents" },
     { name = "rio-memory", editable = "packages/rio-memory" },
     { name = "rio-sandbox", editable = "packages/rio-sandbox" },
+    { name = "rio-web", editable = "packages/rio-web" },
     { name = "ruff", specifier = ">=0.5" },
     { name = "tanny", specifier = ">=0.5.0" },
     { name = "temporal-typing", specifier = ">=0.8.1" },
@@ -487,6 +490,17 @@ requires-dist = [
     { name = "cryptography", specifier = ">=42" },
     { name = "rio", editable = "." },
 ]
+
+[[package]]
+name = "rio-web"
+version = "0.1.0"
+source = { editable = "packages/rio-web" }
+dependencies = [
+    { name = "rio" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "rio", editable = "." }]
 
 [[package]]
 name = "ruff"
