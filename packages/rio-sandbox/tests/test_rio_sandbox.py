@@ -45,6 +45,9 @@ def test_lists_extend_defaults(config: Path, tmp_path: Path) -> None:
     ("raw", "message"),
     [
         ({"net": "localhost"}, "net must be"),
+        ({"net": [""]}, "net must be a list"),
+        ({"repos": []}, "repos must be an object"),
+        ({"repos": {"~/x": {"deny_read": []}}}, "unknown keys"),
         ({"writes": []}, "unknown keys"),
         ({"write": "~/x"}, "write must be a list"),
         ([], "JSON object"),
@@ -109,9 +112,9 @@ def test_no_sandbox_means_no_command(tmp_path: Path, monkeypatch: pytest.MonkeyP
     monkeypatch.setattr(shutil, "which", lambda _name: None)
     for platform in ("darwin", "linux"):
         with pytest.raises(OSError, match="refusing to run unsandboxed"):
-            rio_sandbox.command_argv(Policy(), _req(tmp_path), _ctx(tmp_path), platform)
+            rio_sandbox.command_argv(Policy(), _req(tmp_path), _ctx(tmp_path), platform=platform)
     with pytest.raises(OSError, match="no sandbox for platform"):
-        rio_sandbox.command_argv(Policy(), _req(tmp_path), _ctx(tmp_path), "win32")
+        rio_sandbox.command_argv(Policy(), _req(tmp_path), _ctx(tmp_path), platform="win32")
 
 
 def _sandbox_works() -> bool:
@@ -164,6 +167,7 @@ def _run(tmp_path: Path, command: str) -> tuple[str, str]:
         return manager.data(n) + manager.stderr(n), wait
     finally:
         manager.close()
+        rt.close_backend()
 
 
 @needs_sandbox

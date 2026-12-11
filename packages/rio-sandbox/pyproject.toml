@@ -1,6 +1,6 @@
 [project]
 name = "rio-sandbox"
-version = "0.1.0"
+version = "0.2.0"
 description = "Rio extension: run /cmd commands in an OS sandbox (Seatbelt on macOS, bubblewrap on Linux)."
 readme = "README.md"
 authors = [

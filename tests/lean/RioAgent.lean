@@ -149,6 +149,46 @@ theorem sandbox_nothing_allowed (denied : List String) (path : String) :
     sandboxWrite [] denied path = false := by
   simp [sandboxWrite]
 
+/-- `rio-sandbox` `net`: everything, nothing, or a host list (`merge_net`, `host_allowed`). -/
+inductive SandboxNet where
+  | allow
+  | deny
+  | hosts (list : List String)
+
+def sandboxPermits : SandboxNet → String → Bool
+  | .allow, _ => true
+  | .deny, _ => false
+  | .hosts list, h => list.contains h
+
+/-- A repo grant adds hosts; it never takes access away. -/
+def mergeNet : SandboxNet → List String → SandboxNet
+  | .allow, _ => .allow
+  | .deny, [] => .deny
+  | .deny, g => .hosts g
+  | .hosts list, g => .hosts (list ++ g.filter (fun h => !list.contains h))
+
+theorem merge_net_keeps_base (n : SandboxNet) (g : List String) (h : String)
+    (hp : sandboxPermits n h = true) : sandboxPermits (mergeNet n g) h = true := by
+  cases n with
+  | allow => simp [mergeNet, sandboxPermits]
+  | deny => simp [sandboxPermits] at hp
+  | hosts list =>
+    simp only [sandboxPermits, mergeNet, List.contains_append, Bool.or_eq_true] at hp ⊢
+    exact Or.inl hp
+
+theorem merge_net_adds_grant (n : SandboxNet) (g : List String) (h : String)
+    (hg : h ∈ g) : sandboxPermits (mergeNet n g) h = true := by
+  cases n with
+  | allow => simp [mergeNet, sandboxPermits]
+  | deny =>
+    cases g with
+    | nil => simp at hg
+    | cons x xs => simp [mergeNet, sandboxPermits, hg]
+  | hosts list =>
+    by_cases hl : h ∈ list
+    · simp [mergeNet, sandboxPermits, hl]
+    · simp [mergeNet, sandboxPermits, hg, hl]
+
 /-- Session MCP servers cannot collide with already-configured server names. -/
 def mergeSessionServers (configured session : List String) : Option (List String) :=
   if session.any configured.contains then none else some (configured ++ session)
