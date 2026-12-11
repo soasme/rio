@@ -1,3 +1,8 @@
+# 0.18.1
+
+* feat(rio-sandbox): add OS sandbox plugin for /cmd ([#241](https://github.com/soasme/rio/pull/241))
+* feat(extensions): load installed plugins by module name ([#240](https://github.com/soasme/rio/pull/240))
+
 # 0.18.0
 
 * feat(cmd): stream /cmd jobs into the inbox with ctl notify ([#239](https://github.com/soasme/rio/pull/239))
