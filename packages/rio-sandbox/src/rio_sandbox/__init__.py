@@ -4,8 +4,9 @@ A Rio extension that registers an ``ExecutionBackend``: each command runs under
 Seatbelt (``sandbox-exec``) on macOS or bubblewrap (``bwrap``) on Linux, with the
 policy in ``~/.config/rio/sandbox.json`` (see ``rio_sandbox.policy``). With
 ``"net": "deny"`` it also closes Rio's ``/net`` device; with a host list, commands
-reach the network only through a filtering proxy. If the sandbox tool is missing,
-commands fail instead of running unsandboxed.
+reach the network only through a filtering proxy. ``secrets`` reach commands as
+placeholders that the proxy replaces in HTTPS requests to their hosts. If the
+sandbox tool is missing, commands fail instead of running unsandboxed.
 
 Enable it with ``"extensions": ["rio_sandbox"]`` in ``~/.config/rio/config.json``
 or ``rio run -e rio_sandbox``. Review a repository's access request with
@@ -26,6 +27,8 @@ from contextlib import suppress
 from pathlib import Path
 from typing import IO, Any
 
+import certifi
+
 from rio.extensions import (
     CmdBackend,
     CmdStartRequest,
@@ -37,7 +40,9 @@ from rio.extensions import (
 from rio_sandbox import relay
 from rio_sandbox.policy import (
     Grant,
+    Net,
     Policy,
+    Secret,
     bwrap_argv,
     config_path,
     pending_request,
@@ -48,9 +53,19 @@ from rio_sandbox.policy import (
 from rio_sandbox.proxy import Proxy
 
 EXTENSION_API_VERSION = 1
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 RELAY_PORT = 3128
 _PROXY_VARS = ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy")
+# Variables that point common TLS clients at a CA bundle (OpenSSL, requests, curl, git, pip,
+# Node). Go on macOS and other clients that use the system keychain ignore them.
+_CA_VARS = (
+    "SSL_CERT_FILE",
+    "REQUESTS_CA_BUNDLE",
+    "CURL_CA_BUNDLE",
+    "GIT_SSL_CAINFO",
+    "PIP_CERT",
+    "NODE_EXTRA_CA_CERTS",
+)
 
 
 class _Handle:
@@ -76,22 +91,24 @@ class _Handle:
 
 
 class _Proxies:
-    """One proxy per host list, started on first use and stopped with the backend."""
+    """One proxy per ``net`` value, started on first use and stopped with the backend."""
 
-    def __init__(self, platform: str) -> None:
+    def __init__(self, platform: str, secrets: list[Secret]) -> None:
         self._platform = platform
+        self._secrets = secrets
         self._lock = threading.Lock()
         self._running: dict[tuple[str, ...], Proxy] = {}
 
-    def get(self, hosts: list[str]) -> Proxy:
-        key = tuple(hosts)
+    def get(self, net: Net) -> Proxy:
+        key = tuple(net) if isinstance(net, list) else (net,)
         with self._lock:
             if key not in self._running:
                 unix = None
-                if self._platform != "darwin":
-                    # Short path: unix socket paths are limited to ~100 bytes.
+                # Linux with a host list has its own network namespace: reach the proxy
+                # through a socket file. Short path: socket paths are limited to ~100 bytes.
+                if self._platform != "darwin" and isinstance(net, list):
                     unix = Path(tempfile.mkdtemp(prefix="rio-sb-")) / "proxy.sock"
-                self._running[key] = Proxy(list(hosts), unix_path=unix)
+                self._running[key] = Proxy(net, unix_path=unix, secrets=self._secrets)
             return self._running[key]
 
     def close(self) -> None:
@@ -124,7 +141,7 @@ def command_argv(
     if platform == "darwin":
         if shutil.which("sandbox-exec") is None:
             raise OSError("rio-sandbox: sandbox-exec not found; refusing to run unsandboxed")
-        port = proxy.port if proxy is not None else None
+        port = proxy.port if proxy is not None and proxy.unix_path is None else None
         profile = ctx.run_dir / "sandbox.sb"
         profile.write_text(seatbelt_profile(policy, workspace, tmp, port), encoding="utf-8")
         return seatbelt_argv(profile, req.command)
@@ -138,6 +155,16 @@ def command_argv(
             proxy_dir = proxy.unix_path.parent
         return bwrap_argv(policy, workspace, tmp, req.cwd, req.command, relay_argv, proxy_dir)
     raise OSError(f"rio-sandbox: no sandbox for platform {platform!r}")
+
+
+def command_env(env: dict[str, str], secrets: list[Secret]) -> dict[str, str]:
+    """The command's environment: placeholders for secrets, never their values."""
+    out = {k: v for k, v in env.items() if k.upper() != "NO_PROXY"}
+    for secret in secrets:
+        if secret.env_source is not None:
+            out.pop(secret.env_source, None)
+        out[secret.name] = secret.placeholder
+    return out
 
 
 def _pending_note(policy: Policy, workspace: Path) -> bytes:
@@ -190,17 +217,25 @@ def grant(argv: list[str], ctx: ExtensionContext) -> int:
 
 def setup(rio: ExtensionAPI) -> None:
     base = Policy.load()
-    proxies = _Proxies(sys.platform)
+    proxies = _Proxies(sys.platform, base.secrets)
 
     def start(req: CmdStartRequest, ctx: ExtensionContext) -> _Handle:
         policy = base.for_workspace(ctx.cwd)
-        proxy = proxies.get(policy.net) if isinstance(policy.net, list) else None
+        proxy = proxies.get(policy.net) if policy.needs_proxy else None
         argv = command_argv(policy, req, ctx, proxy)
         tmp = str((ctx.run_dir / "sandbox-tmp").resolve())
-        env = {k: v for k, v in req.env.items() if k.upper() != "NO_PROXY"}
+        env = command_env(req.env, policy.secrets)
         env["TMPDIR"] = tmp
         if proxy is not None:
             env.update(dict.fromkeys(_PROXY_VARS, proxy_url(proxy)))
+            if proxy.ca is not None:
+                # One file per session CA: a resumed run reuses run_dir with a new CA.
+                bundle = ctx.run_dir / f"sandbox-ca-{proxy.ca.fingerprint}.pem"
+                if not bundle.exists():
+                    bundle.write_bytes(
+                        Path(certifi.where()).read_bytes() + b"\n" + proxy.ca.cert_pem
+                    )
+                env.update(dict.fromkeys(_CA_VARS, str(bundle.resolve())))
         out = req.out_path.open("wb")
         err = req.err_path.open("wb")
         try:

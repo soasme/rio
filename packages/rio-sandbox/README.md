@@ -35,6 +35,7 @@ or per run: `rio run -e rio_sandbox "..."`. On Linux, install `bwrap` (`apt inst
 | `write` | Extra paths a command may write | Workspace, a per-run `TMPDIR`, `~/.cache`, `~/Library/Caches`. Shared temp dirs (`/tmp`, macOS `/var/folders`) are not writable; on Linux `/tmp` is a private tmpfs. |
 | `deny_read` | Extra paths a command may not read or write | `~/.ssh`, `~/.aws`, `~/.azure`, `~/.gnupg`, `~/.kube`, `~/.docker/config.json`, `~/.netrc`, `~/.npmrc`, `~/.pypirc`, `~/.config/gh`, `~/.config/gcloud`, `~/Library/Keychains`, and Rio's config directory (always) |
 | `net` | `"allow"`, `"deny"`, or a list of host patterns (`fnmatch`: `*.pypi.org` matches subdomains only) | `"allow"` |
+| `secrets` | Values commands may use without seeing them (see [Secrets](#secrets)) | none |
 | `repos` | Grants per workspace, written by `rio ext run sandbox-grant` | none |
 
 Lists extend the defaults. Everything else is readable.
@@ -55,6 +56,26 @@ command (sandbox)  ──HTTPS_PROXY──▶  proxy (host)  ──▶  listed h
                      Linux: own network namespace; a relay forwards 127.0.0.1:3128 to the proxy's unix socket
 ```
 
+## Secrets
+
+```json
+{
+  "net": ["github.com", "api.github.com"],
+  "secrets": {
+    "GH_TOKEN": {"from": "cmd:gh auth token", "hosts": ["api.github.com"]},
+    "NPM_TOKEN": {"from": "env:NPM_TOKEN", "hosts": ["registry.npmjs.org"]}
+  }
+}
+```
+
+The command sees `GH_TOKEN=rio-secret-GH_TOKEN`. When it sends an HTTPS request to `api.github.com` through the proxy, the proxy decrypts it, replaces the placeholder in the request line and headers (including inside `Authorization: Basic`) with the real value, and sends it on over its own verified TLS connection. The real value never enters the sandbox.
+
+- `from`: `env:VAR` reads Rio's environment (and removes `VAR` from the command's); `cmd:COMMAND` runs a shell command on the host when the session's proxy starts.
+- `hosts`: where the value may go. Only these hosts are decrypted; every other host is tunnelled end to end. Plain `http://` requests are never injected.
+- Secrets work with `"net": "allow"` or a host list, not `"deny"`. List the secret's hosts in `net` too.
+- Commands trust a per-session CA through `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, `GIT_SSL_CAINFO`, `PIP_CERT`, and `NODE_EXTRA_CA_CERTS`. The bundle is Mozilla's roots (certifi) plus that CA, so certificates only in your system store (corporate CAs) are not trusted. Clients that use the macOS keychain instead, such as Go programs (`gh`) on macOS, will reject secret hosts.
+- Only the request head is rewritten, not the body. A server can still echo the value back in its response.
+
 ## Repository grants
 
 A repository can ask for more access in `.rio/sandbox.json`:
@@ -74,5 +95,4 @@ This copies the request into `repos` in your `sandbox.json`, keyed by the worksp
 ## Scope
 
 - Only `/cmd` commands (and `/net` with `"net": "deny"`) are sandboxed. The model's `python` code is already limited to the workspace by Rio, and external MCP servers you configure run as you.
-- The proxy filters by host name; it does not inject credentials.
 - On Linux, unprivileged user namespaces must be allowed for `bwrap`.

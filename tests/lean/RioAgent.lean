@@ -189,6 +189,22 @@ theorem merge_net_adds_grant (n : SandboxNet) (g : List String) (h : String)
     · simp [mergeNet, sandboxPermits, hl]
     · simp [mergeNet, sandboxPermits, hg, hl]
 
+/-- `rio-sandbox` secrets: the proxy rewrites a request head only for a `CONNECT` it
+    intercepts to a host the secret is scoped to (`_Handler.handle`, `inject`). -/
+def injectFor (scope : List String) (connect : Bool) (host : String)
+    (rewrite : String → String) (head : String) : String :=
+  if connect && scope.contains host then rewrite head else head
+
+theorem inject_unscoped_unchanged (scope : List String) (connect : Bool) (host : String)
+    (rewrite : String → String) (head : String) (h : host ∉ scope) :
+    injectFor scope connect host rewrite head = head := by
+  simp [injectFor, h]
+
+theorem inject_plain_http_unchanged (scope : List String) (host : String)
+    (rewrite : String → String) (head : String) :
+    injectFor scope false host rewrite head = head := by
+  simp [injectFor]
+
 /-- Session MCP servers cannot collide with already-configured server names. -/
 def mergeSessionServers (configured session : List String) : Option (List String) :=
   if session.any configured.contains then none else some (configured ++ session)
