@@ -1,6 +1,6 @@
 [project]
 name = "rio-sandbox"
-version = "0.2.0"
+version = "0.3.0"
 description = "Rio extension: run /cmd commands in an OS sandbox (Seatbelt on macOS, bubblewrap on Linux)."
 readme = "README.md"
 authors = [
@@ -10,6 +10,8 @@ requires-python = ">=3.12"
 license = "MIT"
 dependencies = [
     "rio>=0.18.0",
+    "certifi>=2024.2.2",
+    "cryptography>=42",
 ]
 
 [project.urls]
