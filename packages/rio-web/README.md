@@ -1,6 +1,6 @@
 # rio-web
 
-A [Rio](https://github.com/soasme/rio) extension that serves a local page of your Rio sessions: which are running, which need attention, each transcript, and a box to steer a running session. It fits a phone screen.
+A [Rio](https://github.com/soasme/rio) extension: chat with Rio in a local web page. Start runs, watch them stream, reply, steer, and stop, from a laptop or a phone. One Python file serves one HTML page; there are no dependencies to install and no build step.
 
 ## Install
 
@@ -8,21 +8,33 @@ A [Rio](https://github.com/soasme/rio) extension that serves a local page of you
 uv tool install rio --with rio-web
 ```
 
-Enable it in `~/.config/rio/config.json` with `{"extensions": ["rio_web"]}`, then:
+Enable it in `~/.config/rio/config.json` with `{"extensions": ["rio_web"]}`, then, in the project to work on:
 
 ```bash
 rio ext run web            # or: rio ext run web 9000
-# Rio sessions: http://127.0.0.1:8765/?t=...
+# Rio: http://127.0.0.1:8765/?t=...
 ```
 
 ## The page
 
-- Sessions, newest first, grouped: **quiet** (running, no event for 10 minutes), **failed** (nonzero exit), **running**, **done**. The title counts those that need attention (quiet or failed). The list and running transcripts refresh every 5 seconds.
-- A session page shows the transcript (`rio session RUN`) and, while it runs, a box that sends a steering message (`rio steer --run RUN`).
+- **Sidebar:** every session, newest first. The groups are **Needs attention** (running but no event for 10 minutes), **Failed**, **Running**, then by age. The tab title counts those that need attention.
+- **Chat:** a session's messages, replies, thinking, and each tool call with its code and output (collapsed). It streams over server-sent events while the agent works.
+- **Composer:** what a message does depends on the session's state.
+
+  | Session | Message |
+  | --- | --- |
+  | New chat | starts `rio run` in the directory `rio ext run web` started in, with the agent and model picked below the box |
+  | Finished | resumes it (`rio run --resume`): the agent continues the same conversation |
+  | Running | steers it (`rio steer`) |
+
+  **Stop** cancels a run this page started. Enter sends; Shift+Enter adds a line.
+
+The page logs each message it sends in the run directory (`web.jsonl`), because agent CLIs do not echo the user's message. A session started elsewhere shows its task as the first message.
 
 ## Access
 
 - The server listens on `127.0.0.1` only. Each launch makes a new token; the printed link sets it as an `HttpOnly`, `SameSite=Strict` cookie and drops it from the URL.
-- Every request needs the token, and the `Host` header must be the loopback address (no DNS rebinding). Each steering form also carries the token, so another site cannot post to it.
-- Pages send `Content-Security-Policy: default-src 'none'`, `X-Frame-Options: DENY`, and `Cache-Control: no-store`. No script runs.
-- To use it from a phone, reach the loopback port through something you already trust, such as `ssh -L 8765:127.0.0.1:8765 host` or a private network that forwards to `127.0.0.1`. The page never runs commands; it only reads sessions and sends steering messages.
+- Every request needs the cookie and the loopback `Host` header (no DNS rebinding). Every send or stop also needs the token in an `X-Rio-Token` header and this page's `Origin`, so another site cannot act through your browser.
+- The page's script and style run only with a fresh per-response nonce (`Content-Security-Policy: default-src 'none'; script-src 'nonce-…'`). Agent output is always inserted as text, never as HTML. Framing is denied and nothing is cached.
+- These rules live in `rio_web.policy`. Tanny checks their contracts, and `specs/web.py` checks them against a foreign site, DNS rebinding, and two tabs sending to one session at once: at most one turn runs, and no message goes to an agent that is not reading yet.
+- To use it from a phone, reach the loopback port through something you already trust, such as `ssh -L 8765:127.0.0.1:8765 host` or a private network that forwards to `127.0.0.1`. Anyone with the link can run agents in that directory.

@@ -501,10 +501,14 @@ version = "0.1.0"
 source = { editable = "packages/rio-web" }
 dependencies = [
     { name = "rio" },
+    { name = "temporal-typing" },
 ]
 
 [package.metadata]
-requires-dist = [{ name = "rio", editable = "." }]
+requires-dist = [
+    { name = "rio", editable = "." },
+    { name = "temporal-typing", specifier = ">=0.8.1" },
+]
 
 [[package]]
 name = "ruff"

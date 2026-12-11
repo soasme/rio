@@ -228,12 +228,19 @@ theorem note_name_has_no_slash (name : List Char) (h : noteNameChars name = true
   revert this
   decide
 
-/-- `rio-web` `Handler._authorized`: a page needs the loopback `Host` and the token. -/
+/-- `rio_web.policy.serves`: a read needs the loopback `Host` and the token. -/
 def webServes (hostLoopback tokenOk : Bool) : Bool := hostLoopback && tokenOk
 
-/-- `Handler.do_POST`: steering also needs the token inside the form. -/
-def webSteers (hostLoopback cookieOk formToken : Bool) : Bool :=
-  webServes hostLoopback cookieOk && formToken
+/-- `rio_web.policy.may_post`: a change also needs the token header and this page's origin. -/
+def webMayPost (hostLoopback cookieOk headerToken sameOrigin : Bool) : Bool :=
+  webServes hostLoopback cookieOk && headerToken && sameOrigin
+
+/-- `rio_web.policy.route`: where a chat message for one session goes. -/
+inductive WebRoute | start | steer | busy
+  deriving DecidableEq
+
+def webRoute (active claimed : Bool) : WebRoute :=
+  if active then .steer else if claimed then .busy else .start
 
 theorem web_no_token_no_page (host : Bool) : webServes host false = false := by
   simp [webServes]
@@ -241,8 +248,21 @@ theorem web_no_token_no_page (host : Bool) : webServes host false = false := by
 theorem web_rebinding_no_page (token : Bool) : webServes false token = false := by
   simp [webServes]
 
-theorem web_no_form_token_no_steer (host cookie : Bool) : webSteers host cookie false = false := by
-  simp [webSteers]
+theorem web_no_header_no_post (host cookie origin : Bool) :
+    webMayPost host cookie false origin = false := by
+  simp [webMayPost]
+
+theorem web_foreign_origin_no_post (host cookie header : Bool) :
+    webMayPost host cookie header false = false := by
+  simp [webMayPost]
+
+/-- A claimed session never starts a second turn. -/
+theorem web_claimed_never_starts (active : Bool) : webRoute active true ≠ .start := by
+  cases active <;> simp [webRoute]
+
+/-- A message is steered only to a running agent. -/
+theorem web_steer_only_active (claimed : Bool) : webRoute false claimed ≠ .steer := by
+  cases claimed <;> simp [webRoute]
 
 /-- Session MCP servers cannot collide with already-configured server names. -/
 def mergeSessionServers (configured session : List String) : Option (List String) :=

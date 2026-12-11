@@ -8,20 +8,21 @@ import time
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlencode
 
 import pytest
 
 import rio
 import rio_web
+from rio.api import RunResult
 from rio.inbox import ActiveRun
 from rio.sessions import SESSION_EVENTS_FILE, SessionRecord, write_session_meta
 from rio_web import WebServer
+from rio_web.chat import conversation, items, log_turn, title
 
 
 def _record(root: Path, run_id: str, task: str, returncode: int | None, started: str) -> Path:
     run_dir = root / run_id
-    run_dir.mkdir(parents=True)
+    run_dir.mkdir(parents=True, exist_ok=True)
     write_session_meta(
         run_dir,
         SessionRecord(
@@ -36,123 +37,302 @@ def _record(root: Path, run_id: str, task: str, returncode: int | None, started:
             final_text="ok",
         ),
     )
-    (run_dir / SESSION_EVENTS_FILE).write_text(
-        json.dumps({"type": "result", "result": "ok"}) + "\n"
-    )
+    _events(run_dir, {"type": "result", "result": "ok"})
     return run_dir
+
+
+def _events(run_dir: Path, *events: dict[str, Any]) -> None:
+    with (run_dir / SESSION_EVENTS_FILE).open("a") as f:
+        for event in events:
+            f.write(json.dumps({"ts": "", "event": event}) + "\n")
+
+
+def _assistant(*blocks: dict[str, Any]) -> dict[str, Any]:
+    return {"type": "assistant", "message": {"role": "assistant", "content": list(blocks)}}
+
+
+ACTIVE: list[ActiveRun] = []
 
 
 @pytest.fixture
 def root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     runs = tmp_path / "runs"
-    _record(runs, "done1", "<script>alert(1)</script> tidy", 0, "2026-12-10T10:00:00+00:00")
+    _record(runs, "done1", "tidy <b>up</b>", 0, "2026-12-10T10:00:00+00:00")
     _record(runs, "fail1", "migrate db", 2, "2026-12-10T09:00:00+00:00")
-    live = _record(runs, "live1", "write docs", None, "2026-12-10T11:00:00+00:00")
+    _record(runs, "live1", "write docs", None, "2026-12-10T11:00:00+00:00")
     stuck = _record(runs, "stuck1", "long e2e", None, "2026-12-10T08:00:00+00:00")
     old = time.time() - rio_web.QUIET_S - 60
     os.utime(stuck / SESSION_EVENTS_FILE, (old, old))
-    del live
-    active = [ActiveRun("live1", 1, "/work/app", ""), ActiveRun("stuck1", 1, "/work/app", "")]
-    monkeypatch.setattr(rio_web, "list_active_runs", lambda _root: active)
+    ACTIVE[:] = [ActiveRun("live1", 1, "/work/app", ""), ActiveRun("stuck1", 1, "/work/app", "")]
+    monkeypatch.setattr(rio_web, "list_active_runs", lambda _root: list(ACTIVE))
     return runs
 
 
+class FakeRunner:
+    """Stands in for ``rio.run``: writes a reply as the agent would, after ``release``."""
+
+    def __init__(self, root: Path) -> None:
+        self.root = root
+        self.calls: list[tuple[str, dict[str, Any]]] = []
+        self.release = threading.Event()
+        self.release.set()
+        self.boot = threading.Event()  # gates writing run.json, as rio.run does a moment in
+        self.boot.set()
+        self.fail = False
+
+    def __call__(self, task: str, **kw: Any) -> RunResult:
+        self.calls.append((task, kw))
+        run_id = kw.get("run_id") or kw["resume"]
+        run_dir = self.root / run_id
+        if self.fail:
+            raise RuntimeError("agent CLI not found")
+        self.boot.wait(5)
+        if kw.get("run_id"):
+            _record(self.root, run_id, task, None, "2026-12-11T00:00:00+00:00")
+        _events(run_dir, _assistant({"type": "text", "text": f"echo: {task}"}))
+        self.release.wait(5)
+        cancelled = kw["cancel"].is_set()
+        return RunResult(
+            returncode=130 if cancelled else 0, run_id=run_id, run_dir=run_dir, agent="claude"
+        )
+
+
 @pytest.fixture
-def server(root: Path) -> Iterator[WebServer]:
-    srv = WebServer(0, root=lambda: root)
+def runner(root: Path) -> FakeRunner:
+    return FakeRunner(root)
+
+
+@pytest.fixture
+def server(root: Path, runner: FakeRunner, tmp_path: Path) -> Iterator[WebServer]:
+    srv = WebServer(0, root=lambda: root, cwd=tmp_path, runner=runner)
     thread = threading.Thread(target=srv.serve_forever, daemon=True)
     thread.start()
     yield srv
+    srv.stopping.set()
     srv.shutdown()
     srv.server_close()
 
 
-def _request(
+def _req(
     srv: WebServer,
     method: str,
     path: str,
-    *,
+    body: dict[str, Any] | None = None,
     host: str | None = None,
-    cookie: str | None = None,
-    body: dict[str, str] | None = None,
+    cookie: bool = True,
+    header: bool = True,
+    origin: str | None = "same",
 ) -> tuple[int, dict[str, str], str]:
     conn = http.client.HTTPConnection("127.0.0.1", srv.port, timeout=5)
-    headers: dict[str, Any] = {"Host": host or f"127.0.0.1:{srv.port}"}
+    headers = {"Host": host or f"127.0.0.1:{srv.port}"}
     if cookie:
-        headers["Cookie"] = cookie
+        headers["Cookie"] = f"{rio_web.COOKIE}={srv.token}"
     data = None
-    if body is not None:
-        data = urlencode(body)
-        headers["Content-Type"] = "application/x-www-form-urlencoded"
+    if method == "POST":
+        data = json.dumps(body or {})
+        headers["Content-Type"] = "application/json"
+        if header:
+            headers["X-Rio-Token"] = srv.token
+        if origin is not None:
+            headers["Origin"] = f"http://127.0.0.1:{srv.port}" if origin == "same" else origin
     conn.request(method, path, body=data, headers=headers)
     resp = conn.getresponse()
-    text = resp.read().decode()
+    out = (resp.status, dict(resp.getheaders()), resp.read().decode())
     conn.close()
-    return resp.status, {k.lower(): v for k, v in resp.getheaders()}, text
+    return out
 
 
-def _cookie(srv: WebServer) -> str:
-    return f"{rio_web.COOKIE}={srv.token}"
+def _until(check: Any, timeout: float = 5.0) -> None:
+    deadline = time.monotonic() + timeout
+    while not check():
+        assert time.monotonic() < deadline, "timed out"
+        time.sleep(0.02)
 
 
-def test_token_and_host_are_required(server: WebServer) -> None:
-    assert _request(server, "GET", "/")[0] == 403
-    assert _request(server, "GET", "/?t=wrong")[0] == 403
-    assert _request(server, "GET", f"/?t={server.token}", host="evil.example")[0] == 403
+def test_link_cookie_host_and_nonce(server: WebServer) -> None:
+    assert _req(server, "GET", "/", cookie=False)[0] == 403
+    assert _req(server, "GET", "/api/sessions", cookie=False)[0] == 403
+    rebound = f"evil.example:{server.port}"
+    assert _req(server, "GET", f"/?t={server.token}", host=rebound, cookie=False)[0] == 403
+    assert _req(server, "GET", "/", host=rebound)[0] == 403
+    assert _req(server, "GET", "/?t=wrong", cookie=False)[0] == 403
+
+    code, headers, _ = _req(server, "GET", f"/?t={server.token}", cookie=False)
+    assert code == 303 and headers["Location"] == "/"
+    assert "HttpOnly" in headers["Set-Cookie"] and "SameSite=Strict" in headers["Set-Cookie"]
+
+    code, headers, page = _req(server, "GET", "/")
+    csp = headers["Content-Security-Policy"]
+    nonce = csp.split("'nonce-")[1].split("'")[0]
+    assert code == 200 and "unsafe-inline" not in csp and "frame-ancestors 'none'" in csp
+    assert page.count(f'nonce="{nonce}"') == 2 and "{{" not in page
+    assert _req(server, "GET", "/")[1]["Content-Security-Policy"] != csp  # fresh per response
+
+
+def test_posts_need_cookie_header_and_origin(server: WebServer, runner: FakeRunner) -> None:
+    send = {"text": "hi", "agent": "claude"}
+    assert _req(server, "POST", "/api/send", send, cookie=False)[0] == 403
+    assert _req(server, "POST", "/api/send", send, header=False)[0] == 403
+    assert _req(server, "POST", "/api/send", send, origin="http://evil.example")[0] == 403
+    assert _req(server, "POST", "/api/send", send, origin=None)[0] == 403
+    assert _req(server, "POST", "/api/send", send, host=f"evil.example:{server.port}")[0] == 403
+    assert runner.calls == []
+
+
+def test_sessions_attention_first(server: WebServer) -> None:
+    code, _, body = _req(server, "GET", "/api/sessions")
+    data = json.loads(body)
+    assert code == 200 and "claude" in data["agents"]
+    states = [(s["run_id"], s["state"], s["attention"]) for s in data["sessions"]]
+    assert states == [
+        ("stuck1", "quiet", True),
+        ("fail1", "failed", True),
+        ("live1", "running", False),
+        ("done1", "done", False),
+    ]
+    assert data["sessions"][3]["title"] == "tidy <b>up</b>"  # the page sets textContent
+    assert data["agents"][0] == "claude"
+
+
+def test_items_from_each_agent_format() -> None:
+    code = {"code": "print(1)"}
+    assert items(
+        _assistant(
+            {"type": "thinking", "thinking": "plan"},
+            {"type": "text", "text": "hi"},
+            {"type": "tool_use", "id": "t1", "name": "mcp__rio__python", "input": code},
+        )
+    ) == [
+        {"role": "thinking", "text": "plan"},
+        {"role": "assistant", "text": "hi"},
+        {"role": "tool", "id": "t1", "name": "mcp__rio__python", "input": "print(1)"},
+    ]
+    user = {
+        "type": "user",
+        "message": {"content": [{"type": "tool_result", "tool_use_id": "t1", "content": "1"}]},
+    }
+    assert items(user) == [{"role": "result", "id": "t1", "output": "1"}]
+    codex = {"id": "i1", "type": "mcp_tool_call", "tool": "python", "arguments": code}
+    assert items({"type": "item.started", "item": codex})[0]["input"] == "print(1)"
+    done = {**codex, "result": {"content": [{"type": "text", "text": "1"}]}}
+    assert items({"type": "item.completed", "item": done}) == [
+        {"role": "result", "id": "i1", "output": "1"}
+    ]
+    reply = {"type": "item.completed", "item": {"type": "agent_message", "text": "ok"}}
+    assert items(reply) == [{"role": "assistant", "text": "ok"}]
+    gemini = {"type": "message", "role": "assistant", "content": "o", "delta": True}
+    assert items(gemini) == [{"role": "assistant", "text": "o", "delta": True}]
+    assert items({"type": "system", "subtype": "init"}) == []
+
+
+def test_conversation_interleaves_turns_once(root: Path) -> None:
+    run_dir = root / "done1"
+    items_, events, turns = conversation(run_dir)
+    assert items_ == [{"role": "user", "text": "tidy <b>up</b>"}] and (events, turns) == (1, 1)
+    log_turn(run_dir, "user", "and now?")
+    # the logged turn replaces the fallback task, so a fresh load shows only logged turns
+    assert conversation(run_dir)[0] == [{"role": "user", "text": "and now?"}]
+    new, events, turns = conversation(run_dir, 1, 0)
+    assert new == [{"role": "user", "text": "and now?"}] and (events, turns) == (1, 1)
+    assert conversation(run_dir, events, turns)[0] == []  # not sent twice
+    _events(run_dir, _assistant({"type": "text", "text": "done"}))
+    assert conversation(run_dir, events, turns)[0] == [{"role": "assistant", "text": "done"}]
+    assert title(run_dir, "latest task") == "and now?"  # resume overwrites run.json's task
+    assert oct((run_dir / "web.jsonl").stat().st_mode & 0o777) == "0o600"
+
+
+def test_new_chat_runs_in_cwd_and_streams(
+    server: WebServer, runner: FakeRunner, root: Path, tmp_path: Path
+) -> None:
+    runner.release.clear()
+    runner.boot.clear()
+    code, _, body = _req(server, "POST", "/api/send", {"text": "hello", "agent": "codex"})
+    data = json.loads(body)
+    assert code == 200 and data["route"] == "start"
+    run_id = data["run_id"]
+    _until(lambda: runner.calls)
+    task, kw = runner.calls[0]
+    assert task == "hello" and kw["agent"] == "codex" and kw["cwd"] == tmp_path.resolve()
+    assert kw["run_id"] == run_id and kw["output_format"] == "json"
+    assert not (root / run_id / "run.json").exists()  # the page opens its stream right away
+
+    conn = http.client.HTTPConnection("127.0.0.1", server.port, timeout=5)
+    headers = {"Host": f"127.0.0.1:{server.port}", "Cookie": f"{rio_web.COOKIE}={server.token}"}
+    conn.request("GET", f"/api/s/{run_id}/stream", headers=headers)
+    resp = conn.getresponse()
+    assert resp.status == 200 and resp.getheader("Content-Type") == "text/event-stream"
+    runner.boot.set()
+
+    def next_data() -> dict[str, Any]:
+        while True:
+            line = resp.fp.readline().decode()
+            if line.startswith("data: "):
+                return json.loads(line[6:])
+
+    first = next_data()
+    assert first["running"] and first["ours"]
+    shown = first["items"]
+    while len(shown) < 2:
+        shown += next_data()["items"]
+    assert [(i["role"], i["text"]) for i in shown] == [
+        ("user", "hello"),
+        ("assistant", "echo: hello"),
+    ]
+    runner.release.set()
+    assert next_data() == {"items": [], "running": False, "ours": False}
+    conn.close()
+
+
+def test_reply_resumes_and_two_tabs_cannot_both_start(
+    server: WebServer, runner: FakeRunner
+) -> None:
+    runner.release.clear()
     assert (
-        _request(server, "GET", "/", cookie=_cookie(server), host=f"evil:{server.port}")[0] == 403
+        json.loads(_req(server, "POST", "/api/send", {"text": "more", "run_id": "done1"})[2])[
+            "route"
+        ]
+        == "start"
     )
-    status, headers, _ = _request(server, "GET", f"/?t={server.token}")
-    assert status == 303 and headers["location"] == "/"
-    assert (
-        headers["set-cookie"]
-        == f"{rio_web.COOKIE}={server.token}; HttpOnly; SameSite=Strict; Path=/"
-    )
-    status, headers, _ = _request(
-        server, "GET", "/", host=f"localhost:{server.port}", cookie=_cookie(server)
-    )
-    assert status == 200
-    assert headers["content-security-policy"].startswith("default-src 'none'")
-    assert headers["x-frame-options"] == "DENY"
+    code, _, body = _req(server, "POST", "/api/send", {"text": "again", "run_id": "done1"})
+    assert code == 409 and "starting" in json.loads(body)["error"]
+    _until(lambda: runner.calls)
+    assert runner.calls[0][1]["resume"] == "done1" and len(runner.calls) == 1
+    assert _req(server, "POST", "/api/stop", {"run_id": "done1"})[0] == 200
+    runner.release.set()
+    _until(lambda: not server.claimed())
+    assert _req(server, "POST", "/api/stop", {"run_id": "done1"})[0] == 409
 
 
-def test_list_orders_by_attention_and_escapes(server: WebServer) -> None:
-    status, _, page = _request(server, "GET", "/", cookie=_cookie(server))
-    assert status == 200
-    assert "Rio sessions · 2 need attention" in page
-    order = [page.index(f'href="/s/{run}"') for run in ("stuck1", "fail1", "live1", "done1")]
-    assert order == sorted(order)
-    assert '<span class="badge quiet">quiet</span>' in page
-    assert "exit 2" in page
-    assert "<script>" not in page and "&lt;script&gt;alert(1)&lt;/script&gt; tidy" in page
-    assert 'name="viewport"' in page
+def test_running_session_is_steered(
+    server: WebServer, runner: FakeRunner, root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sent: list[tuple[str, str]] = []
+
+    def steer(run_id: str, body: str, **_kw: Any) -> bool:
+        sent.append((run_id, body))
+        return True
+
+    monkeypatch.setattr(rio, "steer", steer)
+    code, _, body = _req(server, "POST", "/api/send", {"text": "focus", "run_id": "live1"})
+    assert code == 200 and json.loads(body)["route"] == "steer"
+    assert sent == [("live1", "focus")] and runner.calls == []
+    assert conversation(root / "live1")[0][-1] == {"role": "user", "text": "focus"}
+    code, _, body = _req(server, "POST", "/api/stop", {"run_id": "live1"})
+    assert code == 409  # started elsewhere
 
 
-def test_session_page(server: WebServer) -> None:
-    status, _, page = _request(server, "GET", "/s/live1", cookie=_cookie(server))
-    assert status == 200 and "write docs" in page and 'action="/s/live1/steer"' in page
-    status, _, page = _request(server, "GET", "/s/done1", cookie=_cookie(server))
-    assert status == 200 and "steer" not in page
-    assert _request(server, "GET", "/s/nope", cookie=_cookie(server))[0] == 404
-    assert _request(server, "GET", "/s/..", cookie=_cookie(server))[0] == 404
+def test_failed_start_shows_in_chat(server: WebServer, runner: FakeRunner, root: Path) -> None:
+    runner.fail = True
+    assert _req(server, "POST", "/api/send", {"text": "x", "run_id": "done1"})[0] == 200
+    _until(lambda: not server.claimed())
+    shown = conversation(root / "done1")[0]
+    assert shown[-1] == {"role": "error", "text": "rio-web: agent CLI not found"}
 
 
-def test_steer(server: WebServer, root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    sent: list[tuple[str, str, Path]] = []
-
-    def fake_steer(run_id: str, body: str, *, sender: str, runs_root: Path) -> bool:
-        sent.append((run_id, body, runs_root))
-        return run_id == "live1"
-
-    monkeypatch.setattr(rio, "steer", fake_steer)
-    form = {"t": server.token, "body": "focus on the parser"}
-    assert _request(server, "POST", "/s/live1/steer", body=form)[0] == 403  # no cookie
-    no_token = {"body": "x"}
-    assert (
-        _request(server, "POST", "/s/live1/steer", cookie=_cookie(server), body=no_token)[0] == 403
-    )
-    status, _, page = _request(server, "POST", "/s/live1/steer", cookie=_cookie(server), body=form)
-    assert status == 200 and "Sent." in page
-    assert sent == [("live1", "focus on the parser", root)]
-    _, _, page = _request(server, "POST", "/s/done1/steer", cookie=_cookie(server), body=form)
-    assert "no longer running" in page
+def test_bad_requests(server: WebServer) -> None:
+    assert _req(server, "POST", "/api/send", {"text": " "})[0] == 409
+    assert _req(server, "POST", "/api/send", {"text": "x", "agent": "nope"})[0] == 409
+    assert _req(server, "POST", "/api/send", {"text": "x", "run_id": "../etc"})[0] == 400
+    assert _req(server, "POST", "/api/send", {"text": "x", "run_id": "missing"})[0] == 404
+    assert _req(server, "GET", "/api/s/missing/stream")[0] == 404
+    assert _req(server, "GET", "/api/s/..%2Fx/stream")[0] == 404
