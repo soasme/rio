@@ -216,6 +216,18 @@ theorem agent_start_keeps_bounds (running limit parentDepth maxDepth : Nat)
   simp [agentMayStart] at h
   omega
 
+/-- `rio-memory` note names: lowercase letters, digits, `-` and `.` only (`NAME_RE`),
+    so a name never leaves the project's notes directory. -/
+def noteNameChars (name : List Char) : Bool :=
+  name.all (fun c => c.isLower || c.isDigit || c == '-' || c == '.')
+
+theorem note_name_has_no_slash (name : List Char) (h : noteNameChars name = true) :
+    '/' ∉ name := by
+  intro hm
+  have := List.all_eq_true.mp h '/' hm
+  revert this
+  decide
+
 /-- Session MCP servers cannot collide with already-configured server names. -/
 def mergeSessionServers (configured session : List String) : Option (List String) :=
   if session.any configured.contains then none else some (configured ++ session)

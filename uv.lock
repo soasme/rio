@@ -11,6 +11,7 @@ resolution-markers = [
 members = [
     "rio",
     "rio-agents",
+    "rio-memory",
     "rio-sandbox",
 ]
 
@@ -415,6 +416,7 @@ dev = [
     { name = "psutil" },
     { name = "pytest" },
     { name = "rio-agents" },
+    { name = "rio-memory" },
     { name = "rio-sandbox" },
     { name = "ruff" },
     { name = "tanny" },
@@ -437,6 +439,7 @@ dev = [
     { name = "psutil", specifier = ">=7.0" },
     { name = "pytest", specifier = ">=8.0" },
     { name = "rio-agents", editable = "packages/rio-agents" },
+    { name = "rio-memory", editable = "packages/rio-memory" },
     { name = "rio-sandbox", editable = "packages/rio-sandbox" },
     { name = "ruff", specifier = ">=0.5" },
     { name = "tanny", specifier = ">=0.5.0" },
@@ -450,6 +453,17 @@ dev = [
 name = "rio-agents"
 version = "0.1.0"
 source = { editable = "packages/rio-agents" }
+dependencies = [
+    { name = "rio" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "rio", editable = "." }]
+
+[[package]]
+name = "rio-memory"
+version = "0.1.0"
+source = { editable = "packages/rio-memory" }
 dependencies = [
     { name = "rio" },
 ]

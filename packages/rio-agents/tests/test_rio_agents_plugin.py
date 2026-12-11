@@ -19,6 +19,9 @@ from rio_agents import MAX_DEPTH, MAX_RUNNING, Pool, depth_of, final_text, linea
 @pytest.fixture(autouse=True)
 def state(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    # Rio uses a legacy ~/.rio while the XDG directory does not exist; create it.
+    (tmp_path / "state" / "rio").mkdir(parents=True)
+    assert lineage_dir().is_relative_to(tmp_path)
     return tmp_path / "state"
 
 
