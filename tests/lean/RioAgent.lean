@@ -80,6 +80,20 @@ theorem meter_keeps_the_result (result : List String) (line : String) :
     (withMeter result (some line)).take result.length = result := by
   simp [withMeter]
 
+/-- The watchdog stops a CLI only when it is on, no call runs, and the idle limit passed. -/
+def shouldStop (busy : Bool) (idle limit : Nat) : Bool :=
+  limit > 0 && !busy && idle ≥ limit
+
+theorem watchdog_never_stops_a_call (idle limit : Nat) : shouldStop true idle limit = false := by
+  simp [shouldStop]
+
+theorem watchdog_off_at_zero (busy : Bool) (idle : Nat) : shouldStop busy idle 0 = false := by
+  simp [shouldStop]
+
+theorem watchdog_waits_for_limit (busy : Bool) (idle limit : Nat) (h : idle < limit) :
+    shouldStop busy idle limit = false := by
+  simp [shouldStop]; omega
+
 /-- Session MCP servers cannot collide with already-configured server names. -/
 def mergeSessionServers (configured session : List String) : Option (List String) :=
   if session.any configured.contains then none else some (configured ++ session)

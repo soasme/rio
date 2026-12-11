@@ -63,6 +63,7 @@ from rio.mcp_client import (
 from rio.meter import Meter
 from rio.snapshots import SnapshotError, SnapshotStore, load_snapshots_enabled
 from rio.version import current_version
+from rio.watchdog import load_idle_s, watch
 
 log = logging.getLogger(__name__)
 
@@ -588,6 +589,7 @@ class _Session:
 
             with contextlib.suppress(OSError):
                 Meter().write(self.config.home)
+            idle_s = load_idle_s()
             try:
                 current_task = text
                 iteration = 0
@@ -620,7 +622,17 @@ class _Session:
                             reply = {"error": {"code": -32603, "message": str(exc)}}
                             break
                     spec = AGENTS[turn_agent](run)
-                    outcome = self.runner(run, spec, _chunk, handle)
+                    with watch(self.config.home, idle_s, on_stall=handle.cancel) as dog:
+                        outcome = self.runner(run, spec, dog.wrap(_chunk), handle)
+                    if dog.stalled:
+                        reply = {
+                            "error": {
+                                "code": -32603,
+                                "message": f"Rio stopped {turn_agent} after {idle_s}s "
+                                "without progress.",
+                            }
+                        }
+                        break
                     cancelled = outcome.cancelled or handle.cancelled
                     next_task = (
                         self.extensions.finish_run(

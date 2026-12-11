@@ -72,6 +72,7 @@ from rio.telemetry import TelemetryContext, TelemetrySpan, run_in_span, safe_spa
 from rio.tools import DEFAULT_TIMEOUT_S, MAX_TIMEOUT_S, CodeResult, timeout_ok
 from rio.tools import exec_code as _exec_code_raw
 from rio.vfs import RioVfs
+from rio.watchdog import STALL_EXIT_CODE, load_idle_s, watch
 
 API_VERSION = 1
 
@@ -486,6 +487,8 @@ def run(
             on_event(event)
 
     effective_on_event = _on_event_tracked if fmt == "json" else on_event
+    streams_stdout = capture_output or on_stdout is not None or effective_on_event is not None
+    idle_s = load_idle_s()
 
     def _execute(span: TelemetrySpan) -> RunResult:
         nonlocal code
@@ -518,21 +521,28 @@ def run(
                         spec_run, agent=agent, run_id=home.name, iteration=iteration, ctx=ext_ctx
                     )
                 launch_arg = AGENTS[agent](spec_run)
-                outcome = run_in_span(
-                    span,
-                    "rio.agent.launch",
-                    lambda _s, _spec=launch_arg: launcher(
-                        _spec,
-                        resolved_cwd,
-                        fmt,
-                        capture_output,
-                        on_stdout,
-                        effective_on_event,
-                        cancel,
-                    ),
-                    attributes={"agent": agent, "iteration": iteration, "format": fmt},
-                )
+                with watch(home, idle_s, cancel) as dog:
+                    outcome = run_in_span(
+                        span,
+                        "rio.agent.launch",
+                        lambda _s, _spec=launch_arg, _dog=dog: launcher(
+                            _spec,
+                            resolved_cwd,
+                            fmt,
+                            capture_output,
+                            _dog.wrap(on_stdout) if streams_stdout else on_stdout,
+                            effective_on_event,
+                            _dog.stop,
+                        ),
+                        attributes={"agent": agent, "iteration": iteration, "format": fmt},
+                    )
                 code = outcome.returncode
+                if dog.stalled:
+                    code = STALL_EXIT_CODE
+                    stderr_chunks.append(
+                        f"rio: stopped {agent} after {idle_s}s without progress "
+                        "(watchdog_idle_s in config.json)\n"
+                    )
                 if outcome.stdout:
                     stdout_chunks.append(outcome.stdout)
                 if outcome.stderr:
@@ -545,7 +555,7 @@ def run(
                         agent=agent,
                         run_id=home.name,
                         returncode=code,
-                        cancelled=bool(cancel and cancel.is_set()),
+                        cancelled=bool(cancel and cancel.is_set()) or dog.stalled,
                         iteration=iteration,
                         ctx=ext_ctx,
                     )
