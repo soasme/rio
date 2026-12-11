@@ -314,9 +314,10 @@ def test_hosts_reach_the_network_only_through_the_proxy(
         config.write_text(json.dumps({"net": ["localhost"]}))
     else:
         config.write_text(json.dumps({"net": "deny", "repos": {str(ws): {"net": ["localhost"]}}}))
-    probe = tmp_path / "probe.py"
-    probe.write_text(_PROBE.replace("PORT", str(server)))
-    out = _run(tmp_path, f"{sys.executable} -I {probe}")
+    ws.mkdir()
+    # Inside the workspace: on Linux the rest of /tmp is a private tmpfs.
+    (ws / "probe.py").write_text(_PROBE.replace("PORT", str(server)))
+    out = _run(tmp_path, f"{sys.executable} -I probe.py")
     assert "localhost HTTP/1.1 200 Connection established" in out
     assert "127.0.0.1 HTTP/1.1 403 Forbidden" in out
     assert "direct denied" in out
@@ -324,14 +325,11 @@ def test_hosts_reach_the_network_only_through_the_proxy(
 
 @needs_sandbox
 def test_commands_cannot_touch_rio_config(config: Path, tmp_path: Path) -> None:
-    config.write_text("{}")
+    config.write_text('{"write": ["~/marker-c0nfig"]}')
     ext = config.parent / "extensions"
-    out = _run(
-        tmp_path,
-        f"cat {config} || echo read-denied; mkdir -p {ext} && echo x > {ext}/evil.py"
-        " || echo write-denied",
-    )
-    assert "read-denied" in out and "write-denied" in out
+    out = _run(tmp_path, f"cat {config}; mkdir -p {ext} && echo x > {ext}/evil.py")
+    # macOS denies both; Linux shows an empty private tmpfs that never reaches the host.
+    assert "marker-c0nfig" not in out
     assert not (ext / "evil.py").exists()
 
 
