@@ -7,6 +7,12 @@ resolution-markers = [
     "python_full_version < '3.15'",
 ]
 
+[manifest]
+members = [
+    "rio",
+    "rio-sandbox",
+]
+
 [[package]]
 name = "agent-client-protocol"
 version = "1.1.0"
@@ -398,6 +404,7 @@ dev = [
     { name = "markdown" },
     { name = "psutil" },
     { name = "pytest" },
+    { name = "rio-sandbox" },
     { name = "ruff" },
     { name = "tanny" },
     { name = "temporal-typing" },
@@ -418,6 +425,7 @@ dev = [
     { name = "markdown", specifier = ">=3.7" },
     { name = "psutil", specifier = ">=7.0" },
     { name = "pytest", specifier = ">=8.0" },
+    { name = "rio-sandbox", editable = "packages/rio-sandbox" },
     { name = "ruff", specifier = ">=0.5" },
     { name = "tanny", specifier = ">=0.5.0" },
     { name = "temporal-typing", specifier = ">=0.8.1" },
@@ -425,6 +433,17 @@ dev = [
     { name = "types-markdown", specifier = ">=3.7" },
     { name = "types-psutil", specifier = ">=7.2.2.20260906" },
 ]
+
+[[package]]
+name = "rio-sandbox"
+version = "0.1.0"
+source = { editable = "packages/rio-sandbox" }
+dependencies = [
+    { name = "rio" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "rio", editable = "." }]
 
 [[package]]
 name = "ruff"

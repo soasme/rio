@@ -82,6 +82,12 @@ Full site at [soasme.github.io/rio](https://soasme.github.io/rio/):
 
 See [examples/extensions/](examples/extensions/) and [examples/sdk/](examples/sdk/) for runnable examples.
 
+## Plugins
+
+| Package | What it does |
+| --- | --- |
+| [`rio-sandbox`](packages/rio-sandbox/README.md) | Runs `/cmd` commands in an OS sandbox (Seatbelt on macOS, bubblewrap on Linux) with a user policy for writes, secret paths, and network. |
+
 ## Development
 
 ```bash
