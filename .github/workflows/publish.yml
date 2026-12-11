@@ -6,6 +6,7 @@ on:
       - "v[0-9]+.[0-9]+.[0-9]+"
       - "v[0-9]+.[0-9]+.[0-9]+-*"
       - "rio-sandbox-v[0-9]+.[0-9]+.[0-9]+"
+      - "rio-agents-v[0-9]+.[0-9]+.[0-9]+"
 
 permissions:
   contents: read
@@ -29,8 +30,8 @@ jobs:
       - name: Select package from tag
         run: |
           case "$GITHUB_REF_NAME" in
-            rio-sandbox-v*) echo "PACKAGE=rio-sandbox" >> "$GITHUB_ENV"
-                            echo "TAG_VERSION=${GITHUB_REF_NAME#rio-sandbox-v}" >> "$GITHUB_ENV" ;;
+            rio-*-v*)       echo "PACKAGE=${GITHUB_REF_NAME%-v*}" >> "$GITHUB_ENV"
+                            echo "TAG_VERSION=${GITHUB_REF_NAME##*-v}" >> "$GITHUB_ENV" ;;
             v*)             echo "PACKAGE=rio" >> "$GITHUB_ENV"
                             echo "TAG_VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV" ;;
             *)              echo "Unknown release tag $GITHUB_REF_NAME" >&2; exit 1 ;;

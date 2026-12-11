@@ -55,6 +55,7 @@ def test_release_verifies_then_publishes(
             "src/rio/tools.py",
             "specs",
             "packages/rio-sandbox/specs",
+            "packages/rio-agents/specs",
         ),
         ("lake", "build"),
     ]

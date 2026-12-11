@@ -127,6 +127,7 @@ def prepare_release(root: Path, part: str) -> str:
         "src/rio/tools.py",
         "specs",
         "packages/rio-sandbox/specs",
+        "packages/rio-agents/specs",
         cwd=root,
     )
     run_checked("lake", "build", cwd=root / "tests" / "lean")

@@ -205,6 +205,17 @@ theorem inject_plain_http_unchanged (scope : List String) (host : String)
     injectFor scope false host rewrite head = head := by
   simp [injectFor]
 
+/-- `rio-agents` `Pool._start`: a subagent starts only below the running limit and the
+    nesting limit. -/
+def agentMayStart (running limit parentDepth maxDepth : Nat) : Bool :=
+  running < limit && parentDepth + 1 ≤ maxDepth
+
+theorem agent_start_keeps_bounds (running limit parentDepth maxDepth : Nat)
+    (h : agentMayStart running limit parentDepth maxDepth = true) :
+    running + 1 ≤ limit ∧ parentDepth + 1 ≤ maxDepth := by
+  simp [agentMayStart] at h
+  omega
+
 /-- Session MCP servers cannot collide with already-configured server names. -/
 def mergeSessionServers (configured session : List String) : Option (List String) :=
   if session.any configured.contains then none else some (configured ++ session)
