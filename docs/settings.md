@@ -157,6 +157,7 @@ mv ~/.rio/* ~/.config/rio/ && rmdir ~/.rio
 | `~/.local/state/rio/runs/<run_id>/out/` | user | Numbered full codemode outputs (`0001.txt`, ...) and `/cmd` outputs (`cmd-0001.txt`, ...). |
 | `~/.local/state/rio/runs/<run_id>/inbox/` | `0700` dirs, `0600` files | Maildir steering and event inbox (Rio Event Protocol v1). |
 | `~/.local/state/rio/runs/<run_id>/run.json` | `0600` | Active run registration (`run_id`, `pid`, `cwd`, `started_at`); removed on close. |
+| `~/.local/state/rio/runs/<run_id>/meter.json` | `0600` | Run meter (start time, context size, tokens, cost) read by `rio mcp` for the `[meter: ...]` line. |
 | `~/.local/state/rio/runs/<run_id>/entries.jsonl` | `0600` | Durable non-context entries written by extensions (`append_entry()`). |
 | `~/.local/state/rio/snapshots/<hash>/` | user | Out-of-repo bare git store (`repo.git`); each snapshot is a ref under `refs/rio/snapshots/`. |
 

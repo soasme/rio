@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sys
 import threading
 import time
@@ -173,7 +174,8 @@ def test_rio_run_captures_json_events_and_streams_live(
 import json, sys
 print(json.dumps({"type": "system", "argv": sys.argv[1:]}), flush=True)
 print("plain warning line", flush=True)
-print(json.dumps({"type": "result", "subtype": "success", "text": "all good"}), flush=True)
+result = {"type": "result", "subtype": "success", "text": "all good", "total_cost_usd": 0.25}
+print(json.dumps(result), flush=True)
 print("diag stderr", file=sys.stderr, flush=True)
 """,
     )
@@ -214,7 +216,14 @@ print("diag stderr", file=sys.stderr, flush=True)
     assert seen_argv[seen_argv.index("--output-format") + 1] == "stream-json"
     assert "--verbose" in seen_argv
     assert result.events[1] == {"type": "rio.stdout", "text": "plain warning line"}
-    assert result.events[2] == {"type": "result", "subtype": "success", "text": "all good"}
+    assert result.events[2] == {
+        "type": "result",
+        "subtype": "success",
+        "text": "all good",
+        "total_cost_usd": 0.25,
+    }
+    meter = json.loads((result.run_dir / "meter.json").read_text())
+    assert meter["cost_usd"] == 0.25
 
     summary = result.to_dict()
     assert summary["type"] == "rio.run"

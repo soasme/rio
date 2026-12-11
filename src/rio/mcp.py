@@ -35,6 +35,7 @@ from rio.inbox import (
 )
 from rio.mcp_client import McpClient, McpServerConfig
 from rio.mcp_skills import SKILLS_EXTENSION, SkillCatalog
+from rio.meter import format_meter, read_meter
 from rio.net import NetManager
 from rio.version import current_version
 from rio.vfs import RioVfs
@@ -90,6 +91,7 @@ class Server:
         self._instance_id = uuid.uuid4().hex[:8]
         self._on_event = on_event
         run_dir = out.parent if out.name == "out" else out
+        self.run_dir = run_dir
         self.inbox = inbox if inbox is not None else EventInbox(run_dir, cwd)
         hook_config = hooks if hooks is not None else load_hooks()
         if extensions is None and hook_config.enabled:
@@ -382,6 +384,10 @@ class Server:
                 text = "\n".join([*lines[:-1], notice, lines[-1]])
             else:
                 text = f"{text}\n{notice}" if text else notice
+        meter = read_meter(self.run_dir)
+        if meter is not None:
+            line = format_meter(call_num, meter)
+            text = f"{text}\n{line}" if text else line
         return self._finish_tool_call(tool_call_id, text, error)
 
     def close(self) -> None:

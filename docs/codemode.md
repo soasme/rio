@@ -82,5 +82,6 @@ Every call streams its printed output to `~/.local/state/rio/runs/<RUN_ID>/out/N
 - Output up to **40,000 bytes** is returned verbatim.
 - Output over **40,000 bytes** shows the first 20,000 bytes and last 20,000 bytes separated by `[N bytes omitted; full output: /path/to/0001.txt]`.
 - Every call ends with a status line: `[exit N, Ts]`, `[killed after Ns timeout]`, `[cancelled, Ts]`, or `[worker error, Ts]`.
+- Inside `rio run` and `rio acp`, a meter line follows: `[meter: call 3 | context 41.2k | 120.4k tokens | ~$0.42 | 2m13s]`. It shows the call number, the current context size, tokens and cost so far (`~` marks an estimate), and elapsed time. Fields the agent CLI has not reported yet are left out. Claude Code reports usage per message; Codex and Gemini CLI report it at the end of a turn. A standalone `rio mcp` server adds no meter.
 
 The bounds of `timeout_ok` and `window` are checked by Tanny (`src/rio/tools.py`), the mount-before-exec cleanup, deadline-bounded blocking reads, and cancellation lifecycle in `specs/codemode_call.py`, and `/` VFS write gating and lazy connection in `specs/rio_vfs.py`.
