@@ -49,6 +49,7 @@ from rio.inbox import (
 from rio.mcp_client import load_servers
 from rio.prompts import TEMPLATE_NAME_RE, render_prompt
 from rio.sessions import (
+    SessionRecord,
     format_session_history,
     format_session_list,
     list_sessions,
@@ -196,7 +197,13 @@ def build_parser(
         "task", nargs="*", metavar="TASK", help="Task text or a Markdown task file."
     )
     run_parser.add_argument(
-        "-a", "--agent", choices=list(AGENTS), default="claude", help="Agent CLI (default: claude)."
+        "-a", "--agent", choices=list(AGENTS), help="Agent CLI (default: claude)."
+    )
+    run_parser.add_argument(
+        "-r",
+        "--resume",
+        metavar="RUN",
+        help="Send TASK as the next message of an earlier run (ID or unique prefix).",
     )
     run_parser.add_argument("-m", "--model", help="Model name, passed to the agent CLI.")
     run_parser.add_argument(
@@ -443,6 +450,7 @@ def _execute_agent_run(
     capture_output: bool = False,
     on_event: Callable[[dict[str, Any]], None] | None = None,
     run_id: str | None = None,
+    resume: str | None = None,
 ) -> api.RunResult:
     return api.run(
         task,
@@ -460,6 +468,7 @@ def _execute_agent_run(
         capture_output=capture_output,
         on_event=on_event,
         run_id=run_id,
+        resume=resume,
         _launcher=_active_launcher(),
     )
 
@@ -472,6 +481,16 @@ def _run(args: argparse.Namespace) -> None:
         _die(exc, output_format=fmt)
     if not task:
         args.parser.error("a task or Markdown task file is required")
+    prior: SessionRecord | None = None
+    if args.resume:
+        try:
+            prior = api.resume_target(args.resume, agent=args.agent, cwd=args.cwd)
+        except (FileNotFoundError, ValueError) as exc:
+            _die(exc, output_format=fmt)
+        args.agent = prior.agent
+        args.cwd = Path(prior.cwd)
+    args.agent = args.agent or "claude"
+    resume = prior.run_id if prior is not None else None
     try:
         validate_agent_thinking(args.agent, args.thinking)
     except ValueError as exc:
@@ -497,6 +516,7 @@ def _run(args: argparse.Namespace) -> None:
                     ext_paths=ext_paths,
                     flag_values=flag_values,
                     on_event=lambda ev: _emit_json(ev, stream=protocol_out),
+                    resume=resume,
                 )
             except KeyboardInterrupt:
                 status.report("idle")
@@ -523,8 +543,8 @@ def _run(args: argparse.Namespace) -> None:
         use_custom_ui or progress.enabled(sys.stderr, output_format=fmt)
     )
     if use_human_ui:
-        run_id = uuid.uuid4().hex
-        run_dir = ensure_private_dir(runs_dir() / run_id)
+        run_id = prior.run_id if prior is not None else uuid.uuid4().hex
+        run_dir = prior.run_dir if prior is not None else ensure_private_dir(runs_dir() / run_id)
         start_info = RunUiStart(
             task=task,
             agent=args.agent,
@@ -571,7 +591,8 @@ def _run(args: argparse.Namespace) -> None:
                 flag_values=flag_values,
                 capture_output=True,
                 on_event=_handle_ui_event,
-                run_id=run_id,
+                run_id=None if prior is not None else run_id,
+                resume=resume,
             )
         except KeyboardInterrupt:
             wall_s = max(0.0, time.monotonic() - started_at)
@@ -690,6 +711,7 @@ def _run(args: argparse.Namespace) -> None:
             runtime=runtime,
             ext_paths=ext_paths,
             flag_values=flag_values,
+            resume=resume,
         )
     except KeyboardInterrupt:
         status.report("idle")

@@ -79,6 +79,13 @@ class SessionRecord:
     final_text: str = ""
     stderr: str = ""
     usage: dict[str, Any] = field(default_factory=dict)
+    agent_session_id: str | None = None
+
+    @property
+    def resumable_session(self) -> str | None:
+        """The agent CLI's own session ID: assigned by Rio, or reported in its events."""
+        reported = self.usage.get("session_id")
+        return self.agent_session_id or (reported if isinstance(reported, str) else None)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -99,6 +106,7 @@ class SessionRecord:
             "final_text": self.final_text,
             "stderr": self.stderr,
             "usage": dict(self.usage),
+            "agent_session_id": self.agent_session_id,
         }
 
     @classmethod
@@ -135,6 +143,9 @@ class SessionRecord:
             final_text=str(data.get("final_text") or ""),
             stderr=str(data.get("stderr") or ""),
             usage=dict(usage) if isinstance(usage, dict) else {},
+            agent_session_id=data.get("agent_session_id")
+            if isinstance(data.get("agent_session_id"), str)
+            else None,
         )
 
 

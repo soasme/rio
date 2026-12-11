@@ -164,6 +164,8 @@ class Run:
     direct_tools: list[str] = field(default_factory=list)
     system_override: str | None = None
     extra_env: dict[str, str] = field(default_factory=dict)
+    agent_session: str | None = None
+    resume: bool = False
 
     def __post_init__(self) -> None:
         validate_output_format(self.output_format)
@@ -225,6 +227,8 @@ def claude(run: Run) -> Launch:
         argv += ["--effort", run.thinking]
     if run.output_format == "json":
         argv += ["--output-format", "stream-json", "--verbose"]
+    if run.agent_session:
+        argv += ["--resume" if run.resume else "--session-id", run.agent_session]
     allowed = ["mcp__rio__python", *(f"mcp__rio__{name}" for name in run.direct_tools)]
     return Launch(
         argv=[*argv, "--allowedTools", ",".join(allowed), "--", run.task],
@@ -234,13 +238,15 @@ def claude(run: Run) -> Launch:
 
 def codex(run: Run) -> Launch:
     server = run.server
+    # `codex exec resume` takes no -C; the launcher already runs in run.cwd.
+    resuming = run.resume and run.agent_session is not None
     argv = [
         "codex",
         "exec",
+        *(["resume"] if resuming else []),
         "--skip-git-repo-check",
         "--dangerously-bypass-approvals-and-sandbox",
-        "-C",
-        str(run.cwd),
+        *([] if resuming else ["-C", str(run.cwd)]),
         "-c",
         f"developer_instructions={json.dumps(run.system)}",
         "-c",
@@ -264,7 +270,8 @@ def codex(run: Run) -> Launch:
         argv += ["-c", f"model_reasoning_effort={json.dumps(run.thinking)}"]
     if run.output_format == "json":
         argv += ["--json"]
-    return Launch(argv=[*argv, "--", run.task], env=run.server_env)
+    session = [run.agent_session] if resuming and run.agent_session else []
+    return Launch(argv=[*argv, "--", *session, run.task], env=run.server_env)
 
 
 def gemini(run: Run) -> Launch:

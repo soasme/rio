@@ -97,7 +97,10 @@ MCP events), `0600` `run.json` (active run registration, removed on close) with 
 `entries.jsonl` (durable extension entries), and `0600` `meter.json` (the run meter `rio mcp` shows after each call). ACP session MCP credentials stay in memory
 behind a `0600` Unix socket that is removed when the ACP server closes. Optional
 out-of-repo snapshots live under `~/.local/state/rio/snapshots/<workspace-hash>/`. Conversation
-history, resume and usage belong to the agent CLI.
+history and usage belong to the agent CLI. Rio records the CLI's session ID in `run.json`
+(`agent_session_id`; Rio assigns Claude Code's with `--session-id`, Codex reports its own),
+so `rio run --resume RUN` continues that session (`claude --resume`, `codex exec resume`) in
+the same run dir. A new `rio mcp` numbers output files after the highest one already there.
 
 ## Safety
 

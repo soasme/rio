@@ -87,7 +87,11 @@ class Server:
     ) -> None:
         self.cwd = cwd
         self.out = out
-        self.calls = 0
+        # Continue numbering in a reused run dir (ACP turns, `rio run --resume`).
+        self.calls = max(
+            (int(f.stem) for f in out.glob("*.txt") if f.stem.isdigit()),
+            default=0,
+        )
         self._call_lock = threading.Lock()
         self._instance_id = uuid.uuid4().hex[:8]
         self._on_event = on_event

@@ -39,6 +39,13 @@ print(len(result.events), "events")
 
 See [examples/sdk/03_headless_run.py](../examples/sdk/03_headless_run.py).
 
+Pass `resume=` an earlier run's ID (or unique prefix) to send the task as that run's next message. The run keeps its run dir, agent, and cwd; `model` and `thinking` may change:
+
+```python
+first = rio.run("Add a parser for config files.", cwd=".")
+rio.run("Now add tests for it.", resume=first.run_id)
+```
+
 ## Minimal Codemode Execution
 
 ```python

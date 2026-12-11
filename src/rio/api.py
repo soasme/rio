@@ -53,6 +53,7 @@ from rio.inbox import (
     EventRecord,
     EventSource,
     list_active_runs,
+    run_is_active,
     send_steering,
 )
 from rio.mcp_client import McpClient, McpServerConfig, load_servers
@@ -62,6 +63,8 @@ from rio.net import NetManager, NetPolicy
 from rio.sessions import (
     SessionRecord,
     append_session_event,
+    load_session_history,
+    resolve_session,
     utc_now_iso,
     validate_run_id,
     write_session_meta,
@@ -325,10 +328,34 @@ def _default_launcher(
     )
 
 
+RESUMABLE_AGENTS: tuple[str, ...] = ("claude", "codex")
+
+
+def resume_target(
+    ref: str, *, agent: str | None = None, cwd: Path | str | None = None, root: Path | None = None
+) -> SessionRecord:
+    """Find the run ``ref`` names and check it can be resumed with ``agent`` in ``cwd``."""
+    record = load_session_history(resolve_session(ref, root=root)).record
+    if run_is_active(record.run_dir):
+        raise ValueError(f"Run {record.run_id} is still running.")
+    if record.agent not in RESUMABLE_AGENTS:
+        raise ValueError(f"Rio cannot resume {record.agent or 'unknown'} runs.")
+    if agent is not None and agent != record.agent:
+        raise ValueError(f"Run {record.run_id} used {record.agent}, not {agent}.")
+    if cwd is not None and Path(cwd).resolve() != Path(record.cwd).resolve():
+        raise ValueError(f"Run {record.run_id} ran in {record.cwd}.")
+    if record.resumable_session is None:
+        raise ValueError(
+            f"Run {record.run_id} has no {record.agent} session ID. Codex reports it only "
+            "with --format json or the terminal UI."
+        )
+    return record
+
+
 def run(
     task: str,
     *,
-    agent: AgentName | str = "claude",
+    agent: AgentName | str | None = None,
     model: str | None = None,
     thinking: ThinkingLevel | str | None = None,
     cwd: Path | str | None = None,
@@ -343,6 +370,7 @@ def run(
     on_stdout: Callable[[str], None] | None = None,
     on_event: Callable[[dict[str, Any]], None] | None = None,
     run_id: str | None = None,
+    resume: str | None = None,
     runs_root: Path | None = None,
     cancel: threading.Event | None = None,
     telemetry: TelemetryContext | None = None,
@@ -353,9 +381,19 @@ def run(
     By default ``capture_output=True`` captures stdout/stderr (and parsed JSON events
     when ``output_format="json"``) into the returned ``RunResult``. Pass
     ``capture_output=False`` to inherit stdio or stream via ``on_stdout`` / ``on_event``.
+    ``resume`` names an earlier run (ID or unique prefix): ``task`` becomes the next
+    message of that run's agent CLI session, in the same run dir, agent, and cwd.
     """
     if not isinstance(task, str) or not task.strip():
         raise ValueError("task must be a nonempty string.")
+    root = runs_root if runs_root is not None else runs_dir()
+    prior: SessionRecord | None = None
+    if resume is not None:
+        if run_id is not None:
+            raise ValueError("Pass either resume or run_id, not both.")
+        prior = resume_target(resume, agent=agent, cwd=cwd, root=root)
+        cwd = prior.cwd
+    agent = prior.agent if prior is not None else (agent or "claude")
     validate_agent_thinking(agent, thinking)
     fmt = validate_output_format(output_format)
 
@@ -381,10 +419,18 @@ def run(
     all_mcp_names = sorted(configured_servers.keys() | ext_servers.keys())
     direct_tools = [t["name"] for t in runtime.direct_mcp_tools()] if runtime is not None else []
 
-    root = runs_root if runs_root is not None else runs_dir()
     ensure_private_dir(root)
-    resolved_run_id = validate_run_id(run_id) if run_id is not None else uuid.uuid4().hex
-    home = ensure_private_dir(root / resolved_run_id)
+    if prior is not None:
+        home = ensure_private_dir(prior.run_dir)
+    else:
+        resolved_run_id = validate_run_id(run_id) if run_id is not None else uuid.uuid4().hex
+        home = ensure_private_dir(root / resolved_run_id)
+    # Claude takes a session ID from Rio, so any run can be resumed; Codex reports its own.
+    agent_session = (
+        prior.resumable_session
+        if prior is not None
+        else (str(uuid.uuid4()) if agent == "claude" else None)
+    )
 
     snap_store: SnapshotStore | None = None
     snap_id: str | None = None
@@ -408,6 +454,7 @@ def run(
                 status="running",
                 snapshot_id=snap_id,
                 started_at=started_at,
+                agent_session_id=agent_session,
             ),
         )
 
@@ -491,7 +538,7 @@ def run(
     idle_s = load_idle_s()
 
     def _execute(span: TelemetrySpan) -> RunResult:
-        nonlocal code
+        nonlocal code, agent_session
         current_task = task
         iteration = 0
         final_status = "error"
@@ -510,6 +557,8 @@ def run(
                     extensions=list(ext_paths),
                     extension_flags=dict(flag_values),
                     direct_tools=direct_tools,
+                    agent_session=agent_session,
+                    resume=prior is not None and iteration == 0,
                 )
                 if append_system:
                     spec_run = replace(
@@ -565,6 +614,8 @@ def run(
                 if code == 0 and next_task:
                     current_task = next_task
                     iteration += 1
+                    if agent == "claude":
+                        agent_session = str(uuid.uuid4())
                     continue
                 break
             final_returncode = code
@@ -600,6 +651,7 @@ def run(
                         or ("".join(stdout_chunks) if fmt != "json" else ""),
                         stderr="".join(stderr_chunks),
                         usage=usage.to_dict(),
+                        agent_session_id=agent_session,
                     ),
                 )
 
