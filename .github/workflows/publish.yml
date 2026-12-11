@@ -81,9 +81,10 @@ jobs:
         with:
           skip-existing: true
 
+      # A failed attempt leaves its attestations in dist/; signing again refuses them.
       - name: Wait before retry
         if: steps.publish1.outcome == 'failure'
-        run: sleep 120
+        run: sleep 120 && rm -f dist/*.publish.attestation
 
       - name: Publish to PyPI (retry 1)
         id: publish2
@@ -95,7 +96,7 @@ jobs:
 
       - name: Wait before last retry
         if: steps.publish2.outcome == 'failure'
-        run: sleep 300
+        run: sleep 300 && rm -f dist/*.publish.attestation
 
       - name: Publish to PyPI (retry 2)
         if: steps.publish2.outcome == 'failure'
