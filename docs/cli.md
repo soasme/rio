@@ -1,7 +1,7 @@
 # Command-line interface
 
 ```text
-rio run [-a AGENT] [-m MODEL] [-t LEVEL] [--cwd PATH] [--snapshot] [--format compact|json] [--mcp-config PATH]... [-e EXT]... TASK...
+rio run [-a AGENT] [-r RUN] [-m MODEL] [-t LEVEL] [--cwd PATH] [--snapshot] [--format compact|json] [--mcp-config PATH]... [-e EXT]... TASK...
 rio mcp [--cwd PATH] [--out PATH] [--mcp-socket PATH] [--mcp-config PATH]... [-e EXT]...
 rio acp [-a AGENT] [-m MODEL] [-t LEVEL] [--mcp-config PATH]... [-e EXT]...
 rio ext {list,run} ...
@@ -24,6 +24,7 @@ arguments are joined.
 | Option | Description |
 | --- | --- |
 | `-a`, `--agent claude\|codex\|gemini\|agy` | Agent CLI; defaults to `claude`. It must be installed and logged in. |
+| `-r`, `--resume RUN` | Send TASK as the next message of an earlier run (run ID or unique prefix). The run keeps its run directory, agent, and working directory; `--model` and `--thinking` apply to this message. Works for `claude` and `codex` runs that are not running. |
 | `-m`, `--model MODEL` | Model name, passed to the agent CLI. |
 | `-t`, `--thinking low\|medium\|high\|xhigh\|max` | Reasoning effort level (`--effort` on `claude`/`agy`; `-c model_reasoning_effort=...` on `codex`). |
 | `--cwd PATH` | Project directory; defaults to the current directory. |

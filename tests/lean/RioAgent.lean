@@ -94,6 +94,25 @@ theorem watchdog_waits_for_limit (busy : Bool) (idle limit : Nat) (h : idle < li
     shouldStop busy idle limit = false := by
   simp [shouldStop]; omega
 
+/-- A new `rio mcp` in a reused run dir numbers calls after the highest file on disk,
+    so a resumed run or a later ACP turn never overwrites earlier output. -/
+def nextCall (existing : List Nat) : Nat := existing.foldr max 0 + 1
+
+theorem le_foldr_max : ∀ (xs : List Nat) (n : Nat), n ∈ xs → n ≤ xs.foldr max 0
+  | [], _, h => by cases h
+  | a :: t, n, h => by
+    rcases List.mem_cons.mp h with rfl | ht
+    · exact Nat.le_max_left _ _
+    · exact Nat.le_trans (le_foldr_max t n ht) (Nat.le_max_right _ _)
+
+theorem next_call_is_new (existing : List Nat) : nextCall existing ∉ existing := by
+  intro h
+  have := le_foldr_max existing _ h
+  simp only [nextCall] at this
+  omega
+
+theorem fresh_run_starts_at_one : nextCall [] = 1 := rfl
+
 /-- Session MCP servers cannot collide with already-configured server names. -/
 def mergeSessionServers (configured session : List String) : Option (List String) :=
   if session.any configured.contains then none else some (configured ++ session)
