@@ -205,6 +205,11 @@ def build_parser(
         metavar="RUN",
         help="Send TASK as the next message of an earlier run (ID or unique prefix).",
     )
+    run_parser.add_argument(
+        "--verify",
+        metavar="CMD",
+        help="Shell command that must pass before the run is done; failures go back to the agent.",
+    )
     run_parser.add_argument("-m", "--model", help="Model name, passed to the agent CLI.")
     run_parser.add_argument(
         "-t",
@@ -451,6 +456,7 @@ def _execute_agent_run(
     on_event: Callable[[dict[str, Any]], None] | None = None,
     run_id: str | None = None,
     resume: str | None = None,
+    verify: str | None = None,
 ) -> api.RunResult:
     return api.run(
         task,
@@ -469,6 +475,7 @@ def _execute_agent_run(
         on_event=on_event,
         run_id=run_id,
         resume=resume,
+        verify=verify,
         _launcher=_active_launcher(),
     )
 
@@ -517,6 +524,7 @@ def _run(args: argparse.Namespace) -> None:
                     flag_values=flag_values,
                     on_event=lambda ev: _emit_json(ev, stream=protocol_out),
                     resume=resume,
+                    verify=args.verify,
                 )
             except KeyboardInterrupt:
                 status.report("idle")
@@ -593,6 +601,7 @@ def _run(args: argparse.Namespace) -> None:
                 on_event=_handle_ui_event,
                 run_id=None if prior is not None else run_id,
                 resume=resume,
+                verify=args.verify,
             )
         except KeyboardInterrupt:
             wall_s = max(0.0, time.monotonic() - started_at)
@@ -712,6 +721,7 @@ def _run(args: argparse.Namespace) -> None:
             ext_paths=ext_paths,
             flag_values=flag_values,
             resume=resume,
+            verify=args.verify,
         )
     except KeyboardInterrupt:
         status.report("idle")

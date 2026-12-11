@@ -33,6 +33,7 @@ flowchart LR
 | `rio.vfs` | Plan 9-style [OAFS v1](oafs.md) virtual `/` filesystem (`/dev/`, `/env/`, `/cmd/`, `/net/`, `/mnt/`) and directory reads. |
 | `rio.meter` | Track context size, tokens, cost, and elapsed time from agent CLI events in `meter.json`; format the `[meter: ...]` line. |
 | `rio.watchdog` | Stop an agent CLI after `watchdog_idle_s` without stdout or tool-call progress; `rio mcp` marks running calls in `busy/`. |
+| `rio.verify` | Completion gate: run the `--verify` command after the agent exits 0 and send failures back to the same session, up to 3 times. |
 | `rio.mcp` | Serve `python` and `io.modelcontextprotocol/skills` over stdio MCP. |
 | `rio.mcp_client` | Connect external stdio and Streamable HTTP MCP servers behind `/mnt/mcp/` and `/mnt/skills/`; poll `io.modelcontextprotocol/tasks` results. |
 | `rio.mcp_oauth` | MCP OAuth Client Credentials (`client_secret_basic`, `client_secret_post`, `private_key_jwt`). |
