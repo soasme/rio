@@ -9,11 +9,11 @@ from typing import Any
 import pytest
 
 import rio
-import rio_agents
+import rio_subagents
 from rio.api import RunResult
 from rio.extensions import ExtensionContext, ExtensionRuntime
 from rio.mcp import Server
-from rio_agents import MAX_DEPTH, MAX_RUNNING, Pool, depth_of, final_text, lineage_dir
+from rio_subagents import MAX_DEPTH, MAX_RUNNING, Pool, depth_of, final_text, lineage_dir
 
 
 @pytest.fixture(autouse=True)
@@ -75,7 +75,7 @@ def test_settings_then_run(tmp_path: Path) -> None:
     fake = FakeRun()
     pool = Pool(fake)
     n = str(pool.clone())
-    assert pool.status(n).startswith(f"agents/{n} Open claude - - 0.0 -")
+    assert pool.status(n).startswith(f"subagents/{n} Open claude - - 0.0 -")
     with pytest.raises(ValueError, match="Unknown agent"):
         pool.ctl(n, "agent gpt", _ctx(tmp_path))
     with pytest.raises(ValueError, match="Unknown thinking"):
@@ -84,7 +84,7 @@ def test_settings_then_run(tmp_path: Path) -> None:
         pool.ctl(n, "go now", _ctx(tmp_path))
     with pytest.raises(ValueError, match="needs a task"):
         pool.ctl(n, "run", _ctx(tmp_path))
-    with pytest.raises(PermissionError, match="result comes when it ends"):
+    with pytest.raises(PermissionError, match="has not ended"):
         pool.result(n)
 
     pool.ctl(
@@ -98,7 +98,7 @@ def test_settings_then_run(tmp_path: Path) -> None:
     assert (call["agent"], call["model"], call["thinking"]) == ("codex", "o4", "low")
     assert call["verify"] == "make test" and call["output_format"] == "json"
     assert call["cwd"] == tmp_path and call["run_id"] in status
-    with pytest.raises(PermissionError, match="cannot change"):
+    with pytest.raises(PermissionError, match="settings cannot change"):
         pool.ctl(n, "model other", _ctx(tmp_path))
     with pytest.raises(PermissionError, match="already run"):
         pool.ctl(n, "run again", _ctx(tmp_path))
@@ -119,6 +119,10 @@ def test_kill_and_close(tmp_path: Path) -> None:
     pool.ctl(b, "run two", _ctx(tmp_path))
     pool.ctl(a, "kill", _ctx(tmp_path))
     assert _wait_state(pool, a, "Killed").endswith(" 130\n")
+    with pytest.raises(PermissionError, match="has ended"):
+        pool.ctl(a, "kill", _ctx(tmp_path))
+    with pytest.raises(PermissionError, match="is not running"):
+        pool.ctl(a, "steer late", _ctx(tmp_path))
     pool.close()
     assert " Killed " in pool.status(b)
 
@@ -167,7 +171,7 @@ def test_codemode_starts_agents_and_hears_them_end(
     fake = FakeRun(reply="Pagination added.\nAll 12 tests pass.")
     monkeypatch.setattr(rio, "run", fake)
     rt = ExtensionRuntime()
-    rt.load_setup("rio_agents", rio_agents.setup)
+    rt.load_setup("rio_subagents", rio_subagents.setup)
     server = Server(tmp_path, tmp_path / "out", extensions=rt)
 
     def call(code: str) -> str:
@@ -184,31 +188,31 @@ def test_codemode_starts_agents_and_hears_them_end(
 
     try:
         text = call(
-            'with open("/mnt/agents/clone", "r+") as f:\n'
+            'with open("/mnt/subagents/clone", "r+") as f:\n'
             '    f.write("model haiku\\nrun add pagination")\n'
             "    n = f.read().strip()\n"
             'print("started", n)\n'
-            'print(open("/mnt/agents/").read())\n'
-            'print(open(f"/mnt/agents/{n}/status").read())\n'
+            'print(open("/mnt/subagents/").read())\n'
+            'print(open(f"/mnt/subagents/{n}/status").read())\n'
         )
-        assert "started 0" in text and "0/" in text and "agents/0 Running claude haiku" in text
+        assert "started 0" in text and "0/" in text and "subagents/0 Running claude haiku" in text
         assert fake.calls[0]["task"] == "add pagination"
         fake.release.set()
         deadline = time.monotonic() + 10
-        while "from agents/0]" not in text and time.monotonic() < deadline:
+        while "from subagents/0]" not in text and time.monotonic() < deadline:
             time.sleep(0.05)
             text += call("print(1)")
-        assert "[system/steer/normal from agents/0]: done, exit 0 after" in text
+        assert "[system/steer/normal from subagents/0]: done, exit 0 after" in text
         assert "Pagination added. All 12 tests pass." in text
         failed = call(
-            'with open("/mnt/agents/clone", "r+") as f:\n'
+            'with open("/mnt/subagents/clone", "r+") as f:\n'
             '    f.write("agent nope\\nrun x")\n'
-            'print(open("/mnt/agents/").read())'
+            'print(open("/mnt/subagents/").read())'
         )
         assert "Unknown agent" in failed
-        assert call('print(open("/mnt/agents/").read())').startswith("clone\n0/\n[exit")
+        assert call('print(open("/mnt/subagents/").read())').startswith("clone\n0/\n[exit")
         assert "Pagination added.\nAll 12 tests pass." in call(
-            'print(open("/mnt/agents/0/result").read())'
+            'print(open("/mnt/subagents/0/result").read())'
         )
     finally:
         server.close()

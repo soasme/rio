@@ -205,15 +205,15 @@ theorem inject_plain_http_unchanged (scope : List String) (host : String)
     injectFor scope false host rewrite head = head := by
   simp [injectFor]
 
-/-- `rio-agents` `Pool._start`: a subagent starts only below the running limit and the
+/-- `rio-subagents` `Pool._start`: a subagent starts only below the running limit and the
     nesting limit. -/
-def agentMayStart (running limit parentDepth maxDepth : Nat) : Bool :=
+def subagentMayStart (running limit parentDepth maxDepth : Nat) : Bool :=
   running < limit && parentDepth + 1 ≤ maxDepth
 
-theorem agent_start_keeps_bounds (running limit parentDepth maxDepth : Nat)
-    (h : agentMayStart running limit parentDepth maxDepth = true) :
+theorem subagent_start_keeps_bounds (running limit parentDepth maxDepth : Nat)
+    (h : subagentMayStart running limit parentDepth maxDepth = true) :
     running + 1 ≤ limit ∧ parentDepth + 1 ≤ maxDepth := by
-  simp [agentMayStart] at h
+  simp [subagentMayStart] at h
   omega
 
 /-- `rio-memory` note names: lowercase letters, digits, `-` and `.` only (`NAME_RE`),
