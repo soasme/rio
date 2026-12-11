@@ -111,13 +111,13 @@ def test_events_reach_the_model_on_the_next_call(tmp_path: Path) -> None:
         return r["result"]["content"][0]["text"]
 
     try:
-        call(
+        # An event can ride on any later result, including this call's own.
+        text = call(
             'with open("/cmd/clone", "r+") as f:\n'
             '    f.write("notify\\nexec echo built")\n'
             "    print(f.read())\n"
         )
         deadline = time.monotonic() + 10
-        text = ""
         while "exit 0 after" not in text and time.monotonic() < deadline:
             time.sleep(0.1)
             text += call("print(1)")
