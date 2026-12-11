@@ -12,6 +12,7 @@ license-files = ["LICENSE"]
 dependencies = [
     "cryptography>=44",
     "small-python>=0.11.0",
+    "temporal-typing>=0.8.1",
 ]
 
 [project.scripts]

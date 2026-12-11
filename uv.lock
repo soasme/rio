@@ -408,6 +408,7 @@ source = { editable = "." }
 dependencies = [
     { name = "cryptography" },
     { name = "small-python" },
+    { name = "temporal-typing" },
 ]
 
 [package.dev-dependencies]
@@ -432,6 +433,7 @@ dev = [
 requires-dist = [
     { name = "cryptography", specifier = ">=44" },
     { name = "small-python", specifier = ">=0.11.0" },
+    { name = "temporal-typing", specifier = ">=0.8.1" },
 ]
 
 [package.metadata.requires-dev]
