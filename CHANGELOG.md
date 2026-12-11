@@ -1,3 +1,11 @@
+# 0.18.0
+
+* feat(cmd): stream /cmd jobs into the inbox with ctl notify ([#239](https://github.com/soasme/rio/pull/239))
+* feat(run): add --verify completion gate ([#238](https://github.com/soasme/rio/pull/238))
+* feat(run): resume an earlier run with rio run --resume ([#237](https://github.com/soasme/rio/pull/237))
+* feat(watchdog): stop an agent CLI that makes no progress ([#236](https://github.com/soasme/rio/pull/236))
+* feat(meter): show context, tokens, cost, and elapsed time after each python call ([#235](https://github.com/soasme/rio/pull/235))
+
 # 0.17.1
 
 * feat(cli): pin live top status bar and add rio session history inspector ([#234](https://github.com/soasme/rio/pull/234))
