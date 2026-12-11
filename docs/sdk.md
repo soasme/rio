@@ -46,6 +46,12 @@ first = rio.run("Add a parser for config files.", cwd=".")
 rio.run("Now add tests for it.", resume=first.run_id)
 ```
 
+Pass `verify=` a shell command that must pass before the run counts as done. Failed output goes back to the agent, up to three times:
+
+```python
+rio.run("Fix the failing parser tests.", verify="uv run pytest -q tests/test_parser.py")
+```
+
 ## Minimal Codemode Execution
 
 ```python

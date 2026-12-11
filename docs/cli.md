@@ -1,7 +1,7 @@
 # Command-line interface
 
 ```text
-rio run [-a AGENT] [-r RUN] [-m MODEL] [-t LEVEL] [--cwd PATH] [--snapshot] [--format compact|json] [--mcp-config PATH]... [-e EXT]... TASK...
+rio run [-a AGENT] [-r RUN] [--verify CMD] [-m MODEL] [-t LEVEL] [--cwd PATH] [--snapshot] [--format compact|json] [--mcp-config PATH]... [-e EXT]... TASK...
 rio mcp [--cwd PATH] [--out PATH] [--mcp-socket PATH] [--mcp-config PATH]... [-e EXT]...
 rio acp [-a AGENT] [-m MODEL] [-t LEVEL] [--mcp-config PATH]... [-e EXT]...
 rio ext {list,run} ...
@@ -25,6 +25,7 @@ arguments are joined.
 | --- | --- |
 | `-a`, `--agent claude\|codex\|gemini\|agy` | Agent CLI; defaults to `claude`. It must be installed and logged in. |
 | `-r`, `--resume RUN` | Send TASK as the next message of an earlier run (run ID or unique prefix). The run keeps its run directory, agent, and working directory; `--model` and `--thinking` apply to this message. Works for `claude` and `codex` runs that are not running. |
+| `--verify CMD` | Completion gate. After the agent CLI exits 0, Rio runs `CMD` with `/bin/sh` in the project (30-minute limit; full output in `out/verify-N.txt`). If it fails, Rio sends the exit code and the last 4,000 characters of output back as the next message of the same session (`claude`, or `codex` with a reported thread; other agents get the task again with the failure), up to 3 times. A check still failing after that ends the run with exit code 1. With `--format json`, each check emits `{"type":"rio.verify","command":...,"returncode":N,"fix":N}`. |
 | `-m`, `--model MODEL` | Model name, passed to the agent CLI. |
 | `-t`, `--thinking low\|medium\|high\|xhigh\|max` | Reasoning effort level (`--effort` on `claude`/`agy`; `-c model_reasoning_effort=...` on `codex`). |
 | `--cwd PATH` | Project directory; defaults to the current directory. |
@@ -53,7 +54,7 @@ status bar placeholders: `{session}`, `{run_id}`, `{run_dir}`, `{session_id}`,
 to force the status bar/progress block or custom UI on or off. When stderr is not a
 terminal (or `RIO_PROGRESS=0`) and no custom UI extension is active, the agent CLI
 writes directly and Rio prints `Run: DIR` on stderr. Rio exits with the CLI's exit
-code; 1 if `--cwd` does not exist or the CLI cannot be launched, 124 when the
+code; 1 if `--cwd` does not exist, the CLI cannot be launched, or the `--verify` command still fails, 124 when the
 [watchdog](settings.md#watchdog-configjson) stops a CLI that made no progress, 130 on interrupt.
 
 `rio run` reports its status to the terminal with

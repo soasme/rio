@@ -228,6 +228,20 @@ theorem missing_cli_exits_one : exitCode .missing = 1 := rfl
 theorem interrupt_exits_130 : exitCode .interrupted = 130 := rfl
 theorem interrupt_is_not_failure : reports .interrupted ≠ reports .missing := by decide
 
+/-- With `--verify`, a run that exited 0 ends 0 only if the last check passed;
+    a check still failing after every fix ends 1. -/
+def verifiedExit (agentCode : Nat) (lastCheckPassed : Bool) : Nat :=
+  if agentCode ≠ 0 then agentCode else if lastCheckPassed then 0 else 1
+
+theorem failing_check_is_not_success (code : Nat) : verifiedExit code false ≠ 0 := by
+  unfold verifiedExit; split <;> simp_all
+
+theorem passing_check_keeps_success : verifiedExit 0 true = 0 := rfl
+
+theorem agent_failure_is_kept (code : Nat) (h : code ≠ 0) (ok : Bool) :
+    verifiedExit code ok = code := by
+  simp [verifiedExit, h]
+
 /-- Release preparation verifies everything before it publishes. -/
 def releaseChecks (publish : Bool) : List String :=
   ["lock", "ruff", "format", "ty", "pytest", "tanny", "lean"] ++

@@ -74,6 +74,7 @@ from rio.snapshots import load_snapshots_enabled as _load_snapshots_enabled
 from rio.telemetry import TelemetryContext, TelemetrySpan, run_in_span, safe_span_attrs
 from rio.tools import DEFAULT_TIMEOUT_S, MAX_TIMEOUT_S, CodeResult, timeout_ok
 from rio.tools import exec_code as _exec_code_raw
+from rio.verify import MAX_FIXES, feedback, run_verify
 from rio.vfs import RioVfs
 from rio.watchdog import STALL_EXIT_CODE, load_idle_s, watch
 
@@ -371,6 +372,7 @@ def run(
     on_event: Callable[[dict[str, Any]], None] | None = None,
     run_id: str | None = None,
     resume: str | None = None,
+    verify: str | None = None,
     runs_root: Path | None = None,
     cancel: threading.Event | None = None,
     telemetry: TelemetryContext | None = None,
@@ -383,6 +385,8 @@ def run(
     ``capture_output=False`` to inherit stdio or stream via ``on_stdout`` / ``on_event``.
     ``resume`` names an earlier run (ID or unique prefix): ``task`` becomes the next
     message of that run's agent CLI session, in the same run dir, agent, and cwd.
+    ``verify`` is a shell command that must pass before the run counts as done; on
+    failure its output goes back to the agent, up to ``MAX_FIXES`` times.
     """
     if not isinstance(task, str) or not task.strip():
         raise ValueError("task must be a nonempty string.")
@@ -537,10 +541,20 @@ def run(
     streams_stdout = capture_output or on_stdout is not None or effective_on_event is not None
     idle_s = load_idle_s()
 
+    def _emit_rio_event(event: dict[str, Any]) -> None:
+        if fmt != "json":
+            return
+        if capture_output:
+            all_events.append(event)
+        if effective_on_event is not None:
+            effective_on_event(event)
+
     def _execute(span: TelemetrySpan) -> RunResult:
         nonlocal code, agent_session
         current_task = task
         iteration = 0
+        resuming = prior is not None
+        fixes = 0
         final_status = "error"
         final_returncode: int | None = None
         try:
@@ -558,7 +572,7 @@ def run(
                     extension_flags=dict(flag_values),
                     direct_tools=direct_tools,
                     agent_session=agent_session,
-                    resume=prior is not None and iteration == 0,
+                    resume=resuming,
                 )
                 if append_system:
                     spec_run = replace(
@@ -611,12 +625,40 @@ def run(
                     if runtime is not None and ext_ctx is not None
                     else None
                 )
+                resuming = False
                 if code == 0 and next_task:
                     current_task = next_task
                     iteration += 1
                     if agent == "claude":
                         agent_session = str(uuid.uuid4())
                     continue
+                if code == 0 and verify and not (cancel and cancel.is_set()):
+                    checked = run_verify(
+                        verify, resolved_cwd, home / "out" / f"verify-{fixes + 1}.txt"
+                    )
+                    _emit_rio_event(
+                        {
+                            "type": "rio.verify",
+                            "command": verify,
+                            "returncode": checked.returncode,
+                            "fix": fixes,
+                        }
+                    )
+                    if not checked.ok and fixes < MAX_FIXES:
+                        fixes += 1
+                        message = feedback(verify, checked, fixes)
+                        if agent in RESUMABLE_AGENTS and usage.session_id and not agent_session:
+                            agent_session = usage.session_id
+                        resuming = agent in RESUMABLE_AGENTS and agent_session is not None
+                        current_task = message if resuming else f"{task}\n\n{message}"
+                        iteration += 1
+                        continue
+                    if not checked.ok:
+                        code = 1
+                        stderr_chunks.append(
+                            f"rio: verify command failed after {MAX_FIXES} fixes "
+                            f"(exit {checked.returncode}): {verify}\n"
+                        )
                 break
             final_returncode = code
             final_status = "done" if code == 0 else "error"
