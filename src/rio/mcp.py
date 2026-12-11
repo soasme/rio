@@ -135,6 +135,7 @@ class Server:
             on_event=on_event,
             extensions=extensions,
             ext_ctx=self.ext_ctx,
+            notify=self._notify_cmd,
         )
         self.net_manager = NetManager()
         self.skills = SkillCatalog(cwd, roots=skills_dirs)
@@ -153,6 +154,9 @@ class Server:
                 SessionStartEvent(cwd=cwd.resolve(), run_id=self.inbox.run_id, out_dir=out),
                 self.ext_ctx,
             )
+
+    def _notify_cmd(self, sender: str, body: str, data: dict[str, Any]) -> None:
+        self.inbox.push(source="system", kind="notify", sender=sender, body=body, data=data)
 
     def _emit(self, event: dict[str, Any]) -> None:
         if self._on_event is not None:

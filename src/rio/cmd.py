@@ -7,6 +7,11 @@ workspace (``dir <path>`` first to change directory, ``kill`` to stop it).
 blocks until it exits and returns ``pid user sys real 'status'``, and
 ``status`` returns ``cmd/n opens state wdir arg0``. Output is kept under
 ``<out>/cmd-<n>.{out,err}``; commands are killed when the MCP server closes.
+
+Writing ``notify`` to ``ctl`` (Rio's addition) streams the command into the run's
+inbox: new output lines arrive as events about once a second, and a last event
+with ``"end": true`` in its data marks the exit, so the model can keep working
+and read results as they come.
 """
 
 from __future__ import annotations
@@ -34,6 +39,10 @@ MAX_CMD_TIMEOUT_S = MAX_TIMEOUT_S
 MAX_CMD_OUTPUT_BYTES = MAX_OUTPUT_BYTES
 CMD_FILES = ("ctl", "data", "stderr", "status", "wait")
 CmdState = Literal["Open", "Execute", "Done"]
+NOTIFY_INTERVAL_S = 1.0
+NOTIFY_MAX_LINES = 50
+NOTIFY_MAX_CHARS = 4000
+Notify = Callable[[str, str, dict[str, Any]], object]
 
 
 @dataclass
@@ -95,6 +104,41 @@ class _Job:
         self.done = threading.Event()
         self.thread: threading.Thread | None = None
         self.killed = False
+        self.notify = False
+        self.watcher: threading.Thread | None = None
+
+
+class _Tail:
+    """Read whole new lines from a growing output file."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self.offset = 0
+        self.partial = b""
+
+    def read(self, *, final: bool) -> list[str]:
+        try:
+            with self.path.open("rb") as f:
+                f.seek(self.offset)
+                chunk = f.read()
+        except OSError:
+            chunk = b""
+        self.offset += len(chunk)
+        data = self.partial + chunk
+        *complete, self.partial = data.split(b"\n")
+        if final and self.partial:
+            complete.append(self.partial)
+            self.partial = b""
+        return [line.decode("utf-8", errors="replace") for line in complete]
+
+
+def _batch(lines: list[str]) -> str:
+    shown = lines[:NOTIFY_MAX_LINES]
+    body = "\n".join(shown)
+    if len(body) > NOTIFY_MAX_CHARS:
+        body = body[: NOTIFY_MAX_CHARS - 3] + "..."
+    more = len(lines) - len(shown)
+    return f"{body}\n[{more} more lines in data]" if more else body
 
 
 def _summarize_title(command: str, limit: int = 60) -> str:
@@ -116,6 +160,7 @@ class CmdManager:
         on_event: Callable[[dict[str, Any]], None] | None = None,
         extensions: ExtensionRuntime | None = None,
         ext_ctx: ExtensionContext | None = None,
+        notify: Notify | None = None,
     ) -> None:
         self.cwd = cwd.resolve()
         self.out_dir = out_dir.resolve()
@@ -123,6 +168,7 @@ class CmdManager:
         self.extensions = extensions
         self.ext_ctx = ext_ctx
         self._on_event = on_event
+        self._notify = notify
         self._instance_id = uuid.uuid4().hex[:8]
         self._lock = threading.Lock()
         self._jobs: dict[str, _Job] = {}
@@ -166,7 +212,7 @@ class CmdManager:
         return n
 
     def ctl(self, n: str, message: str) -> None:
-        """Apply ``ctl`` messages, one per line: ``dir <path>``, ``exec <command>``, ``kill``."""
+        """Apply ``ctl`` messages, one per line: ``dir``, ``exec``, ``kill``, ``notify``."""
         job = self._get(n)
         for line in message.splitlines():
             verb, _, arg = line.strip().partition(" ")
@@ -175,6 +221,8 @@ class CmdManager:
                 continue
             if verb == "kill":
                 self._kill(job)
+            elif verb == "notify":
+                self._start_notify(job)
             elif verb in ("dir", "exec") and job.info.state != "Open":
                 raise PermissionError(f"/cmd/{n}: {verb} after exec")
             elif verb == "dir":
@@ -206,7 +254,9 @@ class CmdManager:
                     raise ValueError("exec needs a command")
                 self._exec(job, arg)
             else:
-                raise ValueError(f"Unknown ctl message {verb!r}; expected dir, exec, or kill")
+                raise ValueError(
+                    f"Unknown ctl message {verb!r}; expected dir, exec, kill, or notify"
+                )
 
     def _exec(self, job: _Job, command: str) -> None:
         timeout_s = MAX_CMD_TIMEOUT_S
@@ -272,6 +322,8 @@ class CmdManager:
                 handle = _SubprocessHandle(proc)
             job.handle = handle
             info.command, info.pid, info.state = command, handle.pid, "Execute"
+        if job.notify:
+            self._watch(job)
 
         tool_call_id = f"rio-cmd-{self._instance_id}-{info.n}"
         self._emit(
@@ -349,6 +401,50 @@ class CmdManager:
         job.thread = threading.Thread(target=_monitor, name=f"rio-cmd-{info.n}", daemon=True)
         job.thread.start()
 
+    def _start_notify(self, job: _Job) -> None:
+        if self._notify is None:
+            raise OSError(f"/cmd/{job.info.n}: notify needs a run inbox")
+        with self._lock:
+            if job.info.state == "Done":
+                raise PermissionError(f"/cmd/{job.info.n}: notify after exit")
+            if job.notify:
+                return
+            job.notify = True
+            running = job.info.state == "Execute"
+        if running:
+            self._watch(job)
+
+    def _watch(self, job: _Job) -> None:
+        job.watcher = threading.Thread(
+            target=self._stream, args=(job,), name=f"rio-cmd-notify-{job.info.n}", daemon=True
+        )
+        job.watcher.start()
+
+    def _stream(self, job: _Job) -> None:
+        """Push new output lines about once a second, then one ``end`` event."""
+        assert self._notify is not None
+        n = job.info.n
+        sender = f"cmd/{n}"
+        tails = {"stdout": _Tail(job.info.out_path), "stderr": _Tail(job.info.err_path)}
+        while True:
+            finished = job.done.wait(NOTIFY_INTERVAL_S)
+            for stream, tail in tails.items():
+                lines = tail.read(final=finished)
+                if lines:
+                    with suppress(Exception):
+                        self._notify(sender, _batch(lines), {"cmd": n, "stream": stream})
+            if finished:
+                break
+        final = self.info(n)
+        status = final.exit_status or "exit 0"
+        body = f"{status} after {final.real_ms / 1000:.1f}s: {_summarize_title(final.command)}"
+        with suppress(Exception):
+            self._notify(
+                sender,
+                body,
+                {"cmd": n, "end": True, "status": status, "returncode": final.returncode},
+            )
+
     def _kill(self, job: _Job) -> None:
         with self._lock:
             if job.handle is None or job.info.state == "Done":
@@ -393,3 +489,5 @@ class CmdManager:
         for job in jobs:
             if job.thread is not None:
                 job.thread.join(timeout=5)
+            if job.watcher is not None:
+                job.watcher.join(timeout=5)
