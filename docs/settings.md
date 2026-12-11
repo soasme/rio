@@ -98,13 +98,14 @@ Snapshots live under `~/.local/state/rio/snapshots/<workspace-hash>/repo.git`, r
 
 ## Extensions (`~/.config/rio/config.json` & `~/.config/rio/extensions/`)
 
-Place Python extensions in `~/.config/rio/extensions/<name>.py` or `~/.config/rio/extensions/<pkg>/__init__.py`, or list explicit paths in `~/.config/rio/config.json`:
+Place Python extensions in `~/.config/rio/extensions/<name>.py` or `~/.config/rio/extensions/<pkg>/__init__.py`, or list explicit paths or installed module names in `~/.config/rio/config.json`:
 
 ```json
 {
   "extensions": [
     "~/my-workflows/plan_mode.py",
-    "~/my-workflows/pr_review"
+    "~/my-workflows/pr_review",
+    "rio_sandbox"
   ]
 }
 ```

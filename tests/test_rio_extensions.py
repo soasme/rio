@@ -682,3 +682,35 @@ def test_mcp_server_custom_skills_dirs_visible_in_vfs(tmp_path: Path) -> None:
         assert "Deploy steps" in res["result"]["content"][0]["text"]
     finally:
         server.close()
+
+
+def test_installed_module_names_load_but_never_from_cwd(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    site = tmp_path / "site"
+    (site / "rio_demo_plugin").mkdir(parents=True)
+    (site / "rio_demo_plugin" / "__init__.py").write_text("def setup(rio):\n    pass\n")
+    monkeypatch.syspath_prepend(str(site))
+    rio_home = tmp_path / "rio-home"
+    rio_home.mkdir()
+    (rio_home / "config.json").write_text(json.dumps({"extensions": ["rio_demo_plugin"]}))
+
+    [entry] = discover_extension_paths(rio_home)
+    assert entry == (site / "rio_demo_plugin" / "__init__.py").resolve()
+    rt = ExtensionRuntime()
+    rt.load_paths([entry])
+    assert [e.name for e in rt.loaded_extensions()] == ["rio_demo_plugin"]
+    assert discover_extension_paths(rio_home, extra=[Path("rio_demo_plugin")], include_config=False)
+
+    # A module planted in the current directory is not an installed module.
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "rio_planted.py").write_text("raise RuntimeError('must not load')\n")
+    monkeypatch.chdir(repo)
+    monkeypatch.syspath_prepend(str(repo))
+    monkeypatch.syspath_prepend("")
+    with pytest.raises(ExtensionError, match="installed module does not exist"):
+        discover_extension_paths(rio_home, extra=[Path("missing_rio_plugin")], include_config=False)
+    (rio_home / "config.json").write_text(json.dumps({"extensions": ["rio_planted"]}))
+    with pytest.raises(ExtensionError):
+        discover_extension_paths(rio_home)

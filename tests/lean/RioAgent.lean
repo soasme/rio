@@ -126,6 +126,14 @@ theorem notify_batch_is_bounded (burst : Nat) : shownLines burst ≤ 50 := Nat.m
 theorem small_batch_is_whole (burst : Nat) (h : burst ≤ 50) : shownLines burst = burst :=
   Nat.min_eq_left h
 
+/-- An extension named by module is searched on `sys.path` without the current directory. -/
+def moduleSearchPath (sysPath : List String) (cwd : String) : List String :=
+  sysPath.filter (· ≠ cwd)
+
+theorem cwd_is_never_searched (sysPath : List String) (cwd : String) :
+    cwd ∉ moduleSearchPath sysPath cwd := by
+  simp [moduleSearchPath]
+
 /-- Session MCP servers cannot collide with already-configured server names. -/
 def mergeSessionServers (configured session : List String) : Option (List String) :=
   if session.any configured.contains then none else some (configured ++ session)

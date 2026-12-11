@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextvars
 import copy
 import hashlib
+import importlib.machinery
 import importlib.util
 import logging
 import sys
@@ -99,8 +100,25 @@ _ResultT = TypeVar("_ResultT", bound=_FromDict)
 _GuardResultT = TypeVar("_GuardResultT", bound=_GuardResult)
 
 
-def _resolve_ext_entry(path: Path) -> Path:
+def _installed_module(name: str) -> Path | None:
+    """Find an installed top-level module ``name``; never from the current directory."""
+    if not name.isidentifier():
+        return None
+    cwd = Path.cwd().resolve()
+    search = [p for p in sys.path if p and Path(p).resolve() != cwd]
+    spec = importlib.machinery.PathFinder.find_spec(name, search)
+    if spec is None or spec.origin is None or not spec.origin.endswith(".py"):
+        return None
+    return Path(spec.origin)
+
+
+def _resolve_ext_entry(path: Path, module: str | None = None) -> Path:
+    """Resolve an extension file, package directory, or installed module name."""
     resolved = path.expanduser().resolve()
+    if not resolved.exists():
+        installed = _installed_module(module if module is not None else str(path))
+        if installed is not None:
+            return installed
     if resolved.is_dir():
         init_file = resolved / "__init__.py"
         if init_file.is_file():
@@ -108,7 +126,7 @@ def _resolve_ext_entry(path: Path) -> Path:
         raise ExtensionError(f"Extension directory missing __init__.py: {resolved}")
     if resolved.is_file():
         return resolved
-    raise ExtensionError(f"Extension path does not exist: {resolved}")
+    raise ExtensionError(f"Extension path or installed module does not exist: {resolved}")
 
 
 def discover_extension_paths(
@@ -147,7 +165,7 @@ def discover_extension_paths(
                     candidate = Path(item.strip()).expanduser()
                     if not candidate.is_absolute():
                         candidate = rio_home / candidate
-                    _add(_resolve_ext_entry(candidate))
+                    _add(_resolve_ext_entry(candidate, module=item.strip()))
 
     for explicit in extra:
         _add(_resolve_ext_entry(explicit))
