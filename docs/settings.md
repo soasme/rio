@@ -90,6 +90,12 @@ Set `"snapshots": true` in `~/.config/rio/config.json` (or pass `--snapshot` to 
 
 Snapshots live under `~/.local/state/rio/snapshots/<workspace-hash>/repo.git`, run git with `core.fsmonitor=false`, `core.hooksPath=/dev/null`, and isolated config (`GIT_CONFIG_NOSYSTEM=1`, `GIT_CONFIG_GLOBAL=/dev/null`), skip files ignored by the workspace's `.gitignore` files, `.venv/`, `venv/`, `node_modules/`, `__pycache__/`, `.mypy_cache/`, `.pytest_cache/`, `.ruff_cache/`, `.tox/`, `.git/`, nested git repositories, symlinks, and files larger than 1 MiB, keep the newest 50 snapshots per workspace, and refuse to overwrite post-run local edits during `rio snapshot restore` unless `--force` is passed.
 
+## Watchdog (`config.json`)
+
+`rio run` and `rio acp` stop an agent CLI that makes no progress, so a run never hangs until restarted. Progress is a line on the CLI's stdout or a `python` or direct extension tool call. A running call holds the clock, so a call may use the whole `timeout_s` the model chose. After `watchdog_idle_s` seconds without progress (default `1800`), Rio stops the CLI's process group. `rio run` then exits with code `124` and a message on stderr, and `rio acp` ends the turn with an error. Set `"watchdog_idle_s": 0` to turn it off.
+
+`rio mcp` keeps one file in `<run_dir>/busy/` while each call runs. A standalone `rio mcp` writes none. When stdout is not captured (`rio run` writing straight to a terminal), only tool calls count as progress.
+
 ## Extensions (`~/.config/rio/config.json` & `~/.config/rio/extensions/`)
 
 Place Python extensions in `~/.config/rio/extensions/<name>.py` or `~/.config/rio/extensions/<pkg>/__init__.py`, or list explicit paths in `~/.config/rio/config.json`:
@@ -152,7 +158,7 @@ mv ~/.rio/* ~/.config/rio/ && rmdir ~/.rio
 | Path | Mode | Purpose |
 | --- | --- | --- |
 | `~/.config/rio/mcp.json` | user | Global external MCP server definitions (`${VAR}` expanded). |
-| `~/.config/rio/config.json` | user | `env_policy`, `hooks`, `snapshots`, and `extensions` configuration. |
+| `~/.config/rio/config.json` | user | `env_policy`, `hooks`, `snapshots`, `watchdog_idle_s`, and `extensions` configuration. |
 | `~/.config/rio/extensions/` | user | Auto-discovered Python extensions (`*.py` excluding `_*.py`, `<pkg>/__init__.py`). |
 | `~/.local/state/rio/runs/<run_id>/out/` | user | Numbered full codemode outputs (`0001.txt`, ...) and `/cmd` outputs (`cmd-0001.txt`, ...). |
 | `~/.local/state/rio/runs/<run_id>/inbox/` | `0700` dirs, `0600` files | Maildir steering and event inbox (Rio Event Protocol v1). |

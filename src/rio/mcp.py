@@ -39,6 +39,7 @@ from rio.meter import format_meter, read_meter
 from rio.net import NetManager
 from rio.version import current_version
 from rio.vfs import RioVfs
+from rio.watchdog import mark_busy
 
 PROTOCOL_VERSION = "2025-06-18"
 SUPPORTED_PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
@@ -199,7 +200,8 @@ class Server:
             extra_tools = self.extensions.direct_mcp_tools() if self.extensions is not None else []
             result = {"tools": [tools.PYTHON, *extra_tools]}
         elif method == "tools/call":
-            result = self._run_tool(params.get("name"), params.get("arguments") or {}, cancel)
+            with mark_busy(self.run_dir):
+                result = self._run_tool(params.get("name"), params.get("arguments") or {}, cancel)
         elif method == "skills/list":
             cursor = params.get("cursor")
             result = self.skills.list_skills(cursor=cursor if isinstance(cursor, str) else None)

@@ -52,7 +52,8 @@ status bar placeholders: `{session}`, `{run_id}`, `{run_dir}`, `{session_id}`,
 to force the status bar/progress block or custom UI on or off. When stderr is not a
 terminal (or `RIO_PROGRESS=0`) and no custom UI extension is active, the agent CLI
 writes directly and Rio prints `Run: DIR` on stderr. Rio exits with the CLI's exit
-code; 1 if `--cwd` does not exist or the CLI cannot be launched, 130 on interrupt.
+code; 1 if `--cwd` does not exist or the CLI cannot be launched, 124 when the
+[watchdog](settings.md#watchdog-configjson) stops a CLI that made no progress, 130 on interrupt.
 
 `rio run` reports its status to the terminal with
 [OSC 7501](https://mitchellh.com/writing/program-status-osc7501) on stderr:
