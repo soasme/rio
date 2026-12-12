@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ACP v1 (Editors) — Rio</title>
+<meta name="description" content="Run Rio from Zed, JetBrains, or any ACP v1 client over stdio JSON-RPC 2.0.">
+<link rel="canonical" href="https://soasme.github.io/rio/protocols/acp/">
+<link rel="icon" type="image/svg+xml" href="../../assets/logo.svg">
+<link rel="apple-touch-icon" sizes="180x180" href="../../assets/apple-touch-icon.png">
+<link rel="manifest" href="../../manifest.webmanifest">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#141413" media="(prefers-color-scheme: dark)">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Rio">
+<meta property="og:title" content="ACP v1 (Editors) — Rio">
+<meta property="og:description" content="Run Rio from Zed, JetBrains, or any ACP v1 client over stdio JSON-RPC 2.0.">
+<meta property="og:url" content="https://soasme.github.io/rio/protocols/acp/">
+<meta property="og:image" content="https://soasme.github.io/rio/assets/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Rio: Run coding agent CLIs headless with Small Python codemode over MCP, MCP extensions, and ACP v1.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="ACP v1 (Editors) — Rio">
+<meta name="twitter:description" content="Run Rio from Zed, JetBrains, or any ACP v1 client over stdio JSON-RPC 2.0.">
+<meta name="twitter:image" content="https://soasme.github.io/rio/assets/og.png">
+<script type="application/ld+json">{"@context": "https://schema.org", "@graph": [{"@type": "TechArticle", "headline": "ACP v1 (Editors)", "description": "Run Rio from Zed, JetBrains, or any ACP v1 client over stdio JSON-RPC 2.0.", "url": "https://soasme.github.io/rio/protocols/acp/", "image": "https://soasme.github.io/rio/assets/og.png", "author": {"@type": "Person", "name": "Ju Lin"}, "publisher": {"@type": "Organization", "name": "Rio", "url": "https://soasme.github.io/rio/"}}, {"@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "Home", "item": "https://soasme.github.io/rio/"}, {"@type": "ListItem", "position": 2, "name": "Protocols"}, {"@type": "ListItem", "position": 3, "name": "ACP v1 (Editors)", "item": "https://soasme.github.io/rio/protocols/acp/"}]}]}</script>
+<script>(function(){try{var t=localStorage.getItem("docs-theme");if(t)document.documentElement.setAttribute("data-theme",t);}catch(_){}})();</script>
+<link rel="stylesheet" href="../../assets/docs.css">
+</head>
+<body data-root="../../">
+<header class="site-header">
+  <div class="header-inner">
+    <div class="header-left">
+      <button class="menu-toggle" id="menu-toggle" type="button" aria-label="Menu">&#9776;</button>
+      <a class="brand" href="../../index.html"><svg class="brand-mark" viewBox="0 0 24 24" width="18" height="18" fill="none" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2" stroke="currentColor" stroke-width="2"/><path d="M8 8.5L12 12L8 15.5M13 15.5H16.5" stroke="var(--accent)" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Rio</span><span class="version-tag">0.19.0</span></a>
+      <nav class="top-nav" aria-label="Primary navigation">
+        <a href="../../index.html">Get Started</a><a href="../../manual/cli/index.html">Guides</a><a href="../../protocols/oafs/index.html" class="active">Protocols</a><a href="../../verification/formal/index.html">Verification</a><span class="nav-sep" aria-hidden="true"></span><a class="eco-link" href="https://github.com/soasme/small-python">Small Python &nearr;</a><a class="eco-link" href="https://temporal-typing.julin.ai/">Temporal Typing &nearr;</a><a class="eco-link" href="https://tanny.julin.ai/">Tanny &nearr;</a>
+      </nav>
+    </div>
+    <div class="header-right">
+      <button class="search-trigger" id="search-trigger" type="button"><span>Search</span><kbd>&#8984;K</kbd></button>
+      <button class="icon-btn" id="theme-toggle" type="button" title="Toggle theme" aria-label="Toggle theme">&#9790;</button>
+      <a class="icon-btn" href="https://github.com/soasme/rio" target="_blank" rel="noopener" title="GitHub" aria-label="GitHub"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.57.1.78-.25.78-.55v-1.94c-3.2.7-3.87-1.54-3.87-1.54-.52-1.33-1.28-1.68-1.28-1.68-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.76 2.7 1.25 3.36.96.1-.75.4-1.25.73-1.54-2.55-.29-5.23-1.28-5.23-5.68 0-1.25.45-2.28 1.18-3.08-.12-.29-.51-1.46.11-3.04 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.78 0c2.2-1.49 3.17-1.18 3.17-1.18.62 1.58.23 2.75.11 3.04.74.8 1.18 1.83 1.18 3.08 0 4.41-2.69 5.38-5.25 5.67.41.36.78 1.06.78 2.14v3.17c0 .31.21.66.79.55A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/></svg></a>
+    </div>
+  </div>
+</header>
+
+<div class="sidebar-backdrop" id="sidebar-backdrop"></div>
+<div class="layout">
+  <nav class="sidebar" id="sidebar" aria-label="Documentation sidebar">
+    <div class="nav-group"><div class="nav-group-title">Get Started</div><ul class="nav-list"><li><a href="../../index.html">Rio</a></li><li><a href="../../get-started/why/index.html">Why Rio?</a></li><li><a href="../../get-started/quickstart/index.html">Quick Start</a></li></ul></div>
+<div class="nav-group"><div class="nav-group-title">Guides</div><ul class="nav-list"><li><a href="../../manual/cli/index.html">CLI Reference</a></li><li><a href="../../manual/settings/index.html">Settings</a></li><li><a href="../../manual/agents/index.html">Agent CLIs</a></li><li><a href="../../manual/skills/index.html">Skills</a></li><li><a href="../../manual/steering/index.html">Steering &amp; Event Inbox</a></li><li><a href="../../manual/sdk/index.html">Python SDK</a></li></ul></div>
+<div class="nav-group"><div class="nav-group-title">Protocols</div><ul class="nav-list"><li><a href="../../protocols/oafs/index.html">Open Agent File System (OAFS v1)</a></li><li><a href="../../protocols/codemode/index.html">Small Python Codemode</a></li><li><a href="../../protocols/extensions/index.html">Extensions API (v1)</a></li><li><a href="../../protocols/mcp/index.html">MCP &amp; Extensions</a></li><li><a href="../../protocols/acp/index.html" class="active">ACP v1 (Editors)</a></li></ul></div>
+<div class="nav-group"><div class="nav-group-title">Verification</div><ul class="nav-list"><li><a href="../../verification/architecture/index.html">Architecture</a></li><li><a href="../../verification/formal/index.html">Formal Verification</a></li><li><a href="../../verification/evals/index.html">Evaluations</a></li></ul></div>
+<div class="nav-group"><div class="nav-group-title">Reference</div><ul class="nav-list"><li><a href="../../changelog/index.html">Changelog</a></li></ul></div>
+<div class="nav-group"><div class="nav-group-title">Ecosystem</div><ul class="nav-list"><li><a href="../../index.html" class="active">Rio</a></li><li><a href="https://github.com/soasme/small-python">Small Python &nearr;</a></li><li><a href="https://temporal-typing.julin.ai/">Temporal Typing &nearr;</a></li><li><a href="https://tanny.julin.ai/">Tanny &nearr;</a></li></ul></div>
+  </nav>
+
+  <main class="content-col">
+    <article class="content-inner">
+      <div class="breadcrumbs">Protocols</div>
+      <h1>ACP v1 (Editors)</h1>
+      <p><code>rio acp</code> exposes Rio over the <a href="https://agentclientprotocol.com/">Agent Client Protocol v1</a> using newline-delimited JSON-RPC 2.0 on stdin and stdout. Editors spawn <code>rio acp</code> as a local child process; stdout is reserved strictly for protocol frames and diagnostics go to stderr.</p>
+<h2 id="editor-setup">Editor Setup<a class="anchor" href="#editor-setup" aria-label="Link to Editor Setup">#</a></h2>
+<p>First install Rio, make sure your chosen agent CLI is installed and logged in on the host, and find Rio's absolute path:</p>
+<div class="code-wrap"><div class="code-head"><span class="code-label">bash</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code>uv tool install rio
+command -v rio
+</code></pre></div>
+<h3 id="zed">Zed<a class="anchor" href="#zed" aria-label="Link to Zed">#</a></h3>
+<p>Add a custom external agent in Zed's settings (<code>Agent Settings -&gt; External Agents -&gt; Add Custom Agent</code>):</p>
+<div class="code-wrap"><div class="code-head"><span class="code-label">json</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code>{
+  <span class="tok-tt">&quot;agent_servers&quot;</span>: {
+    <span class="tok-tt">&quot;Rio&quot;</span>: {
+      <span class="tok-tt">&quot;type&quot;</span>: <span class="tok-str">&quot;custom&quot;</span>,
+      <span class="tok-tt">&quot;command&quot;</span>: <span class="tok-str">&quot;/absolute/path/to/rio&quot;</span>,
+      <span class="tok-tt">&quot;args&quot;</span>: [<span class="tok-str">&quot;acp&quot;</span>, <span class="tok-str">&quot;--agent&quot;</span>, <span class="tok-str">&quot;claude&quot;</span>],
+      <span class="tok-tt">&quot;env&quot;</span>: {}
+    }
+  }
+}
+</code></pre></div>
+<h3 id="jetbrains-ai-assistant">JetBrains AI Assistant<a class="anchor" href="#jetbrains-ai-assistant" aria-label="Link to JetBrains AI Assistant">#</a></h3>
+<p>Add Rio to <code>acp.json</code>:</p>
+<div class="code-wrap"><div class="code-head"><span class="code-label">json</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code>{
+  <span class="tok-tt">&quot;agent_servers&quot;</span>: {
+    <span class="tok-tt">&quot;Rio&quot;</span>: {
+      <span class="tok-tt">&quot;command&quot;</span>: <span class="tok-str">&quot;/absolute/path/to/rio&quot;</span>,
+      <span class="tok-tt">&quot;args&quot;</span>: [<span class="tok-str">&quot;acp&quot;</span>, <span class="tok-str">&quot;--agent&quot;</span>, <span class="tok-str">&quot;codex&quot;</span>],
+      <span class="tok-tt">&quot;env&quot;</span>: {}
+    }
+  }
+}
+</code></pre></div>
+<p>Pass <code>-m MODEL</code> in <code>args</code> to select a specific model for the underlying agent CLI.</p>
+<h2 id="protocol-methods">Protocol Methods<a class="anchor" href="#protocol-methods" aria-label="Link to Protocol Methods">#</a></h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Method</th>
+<th>Kind</th>
+<th>Behavior</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>initialize</code></td>
+<td>Request</td>
+<td>Negotiates <code>protocolVersion: 1</code>, returns <code>agentCapabilities</code> (<code>mcpCapabilities: {"http": true, "sse": false}</code>, <code>promptCapabilities: {"embeddedContext": true}</code>) and <code>agentInfo</code>. Duplicate <code>initialize</code> returns <code>-32600</code>.</td>
+</tr>
+<tr>
+<td><code>session/new</code></td>
+<td>Request</td>
+<td>Requires <code>initialize</code> first (<code>-32002</code> otherwise). Validates <code>cwd</code> (existing absolute directory), optional <code>mcpServers</code>, and optional initial <code>configOptions</code>. Creates <code>~/.local/state/rio/runs/&lt;sessionId&gt;/</code> and returns <code>{"sessionId": "...", "configOptions": [...], "modes": {...}}</code>.</td>
+</tr>
+<tr>
+<td><code>session/set_config_option</code></td>
+<td>Request</td>
+<td>Updates <code>agent</code>, <code>model</code>, <code>thought_level</code>, <code>snapshots</code>, or <code>ext:&lt;flag&gt;</code> on an open session (<code>-32602</code> on invalid <code>configId</code> or unsupported value), emits <code>config_option_update</code> (and <code>current_mode_update</code> when switching <code>agent</code>), and returns <code>{"configOptions": [...]}</code>.</td>
+</tr>
+<tr>
+<td><code>session/set_mode</code></td>
+<td>Request</td>
+<td>Switches the active agent CLI (<code>claude</code>, <code>codex</code>, <code>gemini</code>, <code>agy</code>), cascades incompatible model/thinking values to <code>default</code>, and emits <code>current_mode_update</code> + <code>config_option_update</code>.</td>
+</tr>
+<tr>
+<td><code>session/prompt</code></td>
+<td>Request</td>
+<td>Validates <code>sessionId</code> and content blocks (<code>text</code>, <code>resource_link</code>, text <code>resource</code>). Rejects concurrent prompts on the same session (<code>-32000</code>). Runs the agent CLI with <code>rio mcp</code>, streams <code>session/update</code> notifications (<code>tool_call</code>, <code>tool_call_update</code>, and <code>agent_message_chunk</code>), and returns <code>{"stopReason": "end_turn"}</code> or <code>{"stopReason": "cancelled"}</code>.</td>
+</tr>
+<tr>
+<td><code>session/cancel</code></td>
+<td>Notification</td>
+<td>Cancels the active prompt: sends <code>SIGTERM</code> to its subprocess group so <code>rio mcp</code> can stop <code>/cmd/</code> jobs, sockets, and external MCP servers, then <code>SIGKILL</code> after 5 seconds.</td>
+</tr>
+<tr>
+<td><code>session/close</code></td>
+<td>Request</td>
+<td>Cancels any running prompt and releases the session (broker socket, threads). Idempotent: unknown sessions also return <code>{}</code>. Advertised as <code>agentCapabilities.sessionCapabilities.close</code>.</td>
+</tr>
+<tr>
+<td><code>_rio/steer</code></td>
+<td>Request or Notification</td>
+<td>Appends a human steering message (<code>sessionId</code>, <code>body</code>/<code>message</code>, optional <code>sender</code>/<code>source</code>/<code>priority</code>) to the session's <code>inbox/</code> Maildir so the running agent picks it up on its next tool result or <code>/mnt/inbox</code> read without cancelling the turn.</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="session-config-options-agent-model-thoughtlevel-snapshots-ext">Session Config Options (<code>agent</code>, <code>model</code>, <code>thought_level</code>, <code>snapshots</code>, <code>ext:*</code>)<a class="anchor" href="#session-config-options-agent-model-thoughtlevel-snapshots-ext" aria-label="Link to Session Config Options (agent, model, thought_level, snapshots, ext:*)">#</a></h2>
+<p><code>session/new</code> returns ACP v1 <code>configOptions</code> and <code>modes</code> (<code>SessionModeState</code>) so editors render native dropdowns and toggles:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th><code>configId</code></th>
+<th>Type</th>
+<th>Category</th>
+<th>Values &amp; Behavior</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>agent</code></td>
+<td><code>select</code></td>
+<td><code>mode</code></td>
+<td><code>claude</code>, <code>codex</code>, <code>gemini</code>, <code>agy</code> (also exposed via <code>modes</code> / <code>session/set_mode</code>; descriptions note whether each binary is found via <code>PATH</code> fallback). Switching <code>agent</code> refreshes <code>model</code> and <code>thought_level</code> options and resets incompatible values to <code>default</code>.</td>
+</tr>
+<tr>
+<td><code>model</code></td>
+<td><code>select</code></td>
+<td><code>model</code></td>
+<td><code>default</code> plus per-agent model list (overridable via <code>~/.config/rio/config.json</code> <code>"models"</code>). Also accepts any valid non-whitespace custom model identifier (<code>&lt;= 128</code> chars).</td>
+</tr>
+<tr>
+<td><code>thought_level</code></td>
+<td><code>select</code></td>
+<td><code>thought_level</code></td>
+<td>Shown for CLIs supporting reasoning effort: <code>claude</code> &amp; <code>agy</code> (<code>default</code>, <code>low</code>, <code>medium</code>, <code>high</code>, <code>xhigh</code>, <code>max</code> via <code>--effort</code>); <code>codex</code> (<code>default</code>, <code>low</code>, <code>medium</code>, <code>high</code>, <code>xhigh</code> via <code>-c model_reasoning_effort=...</code>). Omitted (and rejected with <code>-32602</code>) for <code>gemini</code>.</td>
+</tr>
+<tr>
+<td><code>snapshots</code></td>
+<td><code>boolean</code></td>
+<td><code>model_config</code></td>
+<td>Toggle per-turn git-safe workspace snapshots live in the session.</td>
+</tr>
+<tr>
+<td><code>ext:&lt;flag&gt;</code></td>
+<td><code>boolean</code></td>
+<td><code>model_config</code></td>
+<td>Automatically exposed for every boolean flag registered by loaded Rio extensions (<code>rio.register_flag(..., flag_type="bool")</code>).</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="live-tool-updates-extensions--desktop-path-fallback">Live Tool Updates, Extensions &amp; Desktop <code>PATH</code> Fallback<a class="anchor" href="#live-tool-updates-extensions--desktop-path-fallback" aria-label="Link to Live Tool Updates, Extensions &amp;amp; Desktop PATH Fallback">#</a></h2>
+<p>Every ACP session owns a private <code>0600</code> Unix domain socket inside a <code>0700</code> temporary directory (<code>--mcp-socket</code>), authenticated with a 32-byte random hex bearer token passed via <code>RIO_MCP_SOCKET_TOKEN</code> (verified with <code>hmac.compare_digest</code> and stripped from <code>/cmd/</code> by <code>rio.shellenv</code>). Requests are capped at 256 KiB and support two actions:</p>
+<ul>
+<li><code>{"token": "...", "action": "get_servers"}</code> — returns the session's literal <code>mcpServers</code> map in memory (never written to disk).</li>
+<li><code>{"token": "...", "action": "event", "event": {...}}</code> — accepts whitelisted ACP <code>tool_call</code> (<code>ToolCallStart</code>) and <code>tool_call_update</code> (<code>ToolCallProgress</code>) payloads from <code>rio mcp</code> (for <code>python</code> calls, <code>direct</code> extension tools, and <code>/cmd/</code> jobs) and forwards them as <code>session/update</code> notifications <strong>only while a prompt is active</strong>.</li>
+</ul>
+<div class="code-wrap"><div class="code-head"><span class="code-label">json</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code>{
+  <span class="tok-tt">&quot;jsonrpc&quot;</span>: <span class="tok-str">&quot;2.0&quot;</span>,
+  <span class="tok-tt">&quot;method&quot;</span>: <span class="tok-str">&quot;session/update&quot;</span>,
+  <span class="tok-tt">&quot;params&quot;</span>: {
+    <span class="tok-tt">&quot;sessionId&quot;</span>: <span class="tok-str">&quot;&lt;sessionId&gt;&quot;</span>,
+    <span class="tok-tt">&quot;update&quot;</span>: {
+      <span class="tok-tt">&quot;sessionUpdate&quot;</span>: <span class="tok-str">&quot;tool_call&quot;</span>,
+      <span class="tok-tt">&quot;toolCallId&quot;</span>: <span class="tok-str">&quot;rio-py-a1b2c3d4-0001&quot;</span>,
+      <span class="tok-tt">&quot;title&quot;</span>: <span class="tok-str">&quot;python: print(2 + 2)&quot;</span>,
+      <span class="tok-tt">&quot;kind&quot;</span>: <span class="tok-str">&quot;execute&quot;</span>,
+      <span class="tok-tt">&quot;status&quot;</span>: <span class="tok-str">&quot;in_progress&quot;</span>,
+      <span class="tok-tt">&quot;rawInput&quot;</span>: {<span class="tok-tt">&quot;code&quot;</span>: <span class="tok-str">&quot;print(2 + 2)&quot;</span>}
+    }
+  }
+}
+</code></pre></div>
+<ul>
+<li><strong>Extensions &amp; snapshots</strong>: <code>rio acp</code> loads extensions from <code>~/.config/rio/extensions/</code>, <code>~/.config/rio/config.json</code>, and <code>-e</code> / <code>--extension</code> flags, honoring <code>before_run</code>, <code>run_start</code>, and bounded <code>run_end</code> continuations, and automatically creates/finalizes workspace snapshots per turn when <code>"snapshots": true</code> is set in <code>~/.config/rio/config.json</code>.</li>
+<li><strong>Desktop <code>PATH</code> fallback</strong>: GUI editors launched from macOS Finder or Dock often pass a minimal <code>PATH</code> (<code>/usr/bin:/bin</code>). Before spawning <code>claude</code>, <code>codex</code>, <code>gemini</code>, or <code>agy</code>, Rio appends <code>Path(sys.executable).parent</code>, <code>~/.local/bin</code>, <code>~/.npm-global/bin</code>, <code>~/.bun/bin</code>, <code>~/.volta/bin</code>, <code>~/.cargo/bin</code>, latest <code>~/.nvm/versions/node/*/bin</code>, <code>/opt/homebrew/bin</code>, <code>/opt/homebrew/sbin</code>, and <code>/usr/local/bin</code> without shadowing explicit <code>PATH</code> entries.</li>
+</ul>
+<h2 id="live-steering-riosteer">Live Steering (<code>_rio/steer</code>)<a class="anchor" href="#live-steering-riosteer" aria-label="Link to Live Steering (_rio/steer)">#</a></h2>
+<p>ACP reserves un-prefixed method names, so Rio's extension method starts with <code>_</code>. Clients may send <code>_rio/steer</code> as either a JSON-RPC request (receiving <code>{"ok": true, "sessionId": "..."}</code>) or a notification (no reply):</p>
+<div class="code-wrap"><div class="code-head"><span class="code-label">json</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code>{
+  <span class="tok-tt">&quot;jsonrpc&quot;</span>: <span class="tok-str">&quot;2.0&quot;</span>,
+  <span class="tok-tt">&quot;id&quot;</span>: <span class="tok-num">9</span>,
+  <span class="tok-tt">&quot;method&quot;</span>: <span class="tok-str">&quot;_rio/steer&quot;</span>,
+  <span class="tok-tt">&quot;params&quot;</span>: {
+    <span class="tok-tt">&quot;sessionId&quot;</span>: <span class="tok-str">&quot;&lt;sessionId&gt;&quot;</span>,
+    <span class="tok-tt">&quot;body&quot;</span>: <span class="tok-str">&quot;Focus on parser tests first.&quot;</span>,
+    <span class="tok-tt">&quot;sender&quot;</span>: <span class="tok-str">&quot;human&quot;</span>,
+    <span class="tok-tt">&quot;source&quot;</span>: <span class="tok-str">&quot;human&quot;</span>,
+    <span class="tok-tt">&quot;kind&quot;</span>: <span class="tok-str">&quot;steer&quot;</span>,
+    <span class="tok-tt">&quot;priority&quot;</span>: <span class="tok-str">&quot;high&quot;</span>
+  }
+}
+</code></pre></div>
+<p><code>body</code> (or alias <code>message</code>) must be a nonempty string without NUL bytes; <code>source</code> ∈ <code>{"human", "agent", "system"}</code>, <code>kind</code> ∈ <code>{"steer", "notify"}</code>, <code>priority</code> ∈ <code>{"normal", "high", "interrupt"}</code>. Invalid parameters or unknown <code>sessionId</code> return <code>-32602</code>. Valid messages are delivered to the <code>~/.local/state/rio/runs/&lt;sessionId&gt;/inbox/</code> Maildir; a message over 128 KiB returns <code>-32602</code>.</p>
+<h2 id="session-mcp-servers">Session MCP Servers<a class="anchor" href="#session-mcp-servers" aria-label="Link to Session MCP Servers">#</a></h2>
+<p>Clients may pass <code>mcpServers</code> in <code>session/new</code> using either <strong>stdio</strong> (<code>name</code>, <code>command</code>, <code>args</code>, <code>env</code>) or <strong>Streamable HTTP</strong> (<code>type: "http"</code>, <code>name</code>, <code>url</code>, <code>headers</code>), where <code>env</code> and <code>headers</code> are arrays of <code>{"name": "...", "value": "..."}</code> pairs.</p>
+<ul>
+<li>Duplicate names or collisions with <code>~/.config/rio/mcp.json</code> are rejected with <code>-32602</code> (<code>&lt;cwd&gt;/.mcp.json</code> is never loaded).</li>
+<li>Duplicate <code>env</code> or <code>headers</code> keys, invalid RFC 7230 HTTP header names, <code>\r</code>/<code>\n</code>/NUL control bytes, and URLs with userinfo, fragments, or port <code>0</code> are rejected with <code>-32602</code>.</li>
+<li>Values stay literal (never expanded from host environment variables).</li>
+<li>Session server definitions stay in memory and are delivered to <code>rio mcp</code> over a private <code>0600</code> Unix domain socket authenticated by <code>RIO_MCP_SOCKET_TOKEN</code> (which <code>/cmd/</code> strips by default); the socket is removed when <code>rio acp</code> closes.</li>
+</ul>
+<h2 id="limits--wire-hygiene">Limits &amp; Wire Hygiene<a class="anchor" href="#limits--wire-hygiene" aria-label="Link to Limits &amp;amp; Wire Hygiene">#</a></h2>
+<ul>
+<li><strong>Max frame size</strong>: 16 MiB per incoming JSON-RPC line (<code>-32600</code> if exceeded).</li>
+<li><strong>Max open sessions</strong>: 64 per <code>rio acp</code> process; at the limit, <code>session/new</code> closes the least recently used idle session (and fails only if all 64 are running a prompt).</li>
+<li><strong>Boolean options</strong>: sent as <code>boolean</code> only when the client advertises <code>clientCapabilities.session.configOptions.boolean</code>; otherwise as an <code>on</code>/<code>off</code> <code>select</code>.</li>
+<li><strong>Max client MCP servers</strong>: 64 per session.</li>
+<li><strong>Duplicate request IDs</strong>: a second request reusing an active outstanding <code>id</code> is rejected with <code>-32600</code>.</li>
+<li><strong>Backpressured stdout writer</strong>: a slow client makes output wait (at most 1024 queued messages) instead of ending the server; only a closed pipe stops it.</li>
+<li><strong>Sanitized errors</strong>: unexpected exceptions return generic JSON-RPC errors without leaking headers, URLs, or environment variables.</li>
+</ul>
+<p>The <code>initialize</code>-first, single-active-prompt, cancellation, and cleanup invariants are model-checked in <code>specs/acp_server.py</code>.</p>
+      <nav class="page-pager" aria-label="Page pagination">
+        <a class="pager-link" href="../../protocols/mcp/index.html">&larr; MCP &amp; Extensions</a>
+        <a class="pager-link" href="../../verification/architecture/index.html">Architecture &rarr;</a>
+      </nav>
+    </article>
+  </main>
+
+  <aside class="toc-col" aria-label="On this page"><div class="toc-title">On this page</div><ul class="toc-list"><li><a href="#editor-setup">Editor Setup</a></li><li class="toc-h3"><a href="#zed">Zed</a></li><li class="toc-h3"><a href="#jetbrains-ai-assistant">JetBrains AI Assistant</a></li><li><a href="#protocol-methods">Protocol Methods</a></li><li><a href="#session-config-options-agent-model-thoughtlevel-snapshots-ext">Session Config Options (agent, model, thought_level, snapshots, ext:*)</a></li><li><a href="#live-tool-updates-extensions--desktop-path-fallback">Live Tool Updates, Extensions &amp;amp; Desktop PATH Fallback</a></li><li><a href="#live-steering-riosteer">Live Steering (_rio/steer)</a></li><li><a href="#session-mcp-servers">Session MCP Servers</a></li><li><a href="#limits--wire-hygiene">Limits &amp;amp; Wire Hygiene</a></li></ul></aside>
+</div>
+
+<div class="search-backdrop" id="search-backdrop" role="dialog" aria-modal="true" aria-label="Search documentation">
+  <div class="search-modal">
+    <div class="search-input-wrap">
+      <input class="search-input" id="search-input" type="search" placeholder="Search CLI, codemode, MCP extensions, ACP..." autocomplete="off">
+    </div>
+    <div class="search-results" id="search-results"></div>
+  </div>
+</div>
+
+<script src="../../assets/docs.js"></script>
+</body>
+</html>

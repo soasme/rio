@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Python SDK — Rio</title>
+<meta name="description" content="Embed Small Python codemode, OAFS v1, extensions, and MCP/ACP servers directly in Python.">
+<link rel="canonical" href="https://soasme.github.io/rio/manual/sdk/">
+<link rel="icon" type="image/svg+xml" href="../../assets/logo.svg">
+<link rel="apple-touch-icon" sizes="180x180" href="../../assets/apple-touch-icon.png">
+<link rel="manifest" href="../../manifest.webmanifest">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#141413" media="(prefers-color-scheme: dark)">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Rio">
+<meta property="og:title" content="Python SDK — Rio">
+<meta property="og:description" content="Embed Small Python codemode, OAFS v1, extensions, and MCP/ACP servers directly in Python.">
+<meta property="og:url" content="https://soasme.github.io/rio/manual/sdk/">
+<meta property="og:image" content="https://soasme.github.io/rio/assets/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Rio: Run coding agent CLIs headless with Small Python codemode over MCP, MCP extensions, and ACP v1.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Python SDK — Rio">
+<meta name="twitter:description" content="Embed Small Python codemode, OAFS v1, extensions, and MCP/ACP servers directly in Python.">
+<meta name="twitter:image" content="https://soasme.github.io/rio/assets/og.png">
+<script type="application/ld+json">{"@context": "https://schema.org", "@graph": [{"@type": "TechArticle", "headline": "Python SDK", "description": "Embed Small Python codemode, OAFS v1, extensions, and MCP/ACP servers directly in Python.", "url": "https://soasme.github.io/rio/manual/sdk/", "image": "https://soasme.github.io/rio/assets/og.png", "author": {"@type": "Person", "name": "Ju Lin"}, "publisher": {"@type": "Organization", "name": "Rio", "url": "https://soasme.github.io/rio/"}}, {"@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "Home", "item": "https://soasme.github.io/rio/"}, {"@type": "ListItem", "position": 2, "name": "Guides"}, {"@type": "ListItem", "position": 3, "name": "Python SDK", "item": "https://soasme.github.io/rio/manual/sdk/"}]}]}</script>
+<script>(function(){try{var t=localStorage.getItem("docs-theme");if(t)document.documentElement.setAttribute("data-theme",t);}catch(_){}})();</script>
+<link rel="stylesheet" href="../../assets/docs.css">
+</head>
+<body data-root="../../">
+<header class="site-header">
+  <div class="header-inner">
+    <div class="header-left">
+      <button class="menu-toggle" id="menu-toggle" type="button" aria-label="Menu">&#9776;</button>
+      <a class="brand" href="../../index.html"><svg class="brand-mark" viewBox="0 0 24 24" width="18" height="18" fill="none" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2" stroke="currentColor" stroke-width="2"/><path d="M8 8.5L12 12L8 15.5M13 15.5H16.5" stroke="var(--accent)" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Rio</span><span class="version-tag">0.19.0</span></a>
+      <nav class="top-nav" aria-label="Primary navigation">
+        <a href="../../index.html">Get Started</a><a href="../../manual/cli/index.html" class="active">Guides</a><a href="../../protocols/oafs/index.html">Protocols</a><a href="../../verification/formal/index.html">Verification</a><span class="nav-sep" aria-hidden="true"></span><a class="eco-link" href="https://github.com/soasme/small-python">Small Python &nearr;</a><a class="eco-link" href="https://temporal-typing.julin.ai/">Temporal Typing &nearr;</a><a class="eco-link" href="https://tanny.julin.ai/">Tanny &nearr;</a>
+      </nav>
+    </div>
+    <div class="header-right">
+      <button class="search-trigger" id="search-trigger" type="button"><span>Search</span><kbd>&#8984;K</kbd></button>
+      <button class="icon-btn" id="theme-toggle" type="button" title="Toggle theme" aria-label="Toggle theme">&#9790;</button>
+      <a class="icon-btn" href="https://github.com/soasme/rio" target="_blank" rel="noopener" title="GitHub" aria-label="GitHub"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.57.1.78-.25.78-.55v-1.94c-3.2.7-3.87-1.54-3.87-1.54-.52-1.33-1.28-1.68-1.28-1.68-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.76 2.7 1.25 3.36.96.1-.75.4-1.25.73-1.54-2.55-.29-5.23-1.28-5.23-5.68 0-1.25.45-2.28 1.18-3.08-.12-.29-.51-1.46.11-3.04 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.78 0c2.2-1.49 3.17-1.18 3.17-1.18.62 1.58.23 2.75.11 3.04.74.8 1.18 1.83 1.18 3.08 0 4.41-2.69 5.38-5.25 5.67.41.36.78 1.06.78 2.14v3.17c0 .31.21.66.79.55A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/></svg></a>
+    </div>
+  </div>
+</header>
+
+<div class="sidebar-backdrop" id="sidebar-backdrop"></div>
+<div class="layout">
+  <nav class="sidebar" id="sidebar" aria-label="Documentation sidebar">
+    <div class="nav-group"><div class="nav-group-title">Get Started</div><ul class="nav-list"><li><a href="../../index.html">Rio</a></li><li><a href="../../get-started/why/index.html">Why Rio?</a></li><li><a href="../../get-started/quickstart/index.html">Quick Start</a></li></ul></div>
+<div class="nav-group"><div class="nav-group-title">Guides</div><ul class="nav-list"><li><a href="../../manual/cli/index.html">CLI Reference</a></li><li><a href="../../manual/settings/index.html">Settings</a></li><li><a href="../../manual/agents/index.html">Agent CLIs</a></li><li><a href="../../manual/skills/index.html">Skills</a></li><li><a href="../../manual/steering/index.html">Steering &amp; Event Inbox</a></li><li><a href="../../manual/sdk/index.html" class="active">Python SDK</a></li></ul></div>
+<div class="nav-group"><div class="nav-group-title">Protocols</div><ul class="nav-list"><li><a href="../../protocols/oafs/index.html">Open Agent File System (OAFS v1)</a></li><li><a href="../../protocols/codemode/index.html">Small Python Codemode</a></li><li><a href="../../protocols/extensions/index.html">Extensions API (v1)</a></li><li><a href="../../protocols/mcp/index.html">MCP &amp; Extensions</a></li><li><a href="../../protocols/acp/index.html">ACP v1 (Editors)</a></li></ul></div>
+<div class="nav-group"><div class="nav-group-title">Verification</div><ul class="nav-list"><li><a href="../../verification/architecture/index.html">Architecture</a></li><li><a href="../../verification/formal/index.html">Formal Verification</a></li><li><a href="../../verification/evals/index.html">Evaluations</a></li></ul></div>
+<div class="nav-group"><div class="nav-group-title">Reference</div><ul class="nav-list"><li><a href="../../changelog/index.html">Changelog</a></li></ul></div>
+<div class="nav-group"><div class="nav-group-title">Ecosystem</div><ul class="nav-list"><li><a href="../../index.html" class="active">Rio</a></li><li><a href="https://github.com/soasme/small-python">Small Python &nearr;</a></li><li><a href="https://temporal-typing.julin.ai/">Temporal Typing &nearr;</a></li><li><a href="https://tanny.julin.ai/">Tanny &nearr;</a></li></ul></div>
+  </nav>
+
+  <main class="content-col">
+    <article class="content-inner">
+      <div class="breadcrumbs">Guides</div>
+      <h1>Python SDK</h1>
+      <p>Rio exposes a stable, typed top-level Python library API (<code>rio.API_VERSION == 1</code>, PEP 561 <code>py.typed</code>) built on standard-library dataclasses with zero Pydantic runtime dependencies.</p>
+<h2 id="stable-top-level-api-import-rio">Stable Top-Level API (<code>import rio</code>)<a class="anchor" href="#stable-top-level-api-import-rio" aria-label="Link to Stable Top-Level API (import rio)">#</a></h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Symbol</th>
+<th>Purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>rio.run(...) -&gt; RunResult</code></td>
+<td>Run Claude Code, Codex, Gemini CLI, or Antigravity headless with Small Python codemode over MCP, optional snapshots, extensions, cancellation, and <code>compact</code> or streaming <code>json</code> events.</td>
+</tr>
+<tr>
+<td><code>rio.Session(...)</code></td>
+<td>Context-managed persistent Small Python + <a href="../../protocols/oafs/">OAFS v1</a> session with <code>.exec()</code>, <code>.steer()</code>, <code>.create_snapshot()</code>, and <code>.restore_snapshot()</code>.</td>
+</tr>
+<tr>
+<td><code>rio.exec_code(...) -&gt; CodeResult</code></td>
+<td>One-shot Small Python execution with OAFS v1 mounted at <code>/</code>.</td>
+</tr>
+<tr>
+<td><code>rio.RunResult</code>, <code>rio.CodeResult</code></td>
+<td>Structured dataclass results with <code>.ok</code> and <code>.to_dict()</code>.</td>
+</tr>
+<tr>
+<td><code>rio.steer()</code>, <code>rio.list_runs()</code></td>
+<td>Inspect and steer active Rio runs.</td>
+</tr>
+<tr>
+<td><code>rio.list_sessions()</code>, <code>rio.resolve_session()</code>, <code>rio.load_session_history()</code>, <code>rio.SessionRecord</code>, <code>rio.SessionHistory</code></td>
+<td>Inspect recorded session metadata, full event history, and extension entries.</td>
+</tr>
+<tr>
+<td><code>rio.render_prompt()</code>, <code>rio.list_prompts()</code>, <code>rio.PromptTemplate</code></td>
+<td>Load and expand user-owned <code>~/.config/rio/prompts/*.md</code> templates.</td>
+</tr>
+<tr>
+<td><code>rio.InMemoryTelemetry</code>, <code>rio.TelemetryContext</code>, <code>rio.NOOP_TELEMETRY</code></td>
+<td>Zero-dependency passive callback-scoped telemetry spans for <code>rio.run()</code> and <code>rio.Session</code>.</td>
+</tr>
+<tr>
+<td><code>rio.ExecutionBackend</code>, <code>rio.CmdBackend</code>, <code>rio.WorkspaceBackend</code>, <code>rio.NetBackend</code></td>
+<td>Pluggable OAFS execution backends registered via <code>ExtensionAPI.register_backend()</code>.</td>
+</tr>
+<tr>
+<td><code>rio.CliUi</code>, <code>rio.CliUiProvider</code>, <code>rio.RunUiStart</code>, <code>rio.RunUiFinish</code></td>
+<td>Pluggable CLI UI contracts registered via <code>ExtensionAPI.register_ui()</code>.</td>
+</tr>
+<tr>
+<td><code>rio.SnapshotStore</code>, <code>rio.ExtensionRuntime</code>, <code>rio.ExtensionAPI</code>, <code>rio.ToolDefinition</code>, <code>rio.McpServerConfig</code>, <code>rio.NetPolicy</code></td>
+<td>Re-exported stable types for snapshots, extensions, external MCP servers, and network policy.</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="running-an-agent-cli-programmatically">Running an Agent CLI Programmatically<a class="anchor" href="#running-an-agent-cli-programmatically" aria-label="Link to Running an Agent CLI Programmatically">#</a></h2>
+<p><code>rio.run()</code> defaults to <code>capture_output=True</code> so stdout, stderr, and parsed JSON events are returned in <code>RunResult</code>. Pass <code>output_format="json"</code> to request streaming NDJSON from the agent CLI and optionally handle events live with <code>on_event</code>:</p>
+<div class="code-wrap"><div class="code-head"><span class="code-label">python</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code><span class="tok-kw">import</span> rio
+
+result = rio.run(
+    <span class="tok-str">&quot;Summarize README.md in one sentence.&quot;</span>,
+    agent=<span class="tok-str">&quot;claude&quot;</span>,
+    model=<span class="tok-str">&quot;sonnet&quot;</span>,
+    cwd=<span class="tok-str">&quot;.&quot;</span>,
+    output_format=<span class="tok-str">&quot;json&quot;</span>,
+    on_event=<span class="tok-kw">lambda</span> event: <span class="tok-bi">print</span>(event.get(<span class="tok-str">&quot;type&quot;</span>)),
+)
+<span class="tok-bi">print</span>(result.ok, result.returncode, result.run_dir)
+<span class="tok-bi">print</span>(<span class="tok-bi">len</span>(result.events), <span class="tok-str">&quot;events&quot;</span>)
+</code></pre></div>
+<p>See <a href="https://github.com/soasme/rio/blob/main/examples/sdk/03_headless_run.py">examples/sdk/03_headless_run.py</a>.</p>
+<p>Pass <code>resume=</code> an earlier run's ID (or unique prefix) to send the task as that run's next message. The run keeps its run dir, agent, and cwd; <code>model</code> and <code>thinking</code> may change:</p>
+<div class="code-wrap"><div class="code-head"><span class="code-label">python</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code>first = rio.run(<span class="tok-str">&quot;Add a parser for config files.&quot;</span>, cwd=<span class="tok-str">&quot;.&quot;</span>)
+rio.run(<span class="tok-str">&quot;Now add tests for it.&quot;</span>, resume=first.run_id)
+</code></pre></div>
+<p>Pass <code>verify=</code> a shell command that must pass before the run counts as done. Failed output goes back to the agent, up to three times:</p>
+<div class="code-wrap"><div class="code-head"><span class="code-label">python</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code>rio.run(<span class="tok-str">&quot;Fix the failing parser tests.&quot;</span>, verify=<span class="tok-str">&quot;uv run pytest -q tests/test_parser.py&quot;</span>)
+</code></pre></div>
+<h2 id="minimal-codemode-execution">Minimal Codemode Execution<a class="anchor" href="#minimal-codemode-execution" aria-label="Link to Minimal Codemode Execution">#</a></h2>
+<div class="code-wrap"><div class="code-head"><span class="code-label">python</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code><span class="tok-kw">import</span> rio
+
+result = rio.exec_code(
+    <span class="tok-str">&#x27;print(open(&quot;/&quot;).read())\nprint(open(&quot;/dev/osversion&quot;).read().strip())\n&#x27;</span>,
+    cwd=<span class="tok-str">&quot;.&quot;</span>,
+    timeout_s=<span class="tok-num">10</span>,
+)
+<span class="tok-bi">print</span>(result.ok, result.returncode)
+<span class="tok-bi">print</span>(result.output)
+</code></pre></div>
+<p>See <a href="https://github.com/soasme/rio/blob/main/examples/sdk/01_minimal.py">examples/sdk/01_minimal.py</a>.</p>
+<h2 id="persistent-session-with-custom-vfs--extensions">Persistent Session with Custom VFS &amp; Extensions<a class="anchor" href="#persistent-session-with-custom-vfs--extensions" aria-label="Link to Persistent Session with Custom VFS &amp;amp; Extensions">#</a></h2>
+<p><code>rio.Session</code> shares one <code>CmdManager</code>, <code>NetManager</code>, <code>McpClient</code>, <code>EventInbox</code>, and <code>ExtensionRuntime</code> across multiple <code>.exec()</code> calls and releases all resources when the context exits:</p>
+<div class="code-wrap"><div class="code-head"><span class="code-label">python</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code><span class="tok-kw">import</span> rio
+
+rt = rio.ExtensionRuntime()
+state = {<span class="tok-str">&quot;status&quot;</span>: <span class="tok-str">&quot;ready&quot;</span>}
+
+
+<span class="tok-kw">def</span> setup(api: rio.ExtensionAPI) -&gt; <span class="tok-kw">None</span>:
+    api.register_vfs(
+        <span class="tok-str">&quot;state&quot;</span>,
+        description=<span class="tok-str">&quot;in-memory workflow state (/mnt/state/)&quot;</span>,
+        read=<span class="tok-kw">lambda</span> rest, _slash, _ctx: state[<span class="tok-str">&quot;status&quot;</span>] + <span class="tok-str">&quot;\n&quot;</span>,
+        write=<span class="tok-kw">lambda</span> rest, body, _ctx: state.__setitem__(<span class="tok-str">&quot;status&quot;</span>, body.strip()) <span class="tok-kw">or</span> <span class="tok-str">&quot;ok\n&quot;</span>,
+    )
+    api.register_tool(
+        rio.ToolDefinition(
+            name=<span class="tok-str">&quot;word_count&quot;</span>,
+            description=<span class="tok-str">&quot;Count words in text&quot;</span>,
+            input_schema={<span class="tok-str">&quot;type&quot;</span>: <span class="tok-str">&quot;object&quot;</span>, <span class="tok-str">&quot;properties&quot;</span>: {<span class="tok-str">&quot;text&quot;</span>: {<span class="tok-str">&quot;type&quot;</span>: <span class="tok-str">&quot;string&quot;</span>}}},
+            execute=<span class="tok-kw">lambda</span> args, _ctx: {<span class="tok-str">&quot;words&quot;</span>: <span class="tok-bi">len</span>(<span class="tok-bi">str</span>(args.get(<span class="tok-str">&quot;text&quot;</span>, <span class="tok-str">&quot;&quot;</span>)).split())},
+        )
+    )
+
+
+rt.load_setup(<span class="tok-str">&quot;custom&quot;</span>, setup)
+
+<span class="tok-kw">with</span> rio.Session(cwd=<span class="tok-str">&quot;.&quot;</span>, extensions=rt) <span class="tok-kw">as</span> session:
+    res = session.exec(
+        <span class="tok-str">&#x27;with open(&quot;/mnt/state/now&quot;, &quot;w&quot;) as f:\n&#x27;</span>
+        <span class="tok-str">&#x27;    f.write(&quot;running&quot;)\n&#x27;</span>
+        <span class="tok-str">&#x27;print(open(&quot;/mnt/state/now&quot;).read().strip())\n&#x27;</span>
+        <span class="tok-str">&#x27;with open(&quot;/mnt/ext/word_count&quot;, &quot;r+&quot;) as f:\n&#x27;</span>
+        <span class="tok-str">&#x27;    f.write(repr({&quot;text&quot;: &quot;plan 9 agent fs&quot;}))\n&#x27;</span>
+        <span class="tok-str">&quot;    print(eval(f.read()))\n&quot;</span>,
+        timeout_s=<span class="tok-num">10</span>,
+    )
+    <span class="tok-bi">print</span>(res.output)
+</code></pre></div>
+<p>See <a href="https://github.com/soasme/rio/blob/main/examples/sdk/02_custom_vfs_and_hooks.py">examples/sdk/02_custom_vfs_and_hooks.py</a>.</p>
+<h2 id="lower-level-modules">Lower-Level Modules<a class="anchor" href="#lower-level-modules" aria-label="Link to Lower-Level Modules">#</a></h2>
+<p>All core submodules remain directly importable for custom wiring:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Module</th>
+<th>Purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>rio.api</code></td>
+<td>High-level library implementation (<code>run</code>, <code>Session</code>, <code>exec_code</code>, <code>RunResult</code>, <code>parse_json_line</code>)</td>
+</tr>
+<tr>
+<td><code>rio.tools</code></td>
+<td><code>exec_code()</code>, <code>run_code()</code>, <code>call()</code>, <code>CodeResult</code> — Small Python (<code>std=False</code>) with OAFS v1</td>
+</tr>
+<tr>
+<td><code>rio.vfs</code></td>
+<td><code>RioVfs</code> — host backing store for <code>/</code> (<code>/dev/</code>, <code>/env/</code>, <code>/cmd/</code>, <code>/net/</code>, <code>/mnt/</code>)</td>
+</tr>
+<tr>
+<td><code>rio.cmd</code></td>
+<td><code>CmdManager</code> — Inferno <code>cmd(3)</code> device behind <code>/cmd/</code></td>
+</tr>
+<tr>
+<td><code>rio.net</code></td>
+<td><code>NetManager</code>, <code>NetPolicy</code> — Plan 9 <code>/net/</code> (<code>tcp</code>, <code>udp</code>, <code>cs</code>, <code>dns</code>)</td>
+</tr>
+<tr>
+<td><code>rio.mcp_client</code></td>
+<td><code>McpClient</code>, <code>McpServerConfig</code> — lazy stdio &amp; Streamable HTTP MCP client</td>
+</tr>
+<tr>
+<td><code>rio.inbox</code></td>
+<td><code>EventInbox</code> — ordered steering and live MCP notification queue behind <code>/mnt/inbox</code></td>
+</tr>
+<tr>
+<td><code>rio.extensions</code></td>
+<td><code>ExtensionRuntime</code>, <code>ExtensionContext</code>, <code>ToolDefinition</code> — Extension API (v1)</td>
+</tr>
+<tr>
+<td><code>rio.snapshots</code></td>
+<td><code>SnapshotStore</code> — git-safe out-of-repo workspace snapshots with conflict-checked rollback</td>
+</tr>
+<tr>
+<td><code>rio.agents</code></td>
+<td><code>Run</code>, <code>Launch</code>, <code>AGENTS</code>, <code>resolve_launch</code> — agent CLI command builders</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="embedding-an-mcp-or-acp-server">Embedding an MCP or ACP Server<a class="anchor" href="#embedding-an-mcp-or-acp-server" aria-label="Link to Embedding an MCP or ACP Server">#</a></h2>
+<ul>
+<li><strong>MCP stdio server</strong>: instantiate <code>rio.mcp.Server(cwd, out_dir, extensions=rt)</code> and pass JSON-RPC messages to <code>server.handle(msg)</code> (or <code>rio.mcp.serve(server)</code> for stdio).</li>
+<li><strong>ACP v1 server</strong>: instantiate <code>rio.acp.Server(write, agent="claude", extensions=[...])</code> or call <code>rio.acp.serve(...)</code>.</li>
+<li><strong>Runtime dependencies</strong>: Rio wheels require only <code>small-python</code> and <code>cryptography</code>.</li>
+</ul>
+      <nav class="page-pager" aria-label="Page pagination">
+        <a class="pager-link" href="../../manual/steering/index.html">&larr; Steering &amp; Event Inbox</a>
+        <a class="pager-link" href="../../protocols/oafs/index.html">Open Agent File System (OAFS v1) &rarr;</a>
+      </nav>
+    </article>
+  </main>
+
+  <aside class="toc-col" aria-label="On this page"><div class="toc-title">On this page</div><ul class="toc-list"><li><a href="#stable-top-level-api-import-rio">Stable Top-Level API (import rio)</a></li><li><a href="#running-an-agent-cli-programmatically">Running an Agent CLI Programmatically</a></li><li><a href="#minimal-codemode-execution">Minimal Codemode Execution</a></li><li><a href="#persistent-session-with-custom-vfs--extensions">Persistent Session with Custom VFS &amp;amp; Extensions</a></li><li><a href="#lower-level-modules">Lower-Level Modules</a></li><li><a href="#embedding-an-mcp-or-acp-server">Embedding an MCP or ACP Server</a></li></ul></aside>
+</div>
+
+<div class="search-backdrop" id="search-backdrop" role="dialog" aria-modal="true" aria-label="Search documentation">
+  <div class="search-modal">
+    <div class="search-input-wrap">
+      <input class="search-input" id="search-input" type="search" placeholder="Search CLI, codemode, MCP extensions, ACP..." autocomplete="off">
+    </div>
+    <div class="search-results" id="search-results"></div>
+  </div>
+</div>
+
+<script src="../../assets/docs.js"></script>
+</body>
+</html>

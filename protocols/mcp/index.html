@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MCP &amp; Extensions — Rio</title>
+<meta name="description" content="OAuth Client Credentials (ext-auth), async Tasks (ext-tasks), Skills (ext-skills), and live notifications.">
+<link rel="canonical" href="https://soasme.github.io/rio/protocols/mcp/">
+<link rel="icon" type="image/svg+xml" href="../../assets/logo.svg">
+<link rel="apple-touch-icon" sizes="180x180" href="../../assets/apple-touch-icon.png">
+<link rel="manifest" href="../../manifest.webmanifest">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#141413" media="(prefers-color-scheme: dark)">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Rio">
+<meta property="og:title" content="MCP &amp; Extensions — Rio">
+<meta property="og:description" content="OAuth Client Credentials (ext-auth), async Tasks (ext-tasks), Skills (ext-skills), and live notifications.">
+<meta property="og:url" content="https://soasme.github.io/rio/protocols/mcp/">
+<meta property="og:image" content="https://soasme.github.io/rio/assets/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Rio: Run coding agent CLIs headless with Small Python codemode over MCP, MCP extensions, and ACP v1.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="MCP &amp; Extensions — Rio">
+<meta name="twitter:description" content="OAuth Client Credentials (ext-auth), async Tasks (ext-tasks), Skills (ext-skills), and live notifications.">
+<meta name="twitter:image" content="https://soasme.github.io/rio/assets/og.png">
+<script type="application/ld+json">{"@context": "https://schema.org", "@graph": [{"@type": "TechArticle", "headline": "MCP & Extensions", "description": "OAuth Client Credentials (ext-auth), async Tasks (ext-tasks), Skills (ext-skills), and live notifications.", "url": "https://soasme.github.io/rio/protocols/mcp/", "image": "https://soasme.github.io/rio/assets/og.png", "author": {"@type": "Person", "name": "Ju Lin"}, "publisher": {"@type": "Organization", "name": "Rio", "url": "https://soasme.github.io/rio/"}}, {"@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "Home", "item": "https://soasme.github.io/rio/"}, {"@type": "ListItem", "position": 2, "name": "Protocols"}, {"@type": "ListItem", "position": 3, "name": "MCP & Extensions", "item": "https://soasme.github.io/rio/protocols/mcp/"}]}]}</script>
+<script>(function(){try{var t=localStorage.getItem("docs-theme");if(t)document.documentElement.setAttribute("data-theme",t);}catch(_){}})();</script>
+<link rel="stylesheet" href="../../assets/docs.css">
+</head>
+<body data-root="../../">
+<header class="site-header">
+  <div class="header-inner">
+    <div class="header-left">
+      <button class="menu-toggle" id="menu-toggle" type="button" aria-label="Menu">&#9776;</button>
+      <a class="brand" href="../../index.html"><svg class="brand-mark" viewBox="0 0 24 24" width="18" height="18" fill="none" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2" stroke="currentColor" stroke-width="2"/><path d="M8 8.5L12 12L8 15.5M13 15.5H16.5" stroke="var(--accent)" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Rio</span><span class="version-tag">0.19.0</span></a>
+      <nav class="top-nav" aria-label="Primary navigation">
+        <a href="../../index.html">Get Started</a><a href="../../manual/cli/index.html">Guides</a><a href="../../protocols/oafs/index.html" class="active">Protocols</a><a href="../../verification/formal/index.html">Verification</a><span class="nav-sep" aria-hidden="true"></span><a class="eco-link" href="https://github.com/soasme/small-python">Small Python &nearr;</a><a class="eco-link" href="https://temporal-typing.julin.ai/">Temporal Typing &nearr;</a><a class="eco-link" href="https://tanny.julin.ai/">Tanny &nearr;</a>
+      </nav>
+    </div>
+    <div class="header-right">
+      <button class="search-trigger" id="search-trigger" type="button"><span>Search</span><kbd>&#8984;K</kbd></button>
+      <button class="icon-btn" id="theme-toggle" type="button" title="Toggle theme" aria-label="Toggle theme">&#9790;</button>
+      <a class="icon-btn" href="https://github.com/soasme/rio" target="_blank" rel="noopener" title="GitHub" aria-label="GitHub"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.57.1.78-.25.78-.55v-1.94c-3.2.7-3.87-1.54-3.87-1.54-.52-1.33-1.28-1.68-1.28-1.68-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.76 2.7 1.25 3.36.96.1-.75.4-1.25.73-1.54-2.55-.29-5.23-1.28-5.23-5.68 0-1.25.45-2.28 1.18-3.08-.12-.29-.51-1.46.11-3.04 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.78 0c2.2-1.49 3.17-1.18 3.17-1.18.62 1.58.23 2.75.11 3.04.74.8 1.18 1.83 1.18 3.08 0 4.41-2.69 5.38-5.25 5.67.41.36.78 1.06.78 2.14v3.17c0 .31.21.66.79.55A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/></svg></a>
+    </div>
+  </div>
+</header>
+
+<div class="sidebar-backdrop" id="sidebar-backdrop"></div>
+<div class="layout">
+  <nav class="sidebar" id="sidebar" aria-label="Documentation sidebar">
+    <div class="nav-group"><div class="nav-group-title">Get Started</div><ul class="nav-list"><li><a href="../../index.html">Rio</a></li><li><a href="../../get-started/why/index.html">Why Rio?</a></li><li><a href="../../get-started/quickstart/index.html">Quick Start</a></li></ul></div>
+<div class="nav-group"><div class="nav-group-title">Guides</div><ul class="nav-list"><li><a href="../../manual/cli/index.html">CLI Reference</a></li><li><a href="../../manual/settings/index.html">Settings</a></li><li><a href="../../manual/agents/index.html">Agent CLIs</a></li><li><a href="../../manual/skills/index.html">Skills</a></li><li><a href="../../manual/steering/index.html">Steering &amp; Event Inbox</a></li><li><a href="../../manual/sdk/index.html">Python SDK</a></li></ul></div>
+<div class="nav-group"><div class="nav-group-title">Protocols</div><ul class="nav-list"><li><a href="../../protocols/oafs/index.html">Open Agent File System (OAFS v1)</a></li><li><a href="../../protocols/codemode/index.html">Small Python Codemode</a></li><li><a href="../../protocols/extensions/index.html">Extensions API (v1)</a></li><li><a href="../../protocols/mcp/index.html" class="active">MCP &amp; Extensions</a></li><li><a href="../../protocols/acp/index.html">ACP v1 (Editors)</a></li></ul></div>
+<div class="nav-group"><div class="nav-group-title">Verification</div><ul class="nav-list"><li><a href="../../verification/architecture/index.html">Architecture</a></li><li><a href="../../verification/formal/index.html">Formal Verification</a></li><li><a href="../../verification/evals/index.html">Evaluations</a></li></ul></div>
+<div class="nav-group"><div class="nav-group-title">Reference</div><ul class="nav-list"><li><a href="../../changelog/index.html">Changelog</a></li></ul></div>
+<div class="nav-group"><div class="nav-group-title">Ecosystem</div><ul class="nav-list"><li><a href="../../index.html" class="active">Rio</a></li><li><a href="https://github.com/soasme/small-python">Small Python &nearr;</a></li><li><a href="https://temporal-typing.julin.ai/">Temporal Typing &nearr;</a></li><li><a href="https://tanny.julin.ai/">Tanny &nearr;</a></li></ul></div>
+  </nav>
+
+  <main class="content-col">
+    <article class="content-inner">
+      <div class="breadcrumbs">Protocols</div>
+      <h1>MCP &amp; Extensions</h1>
+      <p>In addition to core stdio MCP (<code>initialize</code>, <code>ping</code>, <code>tools/list</code>, <code>tools/call</code>), Rio implements parts of three official Model Context Protocol extensions.</p>
+<h2 id="protocol-version">Protocol Version<a class="anchor" href="#protocol-version" aria-label="Link to Protocol Version">#</a></h2>
+<p>Rio speaks MCP <code>2025-06-18</code> as server (<code>rio mcp</code>) and client (<code>McpClient</code>); it also accepts <code>2025-03-26</code> and <code>2024-11-05</code> from clients. It does not implement the <code>2026-06-30</code> base protocol. The extension shapes below (<code>server/discover</code>, <code>resultType</code>, <code>ttlMs</code>, per-request <code>clientCapabilities</code>) come from the extension drafts and are used on top of <code>2025-06-18</code>.</p>
+<h2 id="capability-advertisement">Capability Advertisement<a class="anchor" href="#capability-advertisement" aria-label="Link to Capability Advertisement">#</a></h2>
+<p><code>rio mcp</code> advertises its supported extensions in <code>initialize</code> and <code>server/discover</code> (an alias of <code>initialize</code>):</p>
+<div class="code-wrap"><div class="code-head"><span class="code-label">json</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code>{
+  <span class="tok-tt">&quot;capabilities&quot;</span>: {
+    <span class="tok-tt">&quot;tools&quot;</span>: {},
+    <span class="tok-tt">&quot;resources&quot;</span>: {},
+    <span class="tok-tt">&quot;extensions&quot;</span>: {
+      <span class="tok-tt">&quot;io.modelcontextprotocol/skills&quot;</span>: {
+        <span class="tok-tt">&quot;directoryRead&quot;</span>: <span class="tok-kw">true</span>
+      }
+    }
+  }
+}
+</code></pre></div>
+<h2 id="oauth-client-credentials-ext-auth">OAuth Client Credentials (<code>ext-auth</code>)<a class="anchor" href="#oauth-client-credentials-ext-auth" aria-label="Link to OAuth Client Credentials (ext-auth)">#</a></h2>
+<p><strong>Extension ID</strong>: <code>io.modelcontextprotocol/oauth-client-credentials</code> (<code>src/rio/mcp_oauth.py</code>, <code>src/rio/mcp_client.py</code>)</p>
+<p>Allows Streamable HTTP MCP servers to authenticate headless without browser interaction:</p>
+<ol>
+<li>On HTTP <code>401</code> with <code>oauth</code> configured, Rio parses the <code>WWW-Authenticate: Bearer ...</code> challenge.</li>
+<li>Fetches <strong>RFC 9728</strong> Protected Resource Metadata (<code>resource_metadata</code> hint, path-scoped well-known URI, or root <code>/.well-known/oauth-protected-resource</code>) and verifies that <code>resource</code> matches the server URL.</li>
+<li>Fetches <strong>RFC 8414</strong> or <strong>OpenID Connect</strong> Authorization Server Metadata and verifies that <code>issuer</code> matches.</li>
+<li>Enforces <code>https://</code> for all discovery and token URLs. Plain <code>http://</code> loopback is allowed only when the MCP server itself is on loopback (local testing); a remote server can never point discovery or token URLs at loopback or unspecified hosts (<code>127.0.0.0/8</code>, <code>::1</code>, <code>0.0.0.0</code>, <code>*.localhost</code>, IPv4-mapped and integer forms).</li>
+<li>Requests a token with <code>grant_type=client_credentials</code> and RFC 8707 <code>resource</code>, authenticating via:</li>
+<li><strong><code>private_key_jwt</code></strong> (RFC 7523): signed JWT assertion using RSA (<code>RS256</code>) or ECDSA (<code>ES256</code>, <code>ES384</code>, <code>ES512</code>) from <code>privateKeyFile</code>, optional <code>kid</code> from <code>keyId</code>.</li>
+<li><strong><code>client_secret_basic</code></strong>: HTTP Basic authentication header (preferred, RFC 6749 2.3.1).</li>
+<li><strong><code>client_secret_post</code></strong>: <code>client_id</code> and <code>client_secret</code> in form body, only when Basic is not offered.</li>
+<li>Retries the original MCP request <strong>at most once</strong> with <code>Authorization: Bearer &lt;token&gt;</code>. A second <code>401</code> for the same request fails closed rather than looping (<code>specs/mcp_oauth.py</code>). A later <code>401</code> (for example after the token expires) fetches a fresh token the same way.</li>
+</ol>
+<p>A stdio server that exits or breaks the protocol is reconnected on the next call. Server-to-client <code>ping</code> gets <code>{}</code>; other server-to-client requests get <code>-32601</code>.</p>
+<h2 id="tasks-ext-tasks">Tasks (<code>ext-tasks</code>)<a class="anchor" href="#tasks-ext-tasks" aria-label="Link to Tasks (ext-tasks)">#</a></h2>
+<p><strong>Extension ID</strong>: <code>io.modelcontextprotocol/tasks</code>, <a href="https://github.com/modelcontextprotocol/ext-tasks/blob/main/specification/2026-07-28/tasks.md">2026-07-28 revision</a> (<code>src/rio/mcp_client.py</code>). Client side only.</p>
+<ul>
+<li><strong>Server</strong>: <code>rio mcp</code> does not advertise the extension, never returns <code>CreateTaskResult</code>, and answers <code>tasks/*</code> with <code>-32601</code>. The extension is not defined under <code>2025-06-18</code>, and over stdio a long <code>tools/call</code> already runs while <code>ping</code> and <code>notifications/cancelled</code> are read.</li>
+<li><strong>Client</strong>: <code>McpClient</code> declares the extension in <code>initialize</code> capabilities and in each <code>tools/call</code>'s <code>params._meta["io.modelcontextprotocol/clientCapabilities"]</code>. Servers that follow the extension strictly will not create tasks for a <code>2025-06-18</code> session; for servers that do, <code>/mnt/mcp/&lt;server&gt;/&lt;tool&gt;</code> polls <code>tasks/get</code> (honouring <code>pollIntervalMs</code>) until <code>completed</code>, <code>failed</code>, or <code>cancelled</code>.</li>
+<li><strong>Giving up</strong>: polling ends at the codemode call's <code>timeout_s</code> (300 s outside codemode) or on cancel. <code>input_required</code> fails at once, because rio does not answer server requests (<code>tasks/update</code> is never sent). In each case rio sends <code>tasks/cancel</code>.</li>
+<li><strong>HTTP headers</strong>: over Streamable HTTP every message carries <code>Mcp-Method</code>; <code>tools/call</code>, <code>resources/read</code>, and <code>tasks/get</code> / <code>tasks/update</code> / <code>tasks/cancel</code> also carry <code>Mcp-Name</code> (tool name, URI, or <code>taskId</code>).</li>
+<li><strong>Not implemented</strong>: <code>tasks/update</code>, <code>inputRequests</code>, <code>notifications/tasks</code>, and the <code>-32021</code> missing-capability error.</li>
+</ul>
+<h2 id="request-timeouts">Request Timeouts<a class="anchor" href="#request-timeouts" aria-label="Link to Request Timeouts">#</a></h2>
+<p>A <code>tools/call</code> from codemode waits until the call's <code>timeout_s</code> or cancel; other requests wait 60 s. When rio stops waiting for a reply it sends <code>notifications/cancelled</code> with the <code>requestId</code>, and the codemode write raises <code>OSError</code>.</p>
+<h2 id="skills-ext-skills">Skills (<code>ext-skills</code>)<a class="anchor" href="#skills-ext-skills" aria-label="Link to Skills (ext-skills)">#</a></h2>
+<p><strong>Extension ID</strong>: <code>io.modelcontextprotocol/skills</code> (<code>src/rio/mcp_skills.py</code>, <code>src/rio/mcp.py</code>, <code>src/rio/mcp_client.py</code>)</p>
+<p>Publishes local <a href="https://agentskills.io/">Agent Skills</a> directories over MCP Resources (<code>skill://</code> URIs) and consumes remote MCP skill catalogs with SHA-256 verification:</p>
+<ul>
+<li><strong>Server discovery</strong>: <code>rio mcp</code> scans <code>&lt;cwd&gt;/.agents/skills/</code> and <code>&lt;cwd&gt;/.claude/skills/</code> for <code>SKILL.md</code> files, serves frontmatter verbatim, rejects symlinks escaping the skill root, and computes <code>sha256:&lt;hex&gt;</code> digests and byte sizes for every file in each skill directory. A skill is served whole or not at all (see <a href="../../manual/skills/">Skills</a>).</li>
+<li><strong>Server methods</strong>:</li>
+<li><code>skills/list</code>: paginated list of <code>Skill</code> entries (<code>uri</code>, <code>frontmatter</code>, <code>resources</code> manifest) with <code>resultType: "complete"</code>, <code>ttlMs</code>, and <code>cacheScope</code>.</li>
+<li><code>skills/get</code>: returns one <code>Skill</code> entry by <code>SKILL.md</code> URI, or <code>-32602</code> if unknown.</li>
+<li><code>resources/list</code> and <code>resources/read</code>: serves skill files as UTF-8 <code>text</code> or base64 <code>blob</code>.</li>
+<li><code>resources/directory/read</code>: returns direct children (<code>inode/directory</code> for subdirectories), gated by <code>directoryRead: true</code>.</li>
+<li><strong>Client integrity</strong>: <code>McpClient</code> only calls <code>skills/list</code> / <code>skills/get</code> when the server advertises <code>io.modelcontextprotocol/skills</code>, and only calls <code>resources/directory/read</code> when <code>directoryRead: true</code>. Reading <code>/mnt/skills/&lt;server&gt;/&lt;path&gt;</code> verifies every read against the held byte size and SHA-256 digest and raises an error on mismatch (<code>specs/mcp_skills.py</code>).</li>
+</ul>
+<h2 id="live-mcp-event-client--steering-notifications">Live MCP Event Client &amp; Steering Notifications<a class="anchor" href="#live-mcp-event-client--steering-notifications" aria-label="Link to Live MCP Event Client &amp;amp; Steering Notifications">#</a></h2>
+<p><code>McpClient</code> (<code>src/rio/mcp_client.py</code>) acts as a live MCP event client for both stdio and Streamable HTTP servers:</p>
+<ul>
+<li><strong>Stdio background reader</strong>: each connected stdio server runs a dedicated reader thread that demultiplexes JSON-RPC responses by <code>id</code> while forwarding every server-initiated notification (messages with <code>"method"</code> and no <code>"id"</code>) immediately to <code>EventInbox</code>.</li>
+<li><strong>Streamable HTTP SSE</strong>: server-initiated notifications interleaved inside <code>text/event-stream</code> responses are dispatched identically.</li>
+<li><strong>Notification mapping</strong>:</li>
+<li><code>notifications/message</code> -&gt; <code>source="mcp"</code>, <code>kind="mcp_notification"</code> (<code>priority="high"</code> for <code>warning</code>/<code>error</code>/<code>critical</code>).</li>
+<li><code>notifications/resources/updated</code>, <code>notifications/tools/list_changed</code>, <code>notifications/progress</code>, and custom <code>notifications/*</code> -&gt; <code>source="mcp"</code>, <code>kind="mcp_notification"</code>.</li>
+<li><code>notifications/rio/steer</code> -&gt; <code>source="agent"</code>, <code>kind="steer"</code> (using <code>params.body</code> or <code>params.message</code>).</li>
+<li><strong>Inbound steering on <code>rio mcp</code></strong>: <code>rio mcp</code> also accepts the request <code>rio/steer</code> (returning <code>{"ok": true, "id": "..."}</code>) directly on stdin.</li>
+</ul>
+      <nav class="page-pager" aria-label="Page pagination">
+        <a class="pager-link" href="../../protocols/extensions/index.html">&larr; Extensions API (v1)</a>
+        <a class="pager-link" href="../../protocols/acp/index.html">ACP v1 (Editors) &rarr;</a>
+      </nav>
+    </article>
+  </main>
+
+  <aside class="toc-col" aria-label="On this page"><div class="toc-title">On this page</div><ul class="toc-list"><li><a href="#protocol-version">Protocol Version</a></li><li><a href="#capability-advertisement">Capability Advertisement</a></li><li><a href="#oauth-client-credentials-ext-auth">OAuth Client Credentials (ext-auth)</a></li><li><a href="#tasks-ext-tasks">Tasks (ext-tasks)</a></li><li><a href="#request-timeouts">Request Timeouts</a></li><li><a href="#skills-ext-skills">Skills (ext-skills)</a></li><li><a href="#live-mcp-event-client--steering-notifications">Live MCP Event Client &amp;amp; Steering Notifications</a></li></ul></aside>
+</div>
+
+<div class="search-backdrop" id="search-backdrop" role="dialog" aria-modal="true" aria-label="Search documentation">
+  <div class="search-modal">
+    <div class="search-input-wrap">
+      <input class="search-input" id="search-input" type="search" placeholder="Search CLI, codemode, MCP extensions, ACP..." autocomplete="off">
+    </div>
+    <div class="search-results" id="search-results"></div>
+  </div>
+</div>
+
+<script src="../../assets/docs.js"></script>
+</body>
+</html>

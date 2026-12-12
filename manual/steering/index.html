@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Steering &amp; Event Inbox — Rio</title>
+<meta name="description" content="Human steering (rio steer), live MCP notifications, and /mnt/inbox.">
+<link rel="canonical" href="https://soasme.github.io/rio/manual/steering/">
+<link rel="icon" type="image/svg+xml" href="../../assets/logo.svg">
+<link rel="apple-touch-icon" sizes="180x180" href="../../assets/apple-touch-icon.png">
+<link rel="manifest" href="../../manifest.webmanifest">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#141413" media="(prefers-color-scheme: dark)">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Rio">
+<meta property="og:title" content="Steering &amp; Event Inbox — Rio">
+<meta property="og:description" content="Human steering (rio steer), live MCP notifications, and /mnt/inbox.">
+<meta property="og:url" content="https://soasme.github.io/rio/manual/steering/">
+<meta property="og:image" content="https://soasme.github.io/rio/assets/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Rio: Run coding agent CLIs headless with Small Python codemode over MCP, MCP extensions, and ACP v1.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Steering &amp; Event Inbox — Rio">
+<meta name="twitter:description" content="Human steering (rio steer), live MCP notifications, and /mnt/inbox.">
+<meta name="twitter:image" content="https://soasme.github.io/rio/assets/og.png">
+<script type="application/ld+json">{"@context": "https://schema.org", "@graph": [{"@type": "TechArticle", "headline": "Steering & Event Inbox", "description": "Human steering (rio steer), live MCP notifications, and /mnt/inbox.", "url": "https://soasme.github.io/rio/manual/steering/", "image": "https://soasme.github.io/rio/assets/og.png", "author": {"@type": "Person", "name": "Ju Lin"}, "publisher": {"@type": "Organization", "name": "Rio", "url": "https://soasme.github.io/rio/"}}, {"@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "Home", "item": "https://soasme.github.io/rio/"}, {"@type": "ListItem", "position": 2, "name": "Guides"}, {"@type": "ListItem", "position": 3, "name": "Steering & Event Inbox", "item": "https://soasme.github.io/rio/manual/steering/"}]}]}</script>
+<script>(function(){try{var t=localStorage.getItem("docs-theme");if(t)document.documentElement.setAttribute("data-theme",t);}catch(_){}})();</script>
+<link rel="stylesheet" href="../../assets/docs.css">
+</head>
+<body data-root="../../">
+<header class="site-header">
+  <div class="header-inner">
+    <div class="header-left">
+      <button class="menu-toggle" id="menu-toggle" type="button" aria-label="Menu">&#9776;</button>
+      <a class="brand" href="../../index.html"><svg class="brand-mark" viewBox="0 0 24 24" width="18" height="18" fill="none" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2" stroke="currentColor" stroke-width="2"/><path d="M8 8.5L12 12L8 15.5M13 15.5H16.5" stroke="var(--accent)" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Rio</span><span class="version-tag">0.19.0</span></a>
+      <nav class="top-nav" aria-label="Primary navigation">
+        <a href="../../index.html">Get Started</a><a href="../../manual/cli/index.html" class="active">Guides</a><a href="../../protocols/oafs/index.html">Protocols</a><a href="../../verification/formal/index.html">Verification</a><span class="nav-sep" aria-hidden="true"></span><a class="eco-link" href="https://github.com/soasme/small-python">Small Python &nearr;</a><a class="eco-link" href="https://temporal-typing.julin.ai/">Temporal Typing &nearr;</a><a class="eco-link" href="https://tanny.julin.ai/">Tanny &nearr;</a>
+      </nav>
+    </div>
+    <div class="header-right">
+      <button class="search-trigger" id="search-trigger" type="button"><span>Search</span><kbd>&#8984;K</kbd></button>
+      <button class="icon-btn" id="theme-toggle" type="button" title="Toggle theme" aria-label="Toggle theme">&#9790;</button>
+      <a class="icon-btn" href="https://github.com/soasme/rio" target="_blank" rel="noopener" title="GitHub" aria-label="GitHub"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.57.1.78-.25.78-.55v-1.94c-3.2.7-3.87-1.54-3.87-1.54-.52-1.33-1.28-1.68-1.28-1.68-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.76 2.7 1.25 3.36.96.1-.75.4-1.25.73-1.54-2.55-.29-5.23-1.28-5.23-5.68 0-1.25.45-2.28 1.18-3.08-.12-.29-.51-1.46.11-3.04 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.78 0c2.2-1.49 3.17-1.18 3.17-1.18.62 1.58.23 2.75.11 3.04.74.8 1.18 1.83 1.18 3.08 0 4.41-2.69 5.38-5.25 5.67.41.36.78 1.06.78 2.14v3.17c0 .31.21.66.79.55A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/></svg></a>
+    </div>
+  </div>
+</header>
+
+<div class="sidebar-backdrop" id="sidebar-backdrop"></div>
+<div class="layout">
+  <nav class="sidebar" id="sidebar" aria-label="Documentation sidebar">
+    <div class="nav-group"><div class="nav-group-title">Get Started</div><ul class="nav-list"><li><a href="../../index.html">Rio</a></li><li><a href="../../get-started/why/index.html">Why Rio?</a></li><li><a href="../../get-started/quickstart/index.html">Quick Start</a></li></ul></div>
+<div class="nav-group"><div class="nav-group-title">Guides</div><ul class="nav-list"><li><a href="../../manual/cli/index.html">CLI Reference</a></li><li><a href="../../manual/settings/index.html">Settings</a></li><li><a href="../../manual/agents/index.html">Agent CLIs</a></li><li><a href="../../manual/skills/index.html">Skills</a></li><li><a href="../../manual/steering/index.html" class="active">Steering &amp; Event Inbox</a></li><li><a href="../../manual/sdk/index.html">Python SDK</a></li></ul></div>
+<div class="nav-group"><div class="nav-group-title">Protocols</div><ul class="nav-list"><li><a href="../../protocols/oafs/index.html">Open Agent File System (OAFS v1)</a></li><li><a href="../../protocols/codemode/index.html">Small Python Codemode</a></li><li><a href="../../protocols/extensions/index.html">Extensions API (v1)</a></li><li><a href="../../protocols/mcp/index.html">MCP &amp; Extensions</a></li><li><a href="../../protocols/acp/index.html">ACP v1 (Editors)</a></li></ul></div>
+<div class="nav-group"><div class="nav-group-title">Verification</div><ul class="nav-list"><li><a href="../../verification/architecture/index.html">Architecture</a></li><li><a href="../../verification/formal/index.html">Formal Verification</a></li><li><a href="../../verification/evals/index.html">Evaluations</a></li></ul></div>
+<div class="nav-group"><div class="nav-group-title">Reference</div><ul class="nav-list"><li><a href="../../changelog/index.html">Changelog</a></li></ul></div>
+<div class="nav-group"><div class="nav-group-title">Ecosystem</div><ul class="nav-list"><li><a href="../../index.html" class="active">Rio</a></li><li><a href="https://github.com/soasme/small-python">Small Python &nearr;</a></li><li><a href="https://temporal-typing.julin.ai/">Temporal Typing &nearr;</a></li><li><a href="https://tanny.julin.ai/">Tanny &nearr;</a></li></ul></div>
+  </nav>
+
+  <main class="content-col">
+    <article class="content-inner">
+      <div class="breadcrumbs">Guides</div>
+      <h1>Steering &amp; Event Inbox</h1>
+      <p>Rio routes human steering, ACP editor steering, and live external MCP server notifications through one ordered, session-scoped inbox. The agent sees new messages at the end of its next <code>python</code> result, or by reading <code>/mnt/inbox</code>.</p>
+<h2 id="sources">Sources<a class="anchor" href="#sources" aria-label="Link to Sources">#</a></h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Source</th>
+<th>How events arrive</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Human CLI</td>
+<td><code>rio steer "Focus on parser tests"</code> (targets the active run for <code>cwd</code>, or <code>--run &lt;id&gt;</code>)</td>
+</tr>
+<tr>
+<td>ACP editor</td>
+<td><code>_rio/steer</code> JSON-RPC request or notification over <code>rio acp</code></td>
+</tr>
+<tr>
+<td>External MCP server</td>
+<td>Live stdio or Streamable HTTP SSE notifications (<code>notifications/message</code>, <code>notifications/resources/updated</code>, <code>notifications/tools/list_changed</code>, <code>notifications/progress</code>, <code>notifications/rio/steer</code>)</td>
+</tr>
+<tr>
+<td>Extensions</td>
+<td><code>ctx.steer(body, sender=..., priority=...)</code> inside any extension handler</td>
+</tr>
+<tr>
+<td><code>/cmd</code> jobs</td>
+<td><code>notify</code> in <code>/cmd/n/ctl</code>: output lines and a final <code>end</code> event as <code>system/notify</code> from <code>cmd/n</code> (<a href="../../protocols/oafs/">OAFS</a>)</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="delivery">Delivery<a class="anchor" href="#delivery" aria-label="Link to Delivery">#</a></h2>
+<p>New messages are appended once to the next <code>python</code> result, above the status line, and marked delivered. <code>/mnt/inbox</code> works like a Plan 9 plumber port: a read returns new messages, one <code>[sender] body</code> line each, and blocks until one arrives (bounded by the call's <code>timeout_s</code>).</p>
+<div class="code-wrap"><div class="code-head"><span class="code-label">python</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code><span class="tok-bi">print</span>(<span class="tok-bi">open</span>(<span class="tok-str">&quot;/mnt/inbox&quot;</span>).read())
+</code></pre></div>
+<p>The appended block starts with <code>[rio inbox KEY: N new event(s)]</code>. <code>KEY</code> is 8 random hex digits made for each run, named in the system prompt, and handed to <code>rio mcp</code> in <code>RIO_INBOX_KEY</code>, which it removes from its environment, so neither <code>/env</code> nor <code>/cmd</code> sees it. A file or command output can print a line that looks like the inbox, but it cannot know the key, so the model can tell a real steer from a forged one. In tests with Claude Haiku, the model followed a real steer mid-run and ignored a forged one in a file. A process that can run code as you can still write to the inbox itself; the key stops forged text, not other programs.</p>
+<p>This delivery state machine is model-checked in <code>specs/inbox_events.py</code> and proved in <code>tests/lean/RioAgent.lean</code>.</p>
+<h2 id="storage-maildir">Storage (Maildir)<a class="anchor" href="#storage-maildir" aria-label="Link to Storage (Maildir)">#</a></h2>
+<p>Each run stores events in a <a href="https://cr.yp.to/proto/maildir.html">Maildir</a> at <code>~/.local/state/rio/runs/&lt;run_id&gt;/inbox/</code> (dirs <code>0700</code>, files <code>0600</code>, symlinks refused) and publishes active discovery metadata in <code>0600</code> <code>run.json</code> (removed cleanly on shutdown).</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>State</th>
+<th>File</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>unread</code></td>
+<td><code>new/&lt;time&gt;.&lt;id&gt;.&lt;host&gt;</code></td>
+</tr>
+<tr>
+<td><code>delivered</code></td>
+<td><code>cur/&lt;time&gt;.&lt;id&gt;.&lt;host&gt;:2,</code></td>
+</tr>
+</tbody>
+</table></div>
+<p>Writers create <code>tmp/&lt;name&gt;</code> and rename it into <code>new/</code>. The event id is the 12-hex unique part of the name. State lives on disk, so a new <code>rio mcp</code> on the same run dir (such as each ACP turn) does not re-deliver events.</p>
+<h2 id="wire-format-v1">Wire Format (v1)<a class="anchor" href="#wire-format-v1" aria-label="Link to Wire Format (v1)">#</a></h2>
+<p>Each message file holds one JSON object:</p>
+<div class="code-wrap"><div class="code-head"><span class="code-label">json</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code>{
+  <span class="tok-tt">&quot;v&quot;</span>: <span class="tok-num">1</span>,
+  <span class="tok-tt">&quot;ts&quot;</span>: <span class="tok-str">&quot;2026-12-09T10:00:00+00:00&quot;</span>,
+  <span class="tok-tt">&quot;source&quot;</span>: <span class="tok-str">&quot;human&quot;</span>,
+  <span class="tok-tt">&quot;kind&quot;</span>: <span class="tok-str">&quot;steer&quot;</span>,
+  <span class="tok-tt">&quot;sender&quot;</span>: <span class="tok-str">&quot;human&quot;</span>,
+  <span class="tok-tt">&quot;priority&quot;</span>: <span class="tok-str">&quot;high&quot;</span>,
+  <span class="tok-tt">&quot;body&quot;</span>: <span class="tok-str">&quot;Stop editing auth.py; focus on parser.py tests.&quot;</span>,
+  <span class="tok-tt">&quot;data&quot;</span>: {}
+}
+</code></pre></div>
+<ul>
+<li><strong>Allowed enums</strong>: <code>source</code> in <code>{"human", "agent", "mcp", "system"}</code>; <code>kind</code> in <code>{"steer", "notify", "mcp_notification"}</code>; <code>priority</code> in <code>{"normal", "high", "interrupt"}</code>.</li>
+<li><strong>Bounds</strong>: <code>run_id</code> matches <code>^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$</code>, <code>body</code> is capped at 16,384 characters, the whole message at 128 KiB (larger messages are rejected), and runs whose <code>run.lock</code> is not held by a live process are ignored.</li>
+</ul>
+      <nav class="page-pager" aria-label="Page pagination">
+        <a class="pager-link" href="../../manual/skills/index.html">&larr; Skills</a>
+        <a class="pager-link" href="../../manual/sdk/index.html">Python SDK &rarr;</a>
+      </nav>
+    </article>
+  </main>
+
+  <aside class="toc-col" aria-label="On this page"><div class="toc-title">On this page</div><ul class="toc-list"><li><a href="#sources">Sources</a></li><li><a href="#delivery">Delivery</a></li><li><a href="#storage-maildir">Storage (Maildir)</a></li><li><a href="#wire-format-v1">Wire Format (v1)</a></li></ul></aside>
+</div>
+
+<div class="search-backdrop" id="search-backdrop" role="dialog" aria-modal="true" aria-label="Search documentation">
+  <div class="search-modal">
+    <div class="search-input-wrap">
+      <input class="search-input" id="search-input" type="search" placeholder="Search CLI, codemode, MCP extensions, ACP..." autocomplete="off">
+    </div>
+    <div class="search-results" id="search-results"></div>
+  </div>
+</div>
+
+<script src="../../assets/docs.js"></script>
+</body>
+</html>

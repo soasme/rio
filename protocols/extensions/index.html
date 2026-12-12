@@ -1,0 +1,510 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Extensions API (v1) — Rio</title>
+<meta name="description" content="Build custom workflows, tools, /mnt/&lt;ns&gt;/ VFS mounts, and hooks around Rio&#x27;s bare ADE loop.">
+<link rel="canonical" href="https://soasme.github.io/rio/protocols/extensions/">
+<link rel="icon" type="image/svg+xml" href="../../assets/logo.svg">
+<link rel="apple-touch-icon" sizes="180x180" href="../../assets/apple-touch-icon.png">
+<link rel="manifest" href="../../manifest.webmanifest">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#141413" media="(prefers-color-scheme: dark)">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Rio">
+<meta property="og:title" content="Extensions API (v1) — Rio">
+<meta property="og:description" content="Build custom workflows, tools, /mnt/&lt;ns&gt;/ VFS mounts, and hooks around Rio&#x27;s bare ADE loop.">
+<meta property="og:url" content="https://soasme.github.io/rio/protocols/extensions/">
+<meta property="og:image" content="https://soasme.github.io/rio/assets/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Rio: Run coding agent CLIs headless with Small Python codemode over MCP, MCP extensions, and ACP v1.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Extensions API (v1) — Rio">
+<meta name="twitter:description" content="Build custom workflows, tools, /mnt/&lt;ns&gt;/ VFS mounts, and hooks around Rio&#x27;s bare ADE loop.">
+<meta name="twitter:image" content="https://soasme.github.io/rio/assets/og.png">
+<script type="application/ld+json">{"@context": "https://schema.org", "@graph": [{"@type": "TechArticle", "headline": "Extensions API (v1)", "description": "Build custom workflows, tools, /mnt/<ns>/ VFS mounts, and hooks around Rio's bare ADE loop.", "url": "https://soasme.github.io/rio/protocols/extensions/", "image": "https://soasme.github.io/rio/assets/og.png", "author": {"@type": "Person", "name": "Ju Lin"}, "publisher": {"@type": "Organization", "name": "Rio", "url": "https://soasme.github.io/rio/"}}, {"@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "Home", "item": "https://soasme.github.io/rio/"}, {"@type": "ListItem", "position": 2, "name": "Protocols"}, {"@type": "ListItem", "position": 3, "name": "Extensions API (v1)", "item": "https://soasme.github.io/rio/protocols/extensions/"}]}]}</script>
+<script>(function(){try{var t=localStorage.getItem("docs-theme");if(t)document.documentElement.setAttribute("data-theme",t);}catch(_){}})();</script>
+<link rel="stylesheet" href="../../assets/docs.css">
+</head>
+<body data-root="../../">
+<header class="site-header">
+  <div class="header-inner">
+    <div class="header-left">
+      <button class="menu-toggle" id="menu-toggle" type="button" aria-label="Menu">&#9776;</button>
+      <a class="brand" href="../../index.html"><svg class="brand-mark" viewBox="0 0 24 24" width="18" height="18" fill="none" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2" stroke="currentColor" stroke-width="2"/><path d="M8 8.5L12 12L8 15.5M13 15.5H16.5" stroke="var(--accent)" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Rio</span><span class="version-tag">0.19.0</span></a>
+      <nav class="top-nav" aria-label="Primary navigation">
+        <a href="../../index.html">Get Started</a><a href="../../manual/cli/index.html">Guides</a><a href="../../protocols/oafs/index.html" class="active">Protocols</a><a href="../../verification/formal/index.html">Verification</a><span class="nav-sep" aria-hidden="true"></span><a class="eco-link" href="https://github.com/soasme/small-python">Small Python &nearr;</a><a class="eco-link" href="https://temporal-typing.julin.ai/">Temporal Typing &nearr;</a><a class="eco-link" href="https://tanny.julin.ai/">Tanny &nearr;</a>
+      </nav>
+    </div>
+    <div class="header-right">
+      <button class="search-trigger" id="search-trigger" type="button"><span>Search</span><kbd>&#8984;K</kbd></button>
+      <button class="icon-btn" id="theme-toggle" type="button" title="Toggle theme" aria-label="Toggle theme">&#9790;</button>
+      <a class="icon-btn" href="https://github.com/soasme/rio" target="_blank" rel="noopener" title="GitHub" aria-label="GitHub"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.57.1.78-.25.78-.55v-1.94c-3.2.7-3.87-1.54-3.87-1.54-.52-1.33-1.28-1.68-1.28-1.68-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.76 2.7 1.25 3.36.96.1-.75.4-1.25.73-1.54-2.55-.29-5.23-1.28-5.23-5.68 0-1.25.45-2.28 1.18-3.08-.12-.29-.51-1.46.11-3.04 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.78 0c2.2-1.49 3.17-1.18 3.17-1.18.62 1.58.23 2.75.11 3.04.74.8 1.18 1.83 1.18 3.08 0 4.41-2.69 5.38-5.25 5.67.41.36.78 1.06.78 2.14v3.17c0 .31.21.66.79.55A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/></svg></a>
+    </div>
+  </div>
+</header>
+
+<div class="sidebar-backdrop" id="sidebar-backdrop"></div>
+<div class="layout">
+  <nav class="sidebar" id="sidebar" aria-label="Documentation sidebar">
+    <div class="nav-group"><div class="nav-group-title">Get Started</div><ul class="nav-list"><li><a href="../../index.html">Rio</a></li><li><a href="../../get-started/why/index.html">Why Rio?</a></li><li><a href="../../get-started/quickstart/index.html">Quick Start</a></li></ul></div>
+<div class="nav-group"><div class="nav-group-title">Guides</div><ul class="nav-list"><li><a href="../../manual/cli/index.html">CLI Reference</a></li><li><a href="../../manual/settings/index.html">Settings</a></li><li><a href="../../manual/agents/index.html">Agent CLIs</a></li><li><a href="../../manual/skills/index.html">Skills</a></li><li><a href="../../manual/steering/index.html">Steering &amp; Event Inbox</a></li><li><a href="../../manual/sdk/index.html">Python SDK</a></li></ul></div>
+<div class="nav-group"><div class="nav-group-title">Protocols</div><ul class="nav-list"><li><a href="../../protocols/oafs/index.html">Open Agent File System (OAFS v1)</a></li><li><a href="../../protocols/codemode/index.html">Small Python Codemode</a></li><li><a href="../../protocols/extensions/index.html" class="active">Extensions API (v1)</a></li><li><a href="../../protocols/mcp/index.html">MCP &amp; Extensions</a></li><li><a href="../../protocols/acp/index.html">ACP v1 (Editors)</a></li></ul></div>
+<div class="nav-group"><div class="nav-group-title">Verification</div><ul class="nav-list"><li><a href="../../verification/architecture/index.html">Architecture</a></li><li><a href="../../verification/formal/index.html">Formal Verification</a></li><li><a href="../../verification/evals/index.html">Evaluations</a></li></ul></div>
+<div class="nav-group"><div class="nav-group-title">Reference</div><ul class="nav-list"><li><a href="../../changelog/index.html">Changelog</a></li></ul></div>
+<div class="nav-group"><div class="nav-group-title">Ecosystem</div><ul class="nav-list"><li><a href="../../index.html" class="active">Rio</a></li><li><a href="https://github.com/soasme/small-python">Small Python &nearr;</a></li><li><a href="https://temporal-typing.julin.ai/">Temporal Typing &nearr;</a></li><li><a href="https://tanny.julin.ai/">Tanny &nearr;</a></li></ul></div>
+  </nav>
+
+  <main class="content-col">
+    <article class="content-inner">
+      <div class="breadcrumbs">Protocols</div>
+      <h1>Extensions API (v1)</h1>
+      <p>Rio treats coding agent CLIs (Claude Code, Codex, Gemini CLI, Antigravity) as bare LLM loops: it strips built-in tools and prompts where possible and exposes one stable, typed Python Extension API (<code>rio.extensions</code>, <code>API_VERSION = 1</code>) around the runtime so workflows work identically across every supported CLI and ACP editor.</p>
+<h2 id="versioning--stability">Versioning &amp; Stability<a class="anchor" href="#versioning--stability" aria-label="Link to Versioning &amp;amp; Stability">#</a></h2>
+<ul>
+<li><strong>Public module</strong>: <code>rio.extensions</code> (<code>API_VERSION = 1</code>).</li>
+<li><strong>Entrypoint</strong>: every extension module must export a callable <code>setup(rio: ExtensionAPI) -&gt; None</code>.</li>
+<li><strong>Version check</strong>: modules may declare <code>EXTENSION_API_VERSION = 1</code>. If declared and unequal to <code>API_VERSION</code>, loading fails with <code>ExtensionError</code>.</li>
+<li><strong>Structured records</strong>: all events, results, capability definitions, and entries are Python <code>dataclass</code> types.</li>
+<li><strong>Identifier grammar</strong>: extension names, tool names, VFS namespaces, workflow command names, and CLI flag names must match <code>^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$</code>.</li>
+</ul>
+<h2 id="discovery--trust-boundary">Discovery &amp; Trust Boundary<a class="anchor" href="#discovery--trust-boundary" aria-label="Link to Discovery &amp;amp; Trust Boundary">#</a></h2>
+<p>Rio discovers extensions in deterministic order strictly from user-owned sources:</p>
+<ol>
+<li><code>~/.config/rio/extensions/*.py</code> (excluding names starting with <code>_</code> or <code>.</code>) and <code>~/.config/rio/extensions/&lt;pkg&gt;/__init__.py</code>, sorted lexicographically.</li>
+<li>Paths listed under <code>"extensions": [...]</code> in <code>~/.config/rio/config.json</code>.</li>
+<li>Explicit <code>-e</code> / <code>--extension PATH</code> CLI flags (repeatable on <code>rio run</code>, <code>rio mcp</code>, <code>rio acp</code>, <code>rio ext</code>).</li>
+</ol>
+<p>An entry in <code>config.json</code> or <code>-e</code> may also name an installed top-level module, such as a plugin installed with <code>uv tool install rio --with rio-sandbox</code> and listed as <code>"rio_sandbox"</code>. Rio uses a module name only when no file or directory by that name exists, and searches <code>sys.path</code> without the current directory, so a repository cannot plant a module under that name.</p>
+<p>Paths are deduplicated by resolved path while preserving first-seen order. Untrusted repository paths (such as <code>&lt;cwd&gt;/.rio/extensions/</code>) are <strong>never</strong> auto-loaded. Two extensions with the same name fail to load (<code>Extension 'foo' is already loaded</code>) instead of silently replacing each other's tools, mounts, servers, or commands.</p>
+<blockquote>
+<p>[!IMPORTANT]
+Do not spawn long-lived subprocesses, sockets, or background threads inside <code>setup(rio)</code>. Some commands (such as <code>rio ext list</code>) load extensions without starting a session. Start session resources in <code>session_start</code> and release them in an idempotent <code>session_shutdown</code> handler.</p>
+</blockquote>
+<h2 id="extensionapi-reference"><code>ExtensionAPI</code> Reference<a class="anchor" href="#extensionapi-reference" aria-label="Link to ExtensionAPI Reference">#</a></h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Method / Property</th>
+<th>Signature</th>
+<th>Rules &amp; Guarantees</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>api_version</code></td>
+<td><code>int</code> (<code>1</code>)</td>
+<td>Current Extension API major version.</td>
+</tr>
+<tr>
+<td><code>extension_name</code></td>
+<td><code>str</code></td>
+<td>Derived from filename stem (or package dir name for <code>__init__.py</code>).</td>
+</tr>
+<tr>
+<td><code>events</code></td>
+<td><code>EventBus</code></td>
+<td>Thread-safe inter-extension pub/sub: <code>events.on(channel, fn) -&gt; unsubscribe</code> and <code>events.emit(channel, payload)</code>.</td>
+</tr>
+<tr>
+<td><code>on</code></td>
+<td><code>on(event, handler) -&gt; Callable[[], None]</code></td>
+<td>Subscribes <code>handler(event, ctx)</code> in load + registration order. Returns an unsubscribe function. Unknown event names raise <code>ExtensionError</code>.</td>
+</tr>
+<tr>
+<td><code>register_tool</code></td>
+<td><code>register_tool(tool: ToolDefinition)</code></td>
+<td>Registers a callable tool. Cannot override <code>"python"</code> or a tool owned by another extension (same extension may re-register).</td>
+</tr>
+<tr>
+<td><code>set_tool_exposure</code></td>
+<td><code>set_tool_exposure(name, exposure)</code></td>
+<td>Changes a tool between <code>"codemode"</code>, <code>"direct"</code>, and <code>"hidden"</code>. Call it during setup: agent CLIs read the tool list once at launch (Claude Code's <code>--allowedTools</code> is fixed), so a change mid-session is not seen.</td>
+</tr>
+<tr>
+<td><code>get_tools</code></td>
+<td><code>get_tools() -&gt; list[ToolInfo]</code></td>
+<td>Returns sorted metadata snapshots for all registered extension tools.</td>
+</tr>
+<tr>
+<td><code>register_vfs</code></td>
+<td><code>register_vfs(namespace, *, description, read, write=None)</code></td>
+<td>Mounts <code>/mnt/&lt;namespace&gt;/</code> in Small Python's <code>open()</code> and adds it to <code>/mnt/</code>. Cannot override reserved OAFS namespaces (<code>dev</code>, <code>env</code>, <code>cmd</code>, <code>net</code>, <code>mnt</code>, <code>tmp</code>, <code>mcp</code>, <code>skills</code>, <code>inbox</code>, <code>ext</code>, <code>scratch</code>) or another extension's mount.</td>
+</tr>
+<tr>
+<td><code>register_backend</code></td>
+<td><code>register_backend(backend: ExecutionBackend)</code></td>
+<td>Registers a pluggable OAFS execution backend (<code>cmd</code>, <code>workspace</code>, <code>net</code>, <code>env</code>, <code>close</code>). Makes OAFS location-transparent so a sandbox, container, micro-VM, or remote host can execute requests while Rio keeps hooks, policy, and agent CLIs on the host. When <code>workspace</code> is set, Small Python does not mount the host <code>cwd</code>. <a href="https://github.com/soasme/rio/blob/main/packages/rio-sandbox/README.md"><code>rio-sandbox</code></a> is one such backend: <code>/cmd</code> under Seatbelt or bubblewrap.</td>
+</tr>
+<tr>
+<td><code>register_ui</code></td>
+<td><code>register_ui(ui: CliUiProvider)</code></td>
+<td>Replaces the entire human-mode CLI UI for <code>rio run</code> (<code>--format compact</code>). Receives <code>start(RunUiStart)</code> (with <code>run_id</code> and <code>run_dir</code>), live <code>on_event(event)</code>, and terminal <code>finish(RunUiFinish)</code> (including <code>usage</code>, <code>wall_duration_s</code>, <code>api_duration_s</code>, <code>text</code>, <code>status_bar</code>, and <code>interrupted</code>). Never activates in <code>--format json</code> or when <code>RIO_PROGRESS=0</code>. Fails closed if another non-replaceable UI is already registered.</td>
+</tr>
+<tr>
+<td><code>register_mcp_server</code></td>
+<td><code>register_mcp_server(name, config)</code></td>
+<td>Programmatically registers a stdio or Streamable HTTP <code>McpServerConfig</code> (or dict). Must specify exactly one of <code>command</code> or <code>url</code>. User <code>~/.config/rio/mcp.json</code> and ACP session servers take precedence on name collisions.</td>
+</tr>
+<tr>
+<td><code>unregister_mcp_server</code></td>
+<td><code>unregister_mcp_server(name)</code></td>
+<td>Removes an MCP server registered by the same extension.</td>
+</tr>
+<tr>
+<td><code>register_command</code></td>
+<td><code>register_command(name, handler, *, description="")</code></td>
+<td>Registers a workflow command <code>handler(argv: list[str], ctx: ExtensionContext) -&gt; int \| None</code>, invoked via <code>rio ext run &lt;name&gt;</code>.</td>
+</tr>
+<tr>
+<td><code>register_flag</code></td>
+<td><code>register_flag(name, *, flag_type="bool", default=False, description="")</code></td>
+<td>Registers <code>--&lt;name&gt;</code> (<code>flag_type</code> is <code>"bool"</code> or <code>"str"</code>). Parsed on <code>rio run</code> and <code>rio ext run</code>, and forwarded into <code>rio mcp</code> via <code>RIO_EXT_FLAGS</code>.</td>
+</tr>
+<tr>
+<td><code>get_flag</code></td>
+<td><code>get_flag(name) -&gt; bool \| str \| None</code></td>
+<td>Returns the parsed value or declared default (<code>None</code> if unregistered).</td>
+</tr>
+<tr>
+<td><code>append_entry</code></td>
+<td><code>append_entry(custom_type, data=None) -&gt; EntryRecord \| None</code></td>
+<td>Persists a durable non-context record to <code>0600</code> <code>&lt;run_dir&gt;/entries.jsonl</code> when a context is bound.</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="tool-exposure-modes">Tool Exposure Modes<a class="anchor" href="#tool-exposure-modes" aria-label="Link to Tool Exposure Modes">#</a></h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Exposure</th>
+<th>Listed in <code>/mnt/ext/</code></th>
+<th>Callable via <code>/mnt/ext/&lt;tool&gt;</code></th>
+<th>Listed in MCP <code>tools/list</code></th>
+<th>Added to Claude <code>--allowedTools</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>"codemode"</code> (default)</td>
+<td>Yes</td>
+<td>Yes (<code>r+</code> RPC)</td>
+<td>No (zero prompt bloat)</td>
+<td>No</td>
+</tr>
+<tr>
+<td><code>"direct"</code></td>
+<td>Yes</td>
+<td>Yes (<code>r+</code> RPC)</td>
+<td>Yes</td>
+<td>Yes (<code>mcp__rio__&lt;name&gt;</code>)</td>
+</tr>
+<tr>
+<td><code>"hidden"</code></td>
+<td>No</td>
+<td>No (<code>FileNotFoundError</code>)</td>
+<td>No</td>
+<td>No</td>
+</tr>
+</tbody>
+</table></div>
+<p><code>ToolDefinition</code> fields:</p>
+<ul>
+<li><code>name: str</code> — identifier matching <code>NAME_RE</code>, not <code>"python"</code>.</li>
+<li><code>description: str</code> — shown in <code>/mnt/ext/</code> and (when <code>"direct"</code>) MCP <code>tools/list</code>.</li>
+<li><code>input_schema: dict[str, Any]</code> — JSON Schema object (default <code>{"type": "object", "properties": {}}</code>).</li>
+<li><code>execute: Callable[[dict[str, Any], ExtensionContext], Any]</code> — returns native Python data (<code>repr()</code> in codemode; text or JSON string when <code>"direct"</code>).</li>
+<li><code>exposure: Literal["codemode", "direct", "hidden"] = "codemode"</code>.</li>
+<li><code>annotations: ToolAnnotations</code> — optional MCP hints (<code>read_only_hint</code>, <code>destructive_hint</code>, <code>idempotent_hint</code>, <code>open_world_hint</code>).</li>
+</ul>
+<h2 id="lifecycle-events--dispatch-contracts">Lifecycle Events &amp; Dispatch Contracts<a class="anchor" href="#lifecycle-events--dispatch-contracts" aria-label="Link to Lifecycle Events &amp;amp; Dispatch Contracts">#</a></h2>
+<p>Handlers execute sequentially in extension load order, then registration order. Each event falls into one of four contracts:</p>
+<ol>
+<li><strong>Fail-closed guards</strong> (<code>before_run</code>, <code>before_python</code>, <code>before_cmd</code>, <code>before_mcp</code>): returning <code>block=True</code> <strong>or raising any exception</strong> raises <code>ExtensionBlockedError</code> (a <code>PermissionError</code> subclass) immediately and prevents execution. Non-blocking mutations compose: subsequent handlers receive the updated event.</li>
+<li><strong>Composable transforms</strong> (<code>after_python</code>, <code>after_mcp</code>, <code>inbox_event</code>): handlers run in order, each seeing prior changes. Exceptions in a transform handler are caught so completed results are not lost.</li>
+<li><strong>Actionable boundary</strong> (<code>run_end</code>): the first handler returning a non-empty <code>continue_task</code> schedules one follow-up bare-ADE iteration when <code>returncode == 0</code>, <code>cancelled == False</code>, and <code>iteration &lt; MAX_CONTINUATIONS</code> (<code>8</code>).</li>
+<li><strong>Notifications</strong> (<code>run_start</code>, <code>session_start</code>, <code>session_shutdown</code>, <code>after_cmd</code>): return values are ignored and exceptions are isolated. <code>session_shutdown</code> is guaranteed to fire at most once per server instance.</li>
+</ol>
+<h3 id="event--result-schemas">Event &amp; Result Schemas<a class="anchor" href="#event--result-schemas" aria-label="Link to Event &amp;amp; Result Schemas">#</a></h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Event Name</th>
+<th>Event Model Fields</th>
+<th>Result Model Fields</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>before_run</code></td>
+<td><code>BeforeRunEvent</code>: <code>task: str</code>, <code>agent: str</code>, <code>model: str \| None</code>, <code>cwd: Path</code>, <code>system_prompt: str</code>, <code>env: dict[str, str]</code>, <code>iteration: int</code></td>
+<td><code>BeforeRunResult</code>: <code>task</code>, <code>system_prompt</code>, <code>append_system</code>, <code>env</code>, <code>block: bool = False</code>, <code>reason: str = ""</code></td>
+</tr>
+<tr>
+<td><code>run_start</code></td>
+<td><code>RunStartEvent</code>: <code>task: str</code>, <code>agent: str</code>, <code>model: str \| None</code>, <code>cwd: Path</code>, <code>run_id: str</code>, <code>iteration: int</code></td>
+<td><code>None</code></td>
+</tr>
+<tr>
+<td><code>run_end</code></td>
+<td><code>RunEndEvent</code>: <code>task: str</code>, <code>agent: str</code>, <code>model: str \| None</code>, <code>cwd: Path</code>, <code>run_id: str</code>, <code>returncode: int</code>, <code>cancelled: bool</code>, <code>iteration: int</code></td>
+<td><code>RunEndResult</code>: <code>continue_task: str \| None = None</code></td>
+</tr>
+<tr>
+<td><code>final_output</code></td>
+<td><code>FinalOutputEvent</code>: <code>text: str</code>, <code>status_bar: str</code>, <code>run_id: str</code>, <code>run_dir: Path</code>, <code>agent: str</code>, <code>returncode: int</code>, <code>model: str \| None</code>, <code>snapshot_id: str \| None</code>, <code>duration_s: float</code>, <code>api_duration_s: float \| None</code>, <code>usage: RunUsage</code></td>
+<td><code>FinalOutputResult</code>: <code>text: str \| None</code>, <code>status_bar: str \| None</code></td>
+</tr>
+<tr>
+<td><code>session_start</code></td>
+<td><code>SessionStartEvent</code>: <code>cwd: Path</code>, <code>run_id: str</code>, <code>out_dir: Path</code></td>
+<td><code>None</code></td>
+</tr>
+<tr>
+<td><code>session_shutdown</code></td>
+<td><code>SessionShutdownEvent</code>: <code>cwd: Path</code>, <code>run_id: str</code></td>
+<td><code>None</code></td>
+</tr>
+<tr>
+<td><code>before_python</code></td>
+<td><code>BeforePythonEvent</code>: <code>code: str</code>, <code>timeout_s: int</code>, <code>call_num: int</code></td>
+<td><code>BeforePythonResult</code>: <code>code</code>, <code>timeout_s</code>, <code>block: bool = False</code>, <code>reason: str = ""</code></td>
+</tr>
+<tr>
+<td><code>after_python</code></td>
+<td><code>AfterPythonEvent</code>: <code>code: str</code>, <code>output: str</code>, <code>is_error: bool</code>, <code>call_num: int</code></td>
+<td><code>AfterPythonResult</code>: <code>output</code>, <code>is_error</code></td>
+</tr>
+<tr>
+<td><code>before_cmd</code></td>
+<td><code>BeforeCmdEvent</code>: <code>command: str</code>, <code>timeout_s: int</code></td>
+<td><code>BeforeCmdResult</code>: <code>command</code>, <code>timeout_s</code>, <code>block: bool = False</code>, <code>reason: str = ""</code></td>
+</tr>
+<tr>
+<td><code>after_cmd</code></td>
+<td><code>AfterCmdEvent</code>: <code>job_id: str</code>, <code>command: str</code>, <code>status: str</code>, <code>returncode: int \| None</code>, <code>out_path: Path</code></td>
+<td><code>None</code></td>
+</tr>
+<tr>
+<td><code>before_mcp</code></td>
+<td><code>BeforeMcpEvent</code>: <code>server: str</code>, <code>tool: str</code>, <code>arguments: dict[str, Any]</code></td>
+<td><code>BeforeMcpResult</code>: <code>arguments</code>, <code>block: bool = False</code>, <code>reason: str = ""</code></td>
+</tr>
+<tr>
+<td><code>after_mcp</code></td>
+<td><code>AfterMcpEvent</code>: <code>server: str</code>, <code>tool: str</code>, <code>arguments: dict[str, Any]</code>, <code>result: Any</code>, <code>is_error: bool</code></td>
+<td><code>AfterMcpResult</code>: <code>result</code>, <code>replace_result: bool = False</code>, <code>is_error</code></td>
+</tr>
+<tr>
+<td><code>inbox_event</code></td>
+<td><code>InboxHookEvent</code>: <code>event_id: str</code>, <code>source: str</code>, <code>kind: str</code>, <code>sender: str</code>, <code>priority: str</code>, <code>body: str</code>, <code>data: dict[str, Any]</code></td>
+<td><code>InboxHookResult</code>: <code>body</code>, <code>suppress: bool = False</code></td>
+</tr>
+</tbody>
+</table></div>
+<blockquote>
+<p>[!NOTE]
+In <code>BeforeRunResult</code>, <code>system_prompt</code> replaces the full system prompt; <code>append_system</code> appends a blank-line-separated section when <code>system_prompt</code> is <code>None</code>. In <code>AfterMcpResult</code>, set <code>replace_result=True</code> when replacing <code>result</code> (allowing <code>None</code> as a valid replacement value).</p>
+</blockquote>
+<h2 id="extensioncontext-reference"><code>ExtensionContext</code> Reference<a class="anchor" href="#extensioncontext-reference" aria-label="Link to ExtensionContext Reference">#</a></h2>
+<p>Every event handler, tool <code>execute()</code>, VFS callback, and workflow command receives <code>ctx: ExtensionContext</code>:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Member</th>
+<th>Type / Signature</th>
+<th>Behavior</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>ctx.cwd</code></td>
+<td><code>Path</code></td>
+<td>Resolved project working directory.</td>
+</tr>
+<tr>
+<td><code>ctx.run_dir</code></td>
+<td><code>Path</code></td>
+<td>Current run or session directory (<code>~/.local/state/rio/runs/&lt;run_id&gt;/</code>).</td>
+</tr>
+<tr>
+<td><code>ctx.run_id</code></td>
+<td><code>str</code></td>
+<td>Identifier of the current run or ACP session.</td>
+</tr>
+<tr>
+<td><code>ctx.mode</code></td>
+<td><code>Literal["run", "mcp", "acp", "command"]</code></td>
+<td>Execution surface invoking the extension.</td>
+</tr>
+<tr>
+<td><code>ctx.get_flag(name)</code></td>
+<td><code>bool \| str \| None</code></td>
+<td>Read a registered CLI flag value.</td>
+</tr>
+<tr>
+<td><code>ctx.steer(body, *, sender="extension", priority="high", data=None)</code></td>
+<td><code>bool</code></td>
+<td>Push a steering event into the active <code>EventInbox</code> (returns <code>False</code> if no inbox is attached).</td>
+</tr>
+<tr>
+<td><code>ctx.append_entry(custom_type, data=None, *, extension="")</code></td>
+<td><code>EntryRecord</code></td>
+<td>Append <code>{ts, custom_type, data, extension}</code> to <code>0600</code> <code>&lt;run_dir&gt;/entries.jsonl</code>.</td>
+</tr>
+<tr>
+<td><code>ctx.read_entries(custom_type=None)</code></td>
+<td><code>list[EntryRecord]</code></td>
+<td>Read durable entries from <code>&lt;run_dir&gt;/entries.jsonl</code>, optionally filtered by <code>custom_type</code>.</td>
+</tr>
+<tr>
+<td><code>ctx.exec(command, *, timeout_s=30, cwd=None)</code></td>
+<td><code>ExecResult</code></td>
+<td>Run a host command (<code>str</code> via <code>bash -c</code> or <code>list[str]</code>) in its own process group; returns <code>ExecResult(returncode, stdout, stderr, timed_out)</code>.</td>
+</tr>
+<tr>
+<td><code>ctx.create_snapshot(label="")</code></td>
+<td><code>SnapshotRecord</code></td>
+<td>Capture a git-safe out-of-repo snapshot of <code>ctx.cwd</code>.</td>
+</tr>
+<tr>
+<td><code>ctx.restore_snapshot(snapshot_id, *, force=False)</code></td>
+<td><code>RestoreResult</code></td>
+<td>Conflict-checked restore of a snapshot.</td>
+</tr>
+<tr>
+<td><code>ctx.call_tool(name, arguments=None)</code></td>
+<td><code>Any</code></td>
+<td>Invoke another registered extension tool with recursion-depth protection (<code>MAX_NESTED_TOOL_DEPTH = 16</code>).</td>
+</tr>
+<tr>
+<td><code>ctx.run_agent(task, *, agent="claude", model=None, cwd=None, snapshot=False, append_system="")</code></td>
+<td><code>AgentRunResult</code></td>
+<td>Launch a bare ADE loop as a sub-workflow step (available in <code>"run"</code> and <code>"command"</code> modes; returns <code>AgentRunResult(returncode, run_dir, snapshot_id)</code>).</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="workflow-examples">Workflow Examples<a class="anchor" href="#workflow-examples" aria-label="Link to Workflow Examples">#</a></h2>
+<h3 id="1-plan-then-implement-continuation--guard">1. Plan-Then-Implement Continuation + Guard<a class="anchor" href="#1-plan-then-implement-continuation--guard" aria-label="Link to 1. Plan-Then-Implement Continuation + Guard">#</a></h3>
+<div class="code-wrap"><div class="code-head"><span class="code-label">python</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code><span class="tok-kw">from</span> rio.extensions <span class="tok-kw">import</span> (
+    BeforeCmdEvent,
+    BeforeCmdResult,
+    BeforeRunEvent,
+    BeforeRunResult,
+    ExtensionAPI,
+    ExtensionContext,
+    RunEndEvent,
+    RunEndResult,
+)
+
+EXTENSION_API_VERSION = <span class="tok-num">1</span>
+
+
+<span class="tok-kw">def</span> setup(rio: ExtensionAPI) -&gt; <span class="tok-kw">None</span>:
+    rio.register_flag(
+        <span class="tok-str">&quot;plan-first&quot;</span>, flag_type=<span class="tok-str">&quot;bool&quot;</span>, default=<span class="tok-kw">False</span>, description=<span class="tok-str">&quot;Plan before editing&quot;</span>
+    )
+
+    <span class="tok-kw">def</span> guard_cmd(event: BeforeCmdEvent, ctx: ExtensionContext) -&gt; BeforeCmdResult | <span class="tok-kw">None</span>:
+        <span class="tok-kw">if</span> <span class="tok-str">&quot;rm -rf&quot;</span> <span class="tok-kw">in</span> event.command:
+            <span class="tok-kw">return</span> BeforeCmdResult(block=<span class="tok-kw">True</span>, reason=<span class="tok-str">&quot;Destructive rm -rf is blocked&quot;</span>)
+        <span class="tok-kw">return</span> <span class="tok-kw">None</span>
+
+    <span class="tok-kw">def</span> before_run(event: BeforeRunEvent, ctx: ExtensionContext) -&gt; BeforeRunResult | <span class="tok-kw">None</span>:
+        <span class="tok-kw">if</span> ctx.get_flag(<span class="tok-str">&quot;plan-first&quot;</span>) <span class="tok-kw">and</span> event.iteration == <span class="tok-num">0</span>:
+            <span class="tok-kw">return</span> BeforeRunResult(append_system=<span class="tok-str">&quot;Write a concise plan before editing any files.&quot;</span>)
+        <span class="tok-kw">return</span> <span class="tok-kw">None</span>
+
+    <span class="tok-kw">def</span> after_run(event: RunEndEvent, ctx: ExtensionContext) -&gt; RunEndResult | <span class="tok-kw">None</span>:
+        <span class="tok-kw">if</span> ctx.get_flag(<span class="tok-str">&quot;plan-first&quot;</span>) <span class="tok-kw">and</span> event.iteration == <span class="tok-num">0</span> <span class="tok-kw">and</span> event.returncode == <span class="tok-num">0</span>:
+            <span class="tok-kw">return</span> RunEndResult(continue_task=<span class="tok-str">&quot;Execute the plan and verify with tests.&quot;</span>)
+        <span class="tok-kw">return</span> <span class="tok-kw">None</span>
+
+    rio.on(<span class="tok-str">&quot;before_cmd&quot;</span>, guard_cmd)
+    rio.on(<span class="tok-str">&quot;before_run&quot;</span>, before_run)
+    rio.on(<span class="tok-str">&quot;run_end&quot;</span>, after_run)
+</code></pre></div>
+<div class="code-wrap"><div class="code-head"><span class="code-label">bash</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code>rio ext list -e ./plan_workflow.py
+rio run -e ./plan_workflow.py --plan-first <span class="tok-str">&quot;Refactor auth.py&quot;</span>
+</code></pre></div>
+<h3 id="2-custom-mntnamespace-vfs--codemode-tool">2. Custom <code>/mnt/&lt;namespace&gt;/</code> VFS + Codemode Tool<a class="anchor" href="#2-custom-mntnamespace-vfs--codemode-tool" aria-label="Link to 2. Custom /mnt/&amp;lt;namespace&amp;gt;/ VFS + Codemode Tool">#</a></h3>
+<div class="code-wrap"><div class="code-head"><span class="code-label">python</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code><span class="tok-kw">from</span> typing <span class="tok-kw">import</span> Any
+<span class="tok-kw">from</span> rio.extensions <span class="tok-kw">import</span> ExtensionAPI, ExtensionContext, ToolAnnotations, ToolDefinition
+
+
+<span class="tok-kw">def</span> setup(rio: ExtensionAPI) -&gt; <span class="tok-kw">None</span>:
+    notes: <span class="tok-bi">dict</span>[<span class="tok-bi">str</span>, <span class="tok-bi">str</span>] = {}
+
+    <span class="tok-kw">def</span> read_notes(parts: <span class="tok-bi">list</span>[<span class="tok-bi">str</span>], trailing_slash: <span class="tok-bi">bool</span>, ctx: ExtensionContext) -&gt; <span class="tok-bi">str</span>:
+        <span class="tok-kw">if</span> <span class="tok-kw">not</span> parts:
+            <span class="tok-kw">return</span> <span class="tok-str">&quot;\n&quot;</span>.join(<span class="tok-bi">sorted</span>(notes)) + (<span class="tok-str">&quot;\n&quot;</span> <span class="tok-kw">if</span> notes <span class="tok-kw">else</span> <span class="tok-str">&quot;(empty)\n&quot;</span>)
+        <span class="tok-kw">return</span> notes.get(<span class="tok-str">&quot;/&quot;</span>.join(parts), <span class="tok-str">&quot;&quot;</span>)
+
+    <span class="tok-kw">def</span> write_notes(parts: <span class="tok-bi">list</span>[<span class="tok-bi">str</span>], payload: <span class="tok-bi">str</span>, ctx: ExtensionContext) -&gt; <span class="tok-bi">str</span>:
+        key = <span class="tok-str">&quot;/&quot;</span>.join(parts) <span class="tok-kw">or</span> <span class="tok-str">&quot;default&quot;</span>
+        notes[key] = payload
+        ctx.append_entry(<span class="tok-str">&quot;note_saved&quot;</span>, {<span class="tok-str">&quot;key&quot;</span>: key}, extension=<span class="tok-str">&quot;notes&quot;</span>)
+        <span class="tok-kw">return</span> f<span class="tok-str">&quot;saved {key}\n&quot;</span>
+
+    rio.register_vfs(
+        <span class="tok-str">&quot;notes&quot;</span>,
+        description=<span class="tok-str">&quot;scratch notes shared across python calls (/mnt/notes/&lt;key&gt;)&quot;</span>,
+        read=read_notes,
+        write=write_notes,
+    )
+    rio.register_tool(
+        ToolDefinition(
+            name=<span class="tok-str">&quot;count_notes&quot;</span>,
+            description=<span class="tok-str">&quot;Return the number of saved notes&quot;</span>,
+            input_schema={<span class="tok-str">&quot;type&quot;</span>: <span class="tok-str">&quot;object&quot;</span>, <span class="tok-str">&quot;properties&quot;</span>: {}},
+            execute=<span class="tok-kw">lambda</span> args, ctx: {<span class="tok-str">&quot;count&quot;</span>: <span class="tok-bi">len</span>(notes)},
+            exposure=<span class="tok-str">&quot;codemode&quot;</span>,
+            annotations=ToolAnnotations(read_only_hint=<span class="tok-kw">True</span>),
+        )
+    )
+</code></pre></div>
+<h3 id="3-multi-step-workflow-command-rio-ext-run">3. Multi-Step Workflow Command (<code>rio ext run</code>)<a class="anchor" href="#3-multi-step-workflow-command-rio-ext-run" aria-label="Link to 3. Multi-Step Workflow Command (rio ext run)">#</a></h3>
+<div class="code-wrap"><div class="code-head"><span class="code-label">python</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code><span class="tok-kw">from</span> rio.extensions <span class="tok-kw">import</span> ExtensionAPI, ExtensionContext
+
+
+<span class="tok-kw">def</span> setup(rio: ExtensionAPI) -&gt; <span class="tok-kw">None</span>:
+    <span class="tok-kw">def</span> pr_pipeline(argv: <span class="tok-bi">list</span>[<span class="tok-bi">str</span>], ctx: ExtensionContext) -&gt; <span class="tok-bi">int</span>:
+        target = <span class="tok-str">&quot; &quot;</span>.join(argv) <span class="tok-kw">or</span> <span class="tok-str">&quot;current branch&quot;</span>
+        snap = ctx.create_snapshot(label=<span class="tok-str">&quot;before-pipeline&quot;</span>)
+        step1 = ctx.run_agent(f<span class="tok-str">&quot;Implement requested changes for {target}&quot;</span>)
+        <span class="tok-kw">if</span> step1.returncode != <span class="tok-num">0</span>:
+            ctx.restore_snapshot(snap.snapshot_id)
+            <span class="tok-kw">return</span> step1.returncode
+        step2 = ctx.run_agent(<span class="tok-str">&quot;Review git diff and fix any regressions or missing tests.&quot;</span>)
+        <span class="tok-kw">return</span> step2.returncode
+
+    rio.register_command(<span class="tok-str">&quot;ship&quot;</span>, pr_pipeline, description=<span class="tok-str">&quot;Snapshot, implement, and review&quot;</span>)
+</code></pre></div>
+<div class="code-wrap"><div class="code-head"><span class="code-label">bash</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code>rio ext run ship -e ./pipeline.py <span class="tok-str">&quot;Fix issue 42&quot;</span>
+</code></pre></div>
+<h2 id="formal-guarantees">Formal Guarantees<a class="anchor" href="#formal-guarantees" aria-label="Link to Formal Guarantees">#</a></h2>
+<p>Extension trust isolation, reserved VFS namespace protection, fail-closed guards, bounded continuations, and idempotent shutdown are model-checked in <code>specs/extensions.py::extension_lifecycle_model</code> and proven in <code>tests/lean/RioAgent.lean</code>.</p>
+      <nav class="page-pager" aria-label="Page pagination">
+        <a class="pager-link" href="../../protocols/codemode/index.html">&larr; Small Python Codemode</a>
+        <a class="pager-link" href="../../protocols/mcp/index.html">MCP &amp; Extensions &rarr;</a>
+      </nav>
+    </article>
+  </main>
+
+  <aside class="toc-col" aria-label="On this page"><div class="toc-title">On this page</div><ul class="toc-list"><li><a href="#versioning--stability">Versioning &amp;amp; Stability</a></li><li><a href="#discovery--trust-boundary">Discovery &amp;amp; Trust Boundary</a></li><li><a href="#extensionapi-reference">ExtensionAPI Reference</a></li><li class="toc-h3"><a href="#tool-exposure-modes">Tool Exposure Modes</a></li><li><a href="#lifecycle-events--dispatch-contracts">Lifecycle Events &amp;amp; Dispatch Contracts</a></li><li class="toc-h3"><a href="#event--result-schemas">Event &amp;amp; Result Schemas</a></li><li><a href="#extensioncontext-reference">ExtensionContext Reference</a></li><li><a href="#workflow-examples">Workflow Examples</a></li><li class="toc-h3"><a href="#1-plan-then-implement-continuation--guard">1. Plan-Then-Implement Continuation + Guard</a></li><li class="toc-h3"><a href="#2-custom-mntnamespace-vfs--codemode-tool">2. Custom /mnt/&amp;lt;namespace&amp;gt;/ VFS + Codemode Tool</a></li><li class="toc-h3"><a href="#3-multi-step-workflow-command-rio-ext-run">3. Multi-Step Workflow Command (rio ext run)</a></li><li><a href="#formal-guarantees">Formal Guarantees</a></li></ul></aside>
+</div>
+
+<div class="search-backdrop" id="search-backdrop" role="dialog" aria-modal="true" aria-label="Search documentation">
+  <div class="search-modal">
+    <div class="search-input-wrap">
+      <input class="search-input" id="search-input" type="search" placeholder="Search CLI, codemode, MCP extensions, ACP..." autocomplete="off">
+    </div>
+    <div class="search-results" id="search-results"></div>
+  </div>
+</div>
+
+<script src="../../assets/docs.js"></script>
+</body>
+</html>

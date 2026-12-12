@@ -1,0 +1,318 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Settings — Rio</title>
+<meta name="description" content="User-owned ~/.config/rio/config.json and mcp.json, env_policy, net_policy, hooks, snapshots, and OAuth.">
+<link rel="canonical" href="https://soasme.github.io/rio/manual/settings/">
+<link rel="icon" type="image/svg+xml" href="../../assets/logo.svg">
+<link rel="apple-touch-icon" sizes="180x180" href="../../assets/apple-touch-icon.png">
+<link rel="manifest" href="../../manifest.webmanifest">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#141413" media="(prefers-color-scheme: dark)">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Rio">
+<meta property="og:title" content="Settings — Rio">
+<meta property="og:description" content="User-owned ~/.config/rio/config.json and mcp.json, env_policy, net_policy, hooks, snapshots, and OAuth.">
+<meta property="og:url" content="https://soasme.github.io/rio/manual/settings/">
+<meta property="og:image" content="https://soasme.github.io/rio/assets/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Rio: Run coding agent CLIs headless with Small Python codemode over MCP, MCP extensions, and ACP v1.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Settings — Rio">
+<meta name="twitter:description" content="User-owned ~/.config/rio/config.json and mcp.json, env_policy, net_policy, hooks, snapshots, and OAuth.">
+<meta name="twitter:image" content="https://soasme.github.io/rio/assets/og.png">
+<script type="application/ld+json">{"@context": "https://schema.org", "@graph": [{"@type": "TechArticle", "headline": "Settings", "description": "User-owned ~/.config/rio/config.json and mcp.json, env_policy, net_policy, hooks, snapshots, and OAuth.", "url": "https://soasme.github.io/rio/manual/settings/", "image": "https://soasme.github.io/rio/assets/og.png", "author": {"@type": "Person", "name": "Ju Lin"}, "publisher": {"@type": "Organization", "name": "Rio", "url": "https://soasme.github.io/rio/"}}, {"@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "Home", "item": "https://soasme.github.io/rio/"}, {"@type": "ListItem", "position": 2, "name": "Guides"}, {"@type": "ListItem", "position": 3, "name": "Settings", "item": "https://soasme.github.io/rio/manual/settings/"}]}]}</script>
+<script>(function(){try{var t=localStorage.getItem("docs-theme");if(t)document.documentElement.setAttribute("data-theme",t);}catch(_){}})();</script>
+<link rel="stylesheet" href="../../assets/docs.css">
+</head>
+<body data-root="../../">
+<header class="site-header">
+  <div class="header-inner">
+    <div class="header-left">
+      <button class="menu-toggle" id="menu-toggle" type="button" aria-label="Menu">&#9776;</button>
+      <a class="brand" href="../../index.html"><svg class="brand-mark" viewBox="0 0 24 24" width="18" height="18" fill="none" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2" stroke="currentColor" stroke-width="2"/><path d="M8 8.5L12 12L8 15.5M13 15.5H16.5" stroke="var(--accent)" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Rio</span><span class="version-tag">0.19.0</span></a>
+      <nav class="top-nav" aria-label="Primary navigation">
+        <a href="../../index.html">Get Started</a><a href="../../manual/cli/index.html" class="active">Guides</a><a href="../../protocols/oafs/index.html">Protocols</a><a href="../../verification/formal/index.html">Verification</a><span class="nav-sep" aria-hidden="true"></span><a class="eco-link" href="https://github.com/soasme/small-python">Small Python &nearr;</a><a class="eco-link" href="https://temporal-typing.julin.ai/">Temporal Typing &nearr;</a><a class="eco-link" href="https://tanny.julin.ai/">Tanny &nearr;</a>
+      </nav>
+    </div>
+    <div class="header-right">
+      <button class="search-trigger" id="search-trigger" type="button"><span>Search</span><kbd>&#8984;K</kbd></button>
+      <button class="icon-btn" id="theme-toggle" type="button" title="Toggle theme" aria-label="Toggle theme">&#9790;</button>
+      <a class="icon-btn" href="https://github.com/soasme/rio" target="_blank" rel="noopener" title="GitHub" aria-label="GitHub"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.57.1.78-.25.78-.55v-1.94c-3.2.7-3.87-1.54-3.87-1.54-.52-1.33-1.28-1.68-1.28-1.68-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.76 2.7 1.25 3.36.96.1-.75.4-1.25.73-1.54-2.55-.29-5.23-1.28-5.23-5.68 0-1.25.45-2.28 1.18-3.08-.12-.29-.51-1.46.11-3.04 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.78 0c2.2-1.49 3.17-1.18 3.17-1.18.62 1.58.23 2.75.11 3.04.74.8 1.18 1.83 1.18 3.08 0 4.41-2.69 5.38-5.25 5.67.41.36.78 1.06.78 2.14v3.17c0 .31.21.66.79.55A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/></svg></a>
+    </div>
+  </div>
+</header>
+
+<div class="sidebar-backdrop" id="sidebar-backdrop"></div>
+<div class="layout">
+  <nav class="sidebar" id="sidebar" aria-label="Documentation sidebar">
+    <div class="nav-group"><div class="nav-group-title">Get Started</div><ul class="nav-list"><li><a href="../../index.html">Rio</a></li><li><a href="../../get-started/why/index.html">Why Rio?</a></li><li><a href="../../get-started/quickstart/index.html">Quick Start</a></li></ul></div>
+<div class="nav-group"><div class="nav-group-title">Guides</div><ul class="nav-list"><li><a href="../../manual/cli/index.html">CLI Reference</a></li><li><a href="../../manual/settings/index.html" class="active">Settings</a></li><li><a href="../../manual/agents/index.html">Agent CLIs</a></li><li><a href="../../manual/skills/index.html">Skills</a></li><li><a href="../../manual/steering/index.html">Steering &amp; Event Inbox</a></li><li><a href="../../manual/sdk/index.html">Python SDK</a></li></ul></div>
+<div class="nav-group"><div class="nav-group-title">Protocols</div><ul class="nav-list"><li><a href="../../protocols/oafs/index.html">Open Agent File System (OAFS v1)</a></li><li><a href="../../protocols/codemode/index.html">Small Python Codemode</a></li><li><a href="../../protocols/extensions/index.html">Extensions API (v1)</a></li><li><a href="../../protocols/mcp/index.html">MCP &amp; Extensions</a></li><li><a href="../../protocols/acp/index.html">ACP v1 (Editors)</a></li></ul></div>
+<div class="nav-group"><div class="nav-group-title">Verification</div><ul class="nav-list"><li><a href="../../verification/architecture/index.html">Architecture</a></li><li><a href="../../verification/formal/index.html">Formal Verification</a></li><li><a href="../../verification/evals/index.html">Evaluations</a></li></ul></div>
+<div class="nav-group"><div class="nav-group-title">Reference</div><ul class="nav-list"><li><a href="../../changelog/index.html">Changelog</a></li></ul></div>
+<div class="nav-group"><div class="nav-group-title">Ecosystem</div><ul class="nav-list"><li><a href="../../index.html" class="active">Rio</a></li><li><a href="https://github.com/soasme/small-python">Small Python &nearr;</a></li><li><a href="https://temporal-typing.julin.ai/">Temporal Typing &nearr;</a></li><li><a href="https://tanny.julin.ai/">Tanny &nearr;</a></li></ul></div>
+  </nav>
+
+  <main class="content-col">
+    <article class="content-inner">
+      <div class="breadcrumbs">Guides</div>
+      <h1>Settings</h1>
+      <p>Rio configures external MCP servers and subprocess environment policies strictly from user-owned files under <code>~/.config/rio/</code> (or explicit ACP client requests). Repository files such as <code>&lt;cwd&gt;/.mcp.json</code> are never auto-loaded, so opening an untrusted checkout cannot execute commands or inject MCP servers.</p>
+<h2 id="mcp-servers-configriomcpjson">MCP Servers (<code>~/.config/rio/mcp.json</code>)<a class="anchor" href="#mcp-servers-configriomcpjson" aria-label="Link to MCP Servers (~/.config/rio/mcp.json)">#</a></h2>
+<p>Rio connects external MCP servers into Small Python codemode lazily on first use. Define user-wide servers in <code>~/.config/rio/mcp.json</code> using the standard <code>mcpServers</code> object:</p>
+<div class="code-wrap"><div class="code-head"><span class="code-label">json</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code>{
+  <span class="tok-tt">&quot;mcpServers&quot;</span>: {
+    <span class="tok-tt">&quot;filesystem&quot;</span>: {
+      <span class="tok-tt">&quot;command&quot;</span>: <span class="tok-str">&quot;npx&quot;</span>,
+      <span class="tok-tt">&quot;args&quot;</span>: [<span class="tok-str">&quot;-y&quot;</span>, <span class="tok-str">&quot;@modelcontextprotocol/server-filesystem&quot;</span>, <span class="tok-str">&quot;/workspace&quot;</span>],
+      <span class="tok-tt">&quot;env&quot;</span>: {
+        <span class="tok-tt">&quot;LOG_LEVEL&quot;</span>: <span class="tok-str">&quot;${MCP_LOG_LEVEL}&quot;</span>
+      }
+    },
+    <span class="tok-tt">&quot;docs&quot;</span>: {
+      <span class="tok-tt">&quot;url&quot;</span>: <span class="tok-str">&quot;https://mcp.example.com/mcp&quot;</span>,
+      <span class="tok-tt">&quot;headers&quot;</span>: {
+        <span class="tok-tt">&quot;Authorization&quot;</span>: <span class="tok-str">&quot;Bearer ${DOCS_TOKEN}&quot;</span>
+      }
+    }
+  }
+}
+</code></pre></div>
+<p>Each server entry must specify <strong>either</strong> <code>command</code> (stdio transport) <strong>or</strong> <code>url</code> (Streamable HTTP transport, <code>http://</code> or <code>https://</code>), never both. HTTP URLs must include a host and reject userinfo (<code>user:pass@</code>), fragments (<code>#...</code>), port <code>0</code>, and control characters. HTTP header names must be valid RFC 7230 tokens and values cannot contain <code>\r</code>, <code>\n</code>, or NUL bytes.</p>
+<h3 id="server-naming-rules">Server Naming Rules<a class="anchor" href="#server-naming-rules" aria-label="Link to Server Naming Rules">#</a></h3>
+<p>Server names must match <code>^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$</code>: start with an ASCII letter or digit, contain only letters, digits, <code>.</code>, <code>_</code>, or <code>-</code>, and be at most 128 characters.</p>
+<h3 id="environment-expansion">Environment Expansion<a class="anchor" href="#environment-expansion" aria-label="Link to Environment Expansion">#</a></h3>
+<p>In <code>~/.config/rio/mcp.json</code>, <code>${VAR}</code> references inside <code>env</code>, <code>headers</code>, and <code>oauth</code> string fields expand from the host environment when loaded. Unset variables expand to the empty string.</p>
+<h2 id="command-environment-policy-configrioconfigjson">Command Environment Policy (<code>~/.config/rio/config.json</code>)<a class="anchor" href="#command-environment-policy-configrioconfigjson" aria-label="Link to Command Environment Policy (~/.config/rio/config.json)">#</a></h2>
+<p>Commands submitted to <code>/cmd</code> run with a filtered copy of the host environment so host API keys, secrets, and tokens do not leak to untrusted repository scripts or build tools.</p>
+<p>By default (<code>inherit: "all"</code>), Rio drops any variable matching <code>*KEY*</code>, <code>*SECRET*</code>, <code>*TOKEN*</code>, <code>*PASS*</code>, <code>*PWD*</code>, <code>*CREDENTIAL*</code>, <code>*AUTH*</code>, <code>*COOKIE*</code>, <code>*PRIVATE*</code>, <code>SSH_AUTH_SOCK</code>, <code>GPG_AGENT_INFO</code>, <code>KUBECONFIG</code>, <code>DATABASE_URL</code>, or <code>REDIS_URL</code> (case-insensitive), plus <code>RIO_MCP_SOCKET_TOKEN</code>. Git identity (<code>GIT_AUTHOR_*</code>, <code>GIT_COMMITTER_*</code>), <code>PWD</code>, and <code>OLDPWD</code> are kept. You can customize this policy only in user-owned <code>~/.config/rio/config.json</code>:</p>
+<div class="code-wrap"><div class="code-head"><span class="code-label">json</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code>{
+  <span class="tok-tt">&quot;env_policy&quot;</span>: {
+    <span class="tok-tt">&quot;inherit&quot;</span>: <span class="tok-str">&quot;all&quot;</span>,
+    <span class="tok-tt">&quot;drop_secrets&quot;</span>: <span class="tok-kw">true</span>,
+    <span class="tok-tt">&quot;exclude&quot;</span>: [<span class="tok-str">&quot;AWS_*&quot;</span>],
+    <span class="tok-tt">&quot;include_only&quot;</span>: [],
+    <span class="tok-tt">&quot;set&quot;</span>: {
+      <span class="tok-tt">&quot;CI&quot;</span>: <span class="tok-str">&quot;1&quot;</span>
+    }
+  }
+}
+</code></pre></div>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Default</th>
+<th>Behavior</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>inherit</code></td>
+<td><code>"all"</code></td>
+<td><code>"all"</code> inherits host env; <code>"core"</code> keeps only minimal POSIX/macOS vars (<code>HOME</code>, <code>LANG</code>, <code>LC_ALL</code>, <code>LC_CTYPE</code>, <code>LOGNAME</code>, <code>PATH</code>, <code>SHELL</code>, <code>TERM</code>, <code>TMPDIR</code>, <code>USER</code>, <code>TZ</code>); <code>"none"</code> starts empty.</td>
+</tr>
+<tr>
+<td><code>drop_secrets</code></td>
+<td><code>true</code></td>
+<td>When <code>true</code>, drops the default secret patterns above (dropping <code>RIO_MCP_SOCKET_TOKEN</code> and host API secrets). Your <code>exclude</code> patterns always apply.</td>
+</tr>
+<tr>
+<td><code>exclude</code></td>
+<td><code>[]</code></td>
+<td>Additional case-insensitive glob patterns removed after inheritance.</td>
+</tr>
+<tr>
+<td><code>include_only</code></td>
+<td><code>[]</code></td>
+<td>When non-empty, keeps only matching variable names (still filtered by <code>drop_secrets</code> and <code>exclude</code>).</td>
+</tr>
+<tr>
+<td><code>set</code></td>
+<td><code>{}</code></td>
+<td>Explicit literal key/value overrides applied last.</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="lifecycle-hooks-configrioconfigjson">Lifecycle Hooks (<code>~/.config/rio/config.json</code>)<a class="anchor" href="#lifecycle-hooks-configrioconfigjson" aria-label="Link to Lifecycle Hooks (~/.config/rio/config.json)">#</a></h2>
+<p>Define user-owned shell hooks under <code>"hooks"</code> in <code>~/.config/rio/config.json</code> (never loaded from a repository). They are the language-agnostic form of the <a href="../../protocols/extensions/">extension</a> <code>before_cmd</code>/<code>after_cmd</code>/<code>before_mcp</code>/<code>after_mcp</code> events: <code>rio mcp</code> installs them as a built-in <code>shell_hooks</code> extension that runs after any loaded extensions, so they apply uniformly across all agent CLIs (<code>claude</code>, <code>codex</code>, <code>gemini</code>, <code>agy</code>):</p>
+<div class="code-wrap"><div class="code-head"><span class="code-label">json</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code>{
+  <span class="tok-tt">&quot;hooks&quot;</span>: {
+    <span class="tok-tt">&quot;timeout_s&quot;</span>: <span class="tok-num">30</span>,
+    <span class="tok-tt">&quot;pre_cmd&quot;</span>: [<span class="tok-str">&quot;python3 ~/.config/rio/hooks/guard_cmd.py&quot;</span>],
+    <span class="tok-tt">&quot;post_cmd&quot;</span>: [],
+    <span class="tok-tt">&quot;pre_mcp&quot;</span>: [<span class="tok-str">&quot;python3 ~/.config/rio/hooks/guard_mcp.py&quot;</span>],
+    <span class="tok-tt">&quot;post_mcp&quot;</span>: []
+  }
+}
+</code></pre></div>
+<ul>
+<li>Each hook receives one JSON line on stdin (<code>event</code>, <code>cwd</code>, plus <code>command</code>/<code>timeout_s</code> for <code>cmd</code> hooks or <code>server</code>/<code>tool</code>/<code>arguments</code> for <code>mcp</code> hooks) and runs in its own process group with a strict timeout (<code>1</code> to <code>300</code> seconds, default <code>30</code>).</li>
+<li>A nonzero exit code or timeout from <code>pre_cmd</code> or <code>pre_mcp</code> blocks the operation before it starts and returns the hook's stderr/stdout message to the model as a <code>PermissionError</code> (<code>Extension before_cmd blocked: pre_cmd hook: &lt;message&gt;</code>).</li>
+<li><code>post_cmd</code> and <code>post_mcp</code> run after completion on a best-effort basis.</li>
+</ul>
+<h2 id="workspace-snapshots-configrioconfigjson">Workspace Snapshots (<code>~/.config/rio/config.json</code>)<a class="anchor" href="#workspace-snapshots-configrioconfigjson" aria-label="Link to Workspace Snapshots (~/.config/rio/config.json)">#</a></h2>
+<p>Set <code>"snapshots": true</code> in <code>~/.config/rio/config.json</code> (or pass <code>--snapshot</code> to <code>rio run</code>) to automatically capture an out-of-repo git snapshot before every <code>rio run</code> or <code>rio acp</code> turn and record the post-turn baseline on completion.</p>
+<p>Snapshots live under <code>~/.local/state/rio/snapshots/&lt;workspace-hash&gt;/repo.git</code>, run git with <code>core.fsmonitor=false</code>, <code>core.hooksPath=/dev/null</code>, and isolated config (<code>GIT_CONFIG_NOSYSTEM=1</code>, <code>GIT_CONFIG_GLOBAL=/dev/null</code>), skip files ignored by the workspace's <code>.gitignore</code> files, <code>.venv/</code>, <code>venv/</code>, <code>node_modules/</code>, <code>__pycache__/</code>, <code>.mypy_cache/</code>, <code>.pytest_cache/</code>, <code>.ruff_cache/</code>, <code>.tox/</code>, <code>.git/</code>, nested git repositories, symlinks, and files larger than 1 MiB, keep the newest 50 snapshots per workspace, and refuse to overwrite post-run local edits during <code>rio snapshot restore</code> unless <code>--force</code> is passed.</p>
+<h2 id="watchdog-configjson">Watchdog (<code>config.json</code>)<a class="anchor" href="#watchdog-configjson" aria-label="Link to Watchdog (config.json)">#</a></h2>
+<p><code>rio run</code> and <code>rio acp</code> stop an agent CLI that makes no progress, so a run never hangs until restarted. Progress is a line on the CLI's stdout or a <code>python</code> or direct extension tool call. A running call holds the clock, so a call may use the whole <code>timeout_s</code> the model chose. After <code>watchdog_idle_s</code> seconds without progress (default <code>1800</code>), Rio stops the CLI's process group. <code>rio run</code> then exits with code <code>124</code> and a message on stderr, and <code>rio acp</code> ends the turn with an error. Set <code>"watchdog_idle_s": 0</code> to turn it off.</p>
+<p><code>rio mcp</code> keeps one file in <code>&lt;run_dir&gt;/busy/</code> while each call runs. A standalone <code>rio mcp</code> writes none. When stdout is not captured (<code>rio run</code> writing straight to a terminal), only tool calls count as progress.</p>
+<h2 id="extensions-configrioconfigjson--configrioextensions">Extensions (<code>~/.config/rio/config.json</code> &amp; <code>~/.config/rio/extensions/</code>)<a class="anchor" href="#extensions-configrioconfigjson--configrioextensions" aria-label="Link to Extensions (~/.config/rio/config.json &amp;amp; ~/.config/rio/extensions/)">#</a></h2>
+<p>Place Python extensions in <code>~/.config/rio/extensions/&lt;name&gt;.py</code> or <code>~/.config/rio/extensions/&lt;pkg&gt;/__init__.py</code>, or list explicit paths or installed module names in <code>~/.config/rio/config.json</code>:</p>
+<div class="code-wrap"><div class="code-head"><span class="code-label">json</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code>{
+  <span class="tok-tt">&quot;extensions&quot;</span>: [
+    <span class="tok-str">&quot;~/my-workflows/plan_mode.py&quot;</span>,
+    <span class="tok-str">&quot;~/my-workflows/pr_review&quot;</span>,
+    <span class="tok-str">&quot;rio_sandbox&quot;</span>
+  ]
+}
+</code></pre></div>
+<p>Repository directories (<code>&lt;cwd&gt;/.rio/extensions/</code>) are never auto-loaded. See <a href="../../protocols/extensions/">Extensions API (v1)</a> for the full contract.</p>
+<h2 id="network-policy-configrioconfigjson">Network Policy (<code>~/.config/rio/config.json</code>)<a class="anchor" href="#network-policy-configrioconfigjson" aria-label="Link to Network Policy (~/.config/rio/config.json)">#</a></h2>
+<p>Control <code>/net/</code> networking (TCP, UDP, TLS, <code>cs</code>, <code>dns</code>) under <code>"net_policy"</code> in <code>~/.config/rio/config.json</code> (never read from a repository):</p>
+<div class="code-wrap"><div class="code-head"><span class="code-label">json</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code>{
+  <span class="tok-tt">&quot;net_policy&quot;</span>: {
+    <span class="tok-tt">&quot;enabled&quot;</span>: <span class="tok-kw">true</span>,
+    <span class="tok-tt">&quot;allow_hosts&quot;</span>: [],
+    <span class="tok-tt">&quot;deny_hosts&quot;</span>: [<span class="tok-str">&quot;*.internal&quot;</span>],
+    <span class="tok-tt">&quot;allow_metadata&quot;</span>: <span class="tok-kw">false</span>,
+    <span class="tok-tt">&quot;allow_non_loopback_bind&quot;</span>: <span class="tok-kw">false</span>
+  }
+}
+</code></pre></div>
+<ul>
+<li>Cloud metadata and link-local addresses (<code>169.254.169.254</code>, <code>fd00:ec2::254</code>, <code>169.254.0.0/16</code>, <code>fe80::/10</code>, <code>metadata.google.internal</code>) are blocked unless <code>"allow_metadata": true</code>.</li>
+<li><code>announce</code> binds only to loopback (<code>127.0.0.1</code> / <code>::1</code>; <code>*</code> maps to <code>127.0.0.1</code>) unless <code>"allow_non_loopback_bind": true</code>.</li>
+<li><strong>Scope</strong>: <code>net_policy</code> governs <code>/net/</code> only. <code>/cmd/</code> subprocesses (for example <code>curl</code>) keep your normal network access, so this is not an egress firewall. For enforced egress control, run Rio in a container or VM with a network policy.</li>
+</ul>
+<h2 id="acp-model-catalog-configrioconfigjson">ACP Model Catalog (<code>~/.config/rio/config.json</code>)<a class="anchor" href="#acp-model-catalog-configrioconfigjson" aria-label="Link to ACP Model Catalog (~/.config/rio/config.json)">#</a></h2>
+<p>Override the model dropdown options shown in <code>rio acp</code> for any agent CLI under <code>"models"</code> in <code>~/.config/rio/config.json</code>:</p>
+<div class="code-wrap"><div class="code-head"><span class="code-label">json</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code>{
+  <span class="tok-tt">&quot;models&quot;</span>: {
+    <span class="tok-tt">&quot;claude&quot;</span>: [<span class="tok-str">&quot;opus&quot;</span>, <span class="tok-str">&quot;sonnet&quot;</span>, <span class="tok-str">&quot;haiku&quot;</span>],
+    <span class="tok-tt">&quot;codex&quot;</span>: [<span class="tok-str">&quot;gpt-5.4&quot;</span>, <span class="tok-str">&quot;gpt-5.3-codex&quot;</span>, <span class="tok-str">&quot;o3&quot;</span>],
+    <span class="tok-tt">&quot;gemini&quot;</span>: [<span class="tok-str">&quot;gemini-2.5-pro&quot;</span>, <span class="tok-str">&quot;gemini-2.5-flash&quot;</span>]
+  }
+}
+</code></pre></div>
+<h2 id="directory-layout">Directory Layout<a class="anchor" href="#directory-layout" aria-label="Link to Directory Layout">#</a></h2>
+<p>Rio follows the <a href="https://specifications.freedesktop.org/basedir-spec/latest/">XDG Base Directory</a> layout: config in <code>$XDG_CONFIG_HOME/rio</code> (default <code>~/.config/rio</code>), runs and snapshots in <code>$XDG_STATE_HOME/rio</code> (default <code>~/.local/state/rio</code>). While only the legacy <code>~/.rio</code> exists, Rio keeps using it. To migrate:</p>
+<div class="code-wrap"><div class="code-head"><span class="code-label">bash</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code>mkdir -p ~/.config/rio ~/.local/state/rio
+mv ~/.rio/runs ~/.rio/snapshots ~/.local/state/rio/ 2&gt;/dev/null
+mv ~/.rio/* ~/.config/rio/ &amp;&amp; rmdir ~/.rio
+</code></pre></div>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Path</th>
+<th>Mode</th>
+<th>Purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>~/.config/rio/mcp.json</code></td>
+<td>user</td>
+<td>Global external MCP server definitions (<code>${VAR}</code> expanded).</td>
+</tr>
+<tr>
+<td><code>~/.config/rio/config.json</code></td>
+<td>user</td>
+<td><code>env_policy</code>, <code>hooks</code>, <code>snapshots</code>, <code>watchdog_idle_s</code>, and <code>extensions</code> configuration.</td>
+</tr>
+<tr>
+<td><code>~/.config/rio/extensions/</code></td>
+<td>user</td>
+<td>Auto-discovered Python extensions (<code>*.py</code> excluding <code>_*.py</code>, <code>&lt;pkg&gt;/__init__.py</code>).</td>
+</tr>
+<tr>
+<td><code>~/.local/state/rio/runs/&lt;run_id&gt;/out/</code></td>
+<td>user</td>
+<td>Numbered full codemode outputs (<code>0001.txt</code>, ...) and <code>/cmd</code> outputs (<code>cmd-0001.txt</code>, ...).</td>
+</tr>
+<tr>
+<td><code>~/.local/state/rio/runs/&lt;run_id&gt;/inbox/</code></td>
+<td><code>0700</code> dirs, <code>0600</code> files</td>
+<td>Maildir steering and event inbox (Rio Event Protocol v1).</td>
+</tr>
+<tr>
+<td><code>~/.local/state/rio/runs/&lt;run_id&gt;/run.json</code></td>
+<td><code>0600</code></td>
+<td>Active run registration (<code>run_id</code>, <code>pid</code>, <code>cwd</code>, <code>started_at</code>); removed on close.</td>
+</tr>
+<tr>
+<td><code>~/.local/state/rio/runs/&lt;run_id&gt;/meter.json</code></td>
+<td><code>0600</code></td>
+<td>Run meter (start time, context size, tokens, cost) read by <code>rio mcp</code> for the <code>[meter: ...]</code> line.</td>
+</tr>
+<tr>
+<td><code>~/.local/state/rio/runs/&lt;run_id&gt;/entries.jsonl</code></td>
+<td><code>0600</code></td>
+<td>Durable non-context entries written by extensions (<code>append_entry()</code>).</td>
+</tr>
+<tr>
+<td><code>~/.local/state/rio/snapshots/&lt;hash&gt;/</code></td>
+<td>user</td>
+<td>Out-of-repo bare git store (<code>repo.git</code>); each snapshot is a ref under <code>refs/rio/snapshots/</code>.</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="oauth-client-credentials">OAuth Client Credentials<a class="anchor" href="#oauth-client-credentials" aria-label="Link to OAuth Client Credentials">#</a></h2>
+<p>HTTP MCP servers can declare an <code>oauth</code> object for the <code>io.modelcontextprotocol/oauth-client-credentials</code> extension (<code>ext-auth</code>). Supply either <code>clientSecret</code> or <code>privateKeyFile</code> (never both):</p>
+<div class="code-wrap"><div class="code-head"><span class="code-label">json</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code>{
+  <span class="tok-tt">&quot;mcpServers&quot;</span>: {
+    <span class="tok-tt">&quot;internal-api&quot;</span>: {
+      <span class="tok-tt">&quot;url&quot;</span>: <span class="tok-str">&quot;https://api.example.com/mcp&quot;</span>,
+      <span class="tok-tt">&quot;oauth&quot;</span>: {
+        <span class="tok-tt">&quot;clientId&quot;</span>: <span class="tok-str">&quot;${OAUTH_CLIENT_ID}&quot;</span>,
+        <span class="tok-tt">&quot;clientSecret&quot;</span>: <span class="tok-str">&quot;${OAUTH_CLIENT_SECRET}&quot;</span>,
+        <span class="tok-tt">&quot;scope&quot;</span>: <span class="tok-str">&quot;mcp:read mcp:write&quot;</span>
+      }
+    },
+    <span class="tok-tt">&quot;private-jwt-api&quot;</span>: {
+      <span class="tok-tt">&quot;url&quot;</span>: <span class="tok-str">&quot;https://secure.example.com/mcp&quot;</span>,
+      <span class="tok-tt">&quot;oauth&quot;</span>: {
+        <span class="tok-tt">&quot;clientId&quot;</span>: <span class="tok-str">&quot;rio-agent&quot;</span>,
+        <span class="tok-tt">&quot;privateKeyFile&quot;</span>: <span class="tok-str">&quot;~/.config/rio/keys/mcp-client.pem&quot;</span>,
+        <span class="tok-tt">&quot;keyId&quot;</span>: <span class="tok-str">&quot;key-2026-01&quot;</span>
+      }
+    }
+  }
+}
+</code></pre></div>
+<p>When the server responds with HTTP <code>401</code>, Rio discovers RFC 9728 Protected Resource Metadata and RFC 8414 / OIDC Authorization Server Metadata, requests a token with <code>grant_type=client_credentials</code> and RFC 8707 <code>resource</code>, and retries once. See <a href="../../protocols/mcp/">MCP &amp; Extensions</a> for details.</p>
+<h2 id="acp-per-session-servers">ACP Per-Session Servers<a class="anchor" href="#acp-per-session-servers" aria-label="Link to ACP Per-Session Servers">#</a></h2>
+<p>When an editor opens a session via <code>rio acp</code> (<code>session/new</code> with <code>mcpServers</code>), Rio validates the client-supplied list and holds it in memory behind a private <code>0600</code> Unix domain socket (<code>--mcp-socket</code>), authenticated by a per-session random bearer token in <code>RIO_MCP_SOCKET_TOKEN</code>.</p>
+<ul>
+<li><strong>Zero credentials on disk</strong>: session MCP headers and env secrets are never written to a JSON file.</li>
+<li><strong>Literal values</strong>: client-supplied <code>env</code> and <code>headers</code> are never expanded from <code>${VAR}</code> on the host, and duplicate keys are rejected.</li>
+<li><strong>No collisions</strong>: session server names cannot duplicate each other or collide with names in <code>~/.config/rio/mcp.json</code>.</li>
+<li><strong>Clean teardown</strong>: the Unix socket and its <code>0700</code> parent directory are removed when <code>rio acp</code> closes.</li>
+<li><strong>Sanitized errors</strong>: transport failures never echo URLs, headers, or credentials.</li>
+</ul>
+      <nav class="page-pager" aria-label="Page pagination">
+        <a class="pager-link" href="../../manual/cli/index.html">&larr; CLI Reference</a>
+        <a class="pager-link" href="../../manual/agents/index.html">Agent CLIs &rarr;</a>
+      </nav>
+    </article>
+  </main>
+
+  <aside class="toc-col" aria-label="On this page"><div class="toc-title">On this page</div><ul class="toc-list"><li><a href="#mcp-servers-configriomcpjson">MCP Servers (~/.config/rio/mcp.json)</a></li><li class="toc-h3"><a href="#server-naming-rules">Server Naming Rules</a></li><li class="toc-h3"><a href="#environment-expansion">Environment Expansion</a></li><li><a href="#command-environment-policy-configrioconfigjson">Command Environment Policy (~/.config/rio/config.json)</a></li><li><a href="#lifecycle-hooks-configrioconfigjson">Lifecycle Hooks (~/.config/rio/config.json)</a></li><li><a href="#workspace-snapshots-configrioconfigjson">Workspace Snapshots (~/.config/rio/config.json)</a></li><li><a href="#watchdog-configjson">Watchdog (config.json)</a></li><li><a href="#extensions-configrioconfigjson--configrioextensions">Extensions (~/.config/rio/config.json &amp;amp; ~/.config/rio/extensions/)</a></li><li><a href="#network-policy-configrioconfigjson">Network Policy (~/.config/rio/config.json)</a></li><li><a href="#acp-model-catalog-configrioconfigjson">ACP Model Catalog (~/.config/rio/config.json)</a></li><li><a href="#directory-layout">Directory Layout</a></li><li><a href="#oauth-client-credentials">OAuth Client Credentials</a></li><li><a href="#acp-per-session-servers">ACP Per-Session Servers</a></li></ul></aside>
+</div>
+
+<div class="search-backdrop" id="search-backdrop" role="dialog" aria-modal="true" aria-label="Search documentation">
+  <div class="search-modal">
+    <div class="search-input-wrap">
+      <input class="search-input" id="search-input" type="search" placeholder="Search CLI, codemode, MCP extensions, ACP..." autocomplete="off">
+    </div>
+    <div class="search-results" id="search-results"></div>
+  </div>
+</div>
+
+<script src="../../assets/docs.js"></script>
+</body>
+</html>

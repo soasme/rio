@@ -1,0 +1,407 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CLI Reference — Rio</title>
+<meta name="description" content="rio run, rio mcp, rio acp, rio ext, rio snapshot, rio steer, rio version.">
+<link rel="canonical" href="https://soasme.github.io/rio/manual/cli/">
+<link rel="icon" type="image/svg+xml" href="../../assets/logo.svg">
+<link rel="apple-touch-icon" sizes="180x180" href="../../assets/apple-touch-icon.png">
+<link rel="manifest" href="../../manifest.webmanifest">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#141413" media="(prefers-color-scheme: dark)">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Rio">
+<meta property="og:title" content="CLI Reference — Rio">
+<meta property="og:description" content="rio run, rio mcp, rio acp, rio ext, rio snapshot, rio steer, rio version.">
+<meta property="og:url" content="https://soasme.github.io/rio/manual/cli/">
+<meta property="og:image" content="https://soasme.github.io/rio/assets/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Rio: Run coding agent CLIs headless with Small Python codemode over MCP, MCP extensions, and ACP v1.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="CLI Reference — Rio">
+<meta name="twitter:description" content="rio run, rio mcp, rio acp, rio ext, rio snapshot, rio steer, rio version.">
+<meta name="twitter:image" content="https://soasme.github.io/rio/assets/og.png">
+<script type="application/ld+json">{"@context": "https://schema.org", "@graph": [{"@type": "TechArticle", "headline": "CLI Reference", "description": "rio run, rio mcp, rio acp, rio ext, rio snapshot, rio steer, rio version.", "url": "https://soasme.github.io/rio/manual/cli/", "image": "https://soasme.github.io/rio/assets/og.png", "author": {"@type": "Person", "name": "Ju Lin"}, "publisher": {"@type": "Organization", "name": "Rio", "url": "https://soasme.github.io/rio/"}}, {"@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "Home", "item": "https://soasme.github.io/rio/"}, {"@type": "ListItem", "position": 2, "name": "Guides"}, {"@type": "ListItem", "position": 3, "name": "CLI Reference", "item": "https://soasme.github.io/rio/manual/cli/"}]}]}</script>
+<script>(function(){try{var t=localStorage.getItem("docs-theme");if(t)document.documentElement.setAttribute("data-theme",t);}catch(_){}})();</script>
+<link rel="stylesheet" href="../../assets/docs.css">
+</head>
+<body data-root="../../">
+<header class="site-header">
+  <div class="header-inner">
+    <div class="header-left">
+      <button class="menu-toggle" id="menu-toggle" type="button" aria-label="Menu">&#9776;</button>
+      <a class="brand" href="../../index.html"><svg class="brand-mark" viewBox="0 0 24 24" width="18" height="18" fill="none" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2" stroke="currentColor" stroke-width="2"/><path d="M8 8.5L12 12L8 15.5M13 15.5H16.5" stroke="var(--accent)" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Rio</span><span class="version-tag">0.19.0</span></a>
+      <nav class="top-nav" aria-label="Primary navigation">
+        <a href="../../index.html">Get Started</a><a href="../../manual/cli/index.html" class="active">Guides</a><a href="../../protocols/oafs/index.html">Protocols</a><a href="../../verification/formal/index.html">Verification</a><span class="nav-sep" aria-hidden="true"></span><a class="eco-link" href="https://github.com/soasme/small-python">Small Python &nearr;</a><a class="eco-link" href="https://temporal-typing.julin.ai/">Temporal Typing &nearr;</a><a class="eco-link" href="https://tanny.julin.ai/">Tanny &nearr;</a>
+      </nav>
+    </div>
+    <div class="header-right">
+      <button class="search-trigger" id="search-trigger" type="button"><span>Search</span><kbd>&#8984;K</kbd></button>
+      <button class="icon-btn" id="theme-toggle" type="button" title="Toggle theme" aria-label="Toggle theme">&#9790;</button>
+      <a class="icon-btn" href="https://github.com/soasme/rio" target="_blank" rel="noopener" title="GitHub" aria-label="GitHub"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.57.1.78-.25.78-.55v-1.94c-3.2.7-3.87-1.54-3.87-1.54-.52-1.33-1.28-1.68-1.28-1.68-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.76 2.7 1.25 3.36.96.1-.75.4-1.25.73-1.54-2.55-.29-5.23-1.28-5.23-5.68 0-1.25.45-2.28 1.18-3.08-.12-.29-.51-1.46.11-3.04 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.78 0c2.2-1.49 3.17-1.18 3.17-1.18.62 1.58.23 2.75.11 3.04.74.8 1.18 1.83 1.18 3.08 0 4.41-2.69 5.38-5.25 5.67.41.36.78 1.06.78 2.14v3.17c0 .31.21.66.79.55A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/></svg></a>
+    </div>
+  </div>
+</header>
+
+<div class="sidebar-backdrop" id="sidebar-backdrop"></div>
+<div class="layout">
+  <nav class="sidebar" id="sidebar" aria-label="Documentation sidebar">
+    <div class="nav-group"><div class="nav-group-title">Get Started</div><ul class="nav-list"><li><a href="../../index.html">Rio</a></li><li><a href="../../get-started/why/index.html">Why Rio?</a></li><li><a href="../../get-started/quickstart/index.html">Quick Start</a></li></ul></div>
+<div class="nav-group"><div class="nav-group-title">Guides</div><ul class="nav-list"><li><a href="../../manual/cli/index.html" class="active">CLI Reference</a></li><li><a href="../../manual/settings/index.html">Settings</a></li><li><a href="../../manual/agents/index.html">Agent CLIs</a></li><li><a href="../../manual/skills/index.html">Skills</a></li><li><a href="../../manual/steering/index.html">Steering &amp; Event Inbox</a></li><li><a href="../../manual/sdk/index.html">Python SDK</a></li></ul></div>
+<div class="nav-group"><div class="nav-group-title">Protocols</div><ul class="nav-list"><li><a href="../../protocols/oafs/index.html">Open Agent File System (OAFS v1)</a></li><li><a href="../../protocols/codemode/index.html">Small Python Codemode</a></li><li><a href="../../protocols/extensions/index.html">Extensions API (v1)</a></li><li><a href="../../protocols/mcp/index.html">MCP &amp; Extensions</a></li><li><a href="../../protocols/acp/index.html">ACP v1 (Editors)</a></li></ul></div>
+<div class="nav-group"><div class="nav-group-title">Verification</div><ul class="nav-list"><li><a href="../../verification/architecture/index.html">Architecture</a></li><li><a href="../../verification/formal/index.html">Formal Verification</a></li><li><a href="../../verification/evals/index.html">Evaluations</a></li></ul></div>
+<div class="nav-group"><div class="nav-group-title">Reference</div><ul class="nav-list"><li><a href="../../changelog/index.html">Changelog</a></li></ul></div>
+<div class="nav-group"><div class="nav-group-title">Ecosystem</div><ul class="nav-list"><li><a href="../../index.html" class="active">Rio</a></li><li><a href="https://github.com/soasme/small-python">Small Python &nearr;</a></li><li><a href="https://temporal-typing.julin.ai/">Temporal Typing &nearr;</a></li><li><a href="https://tanny.julin.ai/">Tanny &nearr;</a></li></ul></div>
+  </nav>
+
+  <main class="content-col">
+    <article class="content-inner">
+      <div class="breadcrumbs">Guides</div>
+      <h1>CLI Reference</h1>
+      <div class="code-wrap"><div class="code-head"><span class="code-label">text</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code>rio run [-a AGENT] [-r RUN] [--verify CMD] [-m MODEL] [-t LEVEL] [--cwd PATH] [--snapshot] [--format compact|json] [--mcp-config PATH]... [-e EXT]... TASK...
+rio mcp [--cwd PATH] [--out PATH] [--mcp-socket PATH] [--mcp-config PATH]... [-e EXT]...
+rio acp [-a AGENT] [-m MODEL] [-t LEVEL] [--mcp-config PATH]... [-e EXT]...
+rio ext {list,run} ...
+rio snapshot {create,list,restore} ...
+rio steer [--list | --run RUN_ID | --cwd PATH] [--format compact|json] MESSAGE...
+rio session [SESSION_ID] [--list] [--limit N] [--format compact|json]
+rio version [--format compact|json]
+</code></pre></div>
+<p>A subcommand is required. Bare <code>rio</code> prints usage to stderr and exits with status 2.</p>
+<h2 id="rio-run"><code>rio run</code><a class="anchor" href="#rio-run" aria-label="Link to rio run">#</a></h2>
+<p>Runs a task with an agent CLI in headless mode and Rio's Small Python <code>python</code>
+codemode tool over MCP. A sole Markdown file is read as task text; a leading
+<code>@NAME</code> expands user-owned <code>~/.config/rio/prompts/NAME.md</code> with positional
+arguments (<code>$1..$N</code>, <code>$@</code>, <code>$ARGUMENTS</code>, <code>${N:-default}</code>); otherwise the
+arguments are joined.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Option</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>-a</code>, <code>--agent claude\|codex\|gemini\|agy</code></td>
+<td>Agent CLI; defaults to <code>claude</code>. It must be installed and logged in.</td>
+</tr>
+<tr>
+<td><code>-r</code>, <code>--resume RUN</code></td>
+<td>Send TASK as the next message of an earlier run (run ID or unique prefix). The run keeps its run directory, agent, and working directory; <code>--model</code> and <code>--thinking</code> apply to this message. Works for <code>claude</code> and <code>codex</code> runs that are not running.</td>
+</tr>
+<tr>
+<td><code>--verify CMD</code></td>
+<td>Completion gate. After the agent CLI exits 0, Rio runs <code>CMD</code> with <code>/bin/sh</code> in the project (30-minute limit; full output in <code>out/verify-N.txt</code>). If it fails, Rio sends the exit code and the last 4,000 characters of output back as the next message of the same session (<code>claude</code>, or <code>codex</code> with a reported thread; other agents get the task again with the failure), up to 3 times. A check still failing after that ends the run with exit code 1. With <code>--format json</code>, each check emits <code>{"type":"rio.verify","command":...,"returncode":N,"fix":N}</code>.</td>
+</tr>
+<tr>
+<td><code>-m</code>, <code>--model MODEL</code></td>
+<td>Model name, passed to the agent CLI.</td>
+</tr>
+<tr>
+<td><code>-t</code>, <code>--thinking low\|medium\|high\|xhigh\|max</code></td>
+<td>Reasoning effort level (<code>--effort</code> on <code>claude</code>/<code>agy</code>; <code>-c model_reasoning_effort=...</code> on <code>codex</code>).</td>
+</tr>
+<tr>
+<td><code>--cwd PATH</code></td>
+<td>Project directory; defaults to the current directory.</td>
+</tr>
+<tr>
+<td><code>--snapshot</code></td>
+<td>Capture a git-safe out-of-repo workspace snapshot before running (also enabled via <code>"snapshots": true</code> in <code>~/.config/rio/config.json</code>).</td>
+</tr>
+<tr>
+<td><code>--format compact\|json</code></td>
+<td>Output format; defaults to <code>compact</code>. With <code>json</code>, Rio enables the agent CLI's streaming JSON/NDJSON flag, forwards every JSON event line on stdout (wrapping stray plain text as <code>{"type":"rio.stdout","text":...}</code>), and appends a final <code>{"type":"rio.run",...}</code> summary line (or <code>{"type":"rio.error",...}</code> on launch error) instead of printing <code>Run: DIR</code> on stderr.</td>
+</tr>
+<tr>
+<td><code>--mcp-config PATH</code></td>
+<td>Load an explicit MCP server config JSON file (repeatable; e.g. <code>--mcp-config .mcp.json</code>). Fails closed on missing files or name collisions with <code>~/.config/rio/mcp.json</code>.</td>
+</tr>
+<tr>
+<td><code>-e</code>, <code>--extension PATH</code></td>
+<td>Load a Rio extension file or package directory (repeatable; custom extension flags registered via <code>rio.register_flag()</code> are accepted directly on <code>rio run</code>).</td>
+</tr>
+</tbody>
+</table></div>
+<p>In default human mode (<code>--format compact</code> when stderr is a terminal and <code>TERM</code> is
+not <code>dumb</code>), <code>rio run</code> renders a live <strong>status bar</strong> fixed on top (header) above an
+ephemeral thinking/progress block on stderr. The status bar updates in realtime with
+the session link, token count, cost, and API/wall duration (default:
+<code>{session} | {tokens} | {cost} | {duration}</code>, where <code>{session}</code> is an OSC 8 link to
+the run directory, <code>{cost}</code> formats exact <code>$0.xxxx</code> or model-estimated <code>~$0.xxxx</code> up
+to 4 decimal places, and <code>{duration}</code> shows <code>api Xs / wall Ys</code> when API latency is
+reported or <code>wall Ys</code> otherwise). On completion, the ephemeral thinking block is
+erased, leaving the finalized status bar on top and only the final assistant text
+below on stdout (no footer). Customize the status bar via <code>"status_bar"</code> in
+<code>~/.config/rio/config.json</code>, the <code>RIO_STATUS_BAR</code> environment variable (set <code>""</code> to
+hide), or an extension's <code>final_output</code> hook. To replace the entire human-mode CLI
+UI, register a <code>CliUiProvider</code> in an extension via <code>rio.register_ui()</code>. Supported
+status bar placeholders: <code>{session}</code>, <code>{run_id}</code>, <code>{run_dir}</code>, <code>{session_id}</code>,
+<code>{tokens}</code>, <code>{input_tokens}</code>, <code>{output_tokens}</code>, <code>{total_tokens}</code>, <code>{cost}</code>,
+<code>{agent}</code>, <code>{model}</code>, <code>{duration}</code>, <code>{api_duration}</code>, <code>{wall_duration}</code>,
+<code>{returncode}</code>, <code>{snapshot_id}</code>, <code>{status}</code>. Set <code>RIO_PROGRESS=1</code> or <code>RIO_PROGRESS=0</code>
+to force the status bar/progress block or custom UI on or off. When stderr is not a
+terminal (or <code>RIO_PROGRESS=0</code>) and no custom UI extension is active, the agent CLI
+writes directly and Rio prints <code>Run: DIR</code> on stderr. Rio exits with the CLI's exit
+code; 1 if <code>--cwd</code> does not exist, the CLI cannot be launched, or the <code>--verify</code> command still fails, 124 when the
+<a href="../../manual/settings/#watchdog-configjson">watchdog</a> stops a CLI that made no progress, 130 on interrupt.</p>
+<p><code>rio run</code> reports its status to the terminal with
+<a href="https://mitchellh.com/writing/program-status-osc7501">OSC 7501</a> on stderr:
+<code>working</code> while it runs, then <code>done</code>, <code>error</code>, or <code>idle</code> on interrupt. It reports
+when stderr is a terminal and <code>TERM</code> is not <code>dumb</code>. Set <code>RIO_PROGRAM_STATUS=1</code> or
+<code>RIO_PROGRAM_STATUS=0</code> to force reporting on or off.</p>
+<h2 id="rio-mcp"><code>rio mcp</code><a class="anchor" href="#rio-mcp" aria-label="Link to rio mcp">#</a></h2>
+<p>Serves the <code>python</code> codemode tool over stdio MCP until stdin closes.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Option</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>--cwd PATH</code></td>
+<td>Working directory mounted for <code>open()</code>; defaults to the current directory.</td>
+</tr>
+<tr>
+<td><code>--out PATH</code></td>
+<td>Directory for full call output; defaults to a new <code>~/.local/state/rio/runs/RUN_ID/out</code>.</td>
+</tr>
+<tr>
+<td><code>--mcp-socket PATH</code></td>
+<td>Optional <code>0600</code> Unix domain socket serving per-session MCP servers and relaying ACP tool updates (authenticated with <code>RIO_MCP_SOCKET_TOKEN</code>).</td>
+</tr>
+<tr>
+<td><code>--mcp-config PATH</code></td>
+<td>Load an explicit MCP server config JSON file (repeatable).</td>
+</tr>
+<tr>
+<td><code>-e</code>, <code>--extension PATH</code></td>
+<td>Load a Rio extension file or package directory (repeatable).</td>
+</tr>
+</tbody>
+</table></div>
+<p><code>python</code> takes <code>code</code> and an optional <code>timeout_s</code> (1 to 86400, default 120). Code runs
+in a fresh Small Python runtime (<code>std=False</code>, core Python 3 language features and
+builtins only — zero custom globals) with <code>open()</code> accessing <code>cwd</code>, a per-call <code>/tmp</code>,
+and the <a href="../../protocols/oafs/">OAFS</a> tree under <code>/</code> (<code>/dev/</code>, <code>/env/</code>, <code>/cmd/</code>, <code>/net/</code>, <code>/mnt/</code>). <code>rio mcp</code> also advertises the
+<code>io.modelcontextprotocol/skills</code> (<code>skills/list</code>, <code>skills/get</code>, <code>resources/list</code>,
+<code>resources/read</code>, <code>resources/directory/read</code>) extension, plus the <code>rio/steer</code>
+request. It returns captured output ending in <code>[exit N, Ts]</code>,
+<code>[killed after Ns timeout]</code>, or <code>[worker error, Ts]</code>. Output over 40,000 bytes shows
+its head and tail and the path of the full output.</p>
+<h2 id="rio-acp"><code>rio acp</code><a class="anchor" href="#rio-acp" aria-label="Link to rio acp">#</a></h2>
+<p>Serves <a href="https://agentclientprotocol.com/">Agent Client Protocol v1</a> over
+newline-delimited JSON-RPC 2.0 on stdin/stdout (<code>initialize</code>, <code>session/new</code>,
+<code>session/prompt</code>, <code>session/cancel</code>, <code>_rio/steer</code>, streaming
+<code>session/update</code> with <code>tool_call</code>, <code>tool_call_update</code>, and <code>agent_message_chunk</code>).</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Option</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>-a</code>, <code>--agent claude\|codex\|gemini\|agy</code></td>
+<td>Default agent CLI for new ACP sessions; switchable live via <code>session/set_config_option</code> / <code>session/set_mode</code>.</td>
+</tr>
+<tr>
+<td><code>-m</code>, <code>--model MODEL</code></td>
+<td>Default model name for new ACP sessions.</td>
+</tr>
+<tr>
+<td><code>-t</code>, <code>--thinking low\|medium\|high\|xhigh\|max</code></td>
+<td>Default reasoning effort level for new ACP sessions.</td>
+</tr>
+<tr>
+<td><code>--mcp-config PATH</code></td>
+<td>Load an explicit MCP server config JSON file for all ACP sessions (repeatable).</td>
+</tr>
+<tr>
+<td><code>-e</code>, <code>--extension PATH</code></td>
+<td>Load a Rio extension file or package directory (repeatable).</td>
+</tr>
+</tbody>
+</table></div>
+<p><code>session/new</code> accepts <code>cwd</code> (existing absolute directory) and optional <code>mcpServers</code>
+(stdio and Streamable HTTP). Diagnostics go to stderr; stdout is reserved for ACP.</p>
+<h2 id="rio-ext"><code>rio ext</code><a class="anchor" href="#rio-ext" aria-label="Link to rio ext">#</a></h2>
+<p>Inspects loaded extensions (<code>~/.config/rio/extensions/</code>, <code>~/.config/rio/config.json</code>, <code>-e PATH</code>) or runs
+an extension-registered workflow command with <code>ExtensionContext</code> (including <code>ctx.run_agent</code>).</p>
+<div class="code-wrap"><div class="code-head"><span class="code-label">text</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code>rio ext list [--format compact|json] [-e PATH]...
+rio ext run COMMAND [-e PATH]... [--cwd PATH] [-a AGENT] [-m MODEL] [ARGS...]
+</code></pre></div>
+<p>See <a href="../../protocols/extensions/">Extensions API (v1)</a> for the full Python API.</p>
+<h2 id="rio-snapshot"><code>rio snapshot</code><a class="anchor" href="#rio-snapshot" aria-label="Link to rio snapshot">#</a></h2>
+<p>Creates, lists, and restores git-safe out-of-repo workspace snapshots stored under
+<code>~/.local/state/rio/snapshots/</code>. Snapshots never modify the project's <code>.git/</code> directory, skip files
+ignored by the workspace's <code>.gitignore</code> files, dependency and cache dirs such as <code>.venv/</code> and
+<code>node_modules/</code>, symlinks, and files over 1 MiB, and keep the
+newest 50 snapshots per workspace.</p>
+<div class="code-wrap"><div class="code-head"><span class="code-label">text</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code>rio snapshot create [--cwd PATH] [--label TEXT] [--format compact|json]
+rio snapshot list [--cwd PATH] [--format compact|json]
+rio snapshot diff SNAPSHOT_ID [--cwd PATH] [--format compact|json]
+rio snapshot restore SNAPSHOT_ID [--cwd PATH] [--force] [--format compact|json]
+</code></pre></div>
+<p><code>diff</code> prints a unified diff of what changed since the snapshot: to the post-run tree once the run
+has finished, or to the workspace now while it runs. Binary files are named, not shown.</p>
+<p><code>restore</code> checks for post-run local edits and refuses to overwrite conflicted files unless
+<code>--force</code> is passed.</p>
+<h2 id="rio-steer"><code>rio steer</code><a class="anchor" href="#rio-steer" aria-label="Link to rio steer">#</a></h2>
+<p>Sends human steering messages to a running Rio agent's inbox
+(the <code>~/.local/state/rio/runs/&lt;run_id&gt;/inbox/</code> Maildir). The running agent receives the message automatically
+on its next <code>python</code> tool result, or by reading <code>/mnt/inbox</code>.</p>
+<div class="code-wrap"><div class="code-head"><span class="code-label">text</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code>rio steer --list [--format compact|json]
+rio steer [--run RUN_ID | --cwd PATH] [--from SENDER] [--source human|agent|system] \
+          [--kind steer|notify] [--priority normal|high|interrupt] [--format compact|json] MESSAGE...
+</code></pre></div>
+<p>When <code>--run</code> is omitted, Rio matches the active run whose working directory equals <code>--cwd</code>
+(defaulting to the current directory). A message for a run that is not running (for
+example an ACP session between turns) is queued in its Maildir and delivered on its next
+turn; <code>rio steer</code> says so instead of <code>Steered</code>.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Option</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>--list</code></td>
+<td>List active Rio runs (<code>run_id</code>, <code>pid</code>, <code>cwd</code>, <code>started_at</code>).</td>
+</tr>
+<tr>
+<td><code>--run RUN_ID</code></td>
+<td>Target a specific run ID under <code>~/.local/state/rio/runs/</code>.</td>
+</tr>
+<tr>
+<td><code>--cwd PATH</code></td>
+<td>Match the most recent active run in <code>PATH</code> (default: current directory).</td>
+</tr>
+<tr>
+<td><code>--from SENDER</code></td>
+<td>Sender label (default: <code>human</code>).</td>
+</tr>
+<tr>
+<td><code>--source human\|agent\|system</code></td>
+<td>Event source (default: <code>human</code>).</td>
+</tr>
+<tr>
+<td><code>--kind steer\|notify</code></td>
+<td>Event kind (default: <code>steer</code>).</td>
+</tr>
+<tr>
+<td><code>--priority normal\|high\|interrupt</code></td>
+<td>Event priority (default: <code>high</code>).</td>
+</tr>
+<tr>
+<td><code>--format compact\|json</code></td>
+<td>Output format (default: <code>compact</code>).</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="rio-session"><code>rio session</code><a class="anchor" href="#rio-session" aria-label="Link to rio session">#</a></h2>
+<p>Inspects the full persisted history (task, thinking traces, tool calls, tool results,
+assistant messages, extension entries, and usage/duration metrics) of a live or completed
+session stored under <code>~/.local/state/rio/runs/&lt;run_id&gt;/</code>.</p>
+<div class="code-wrap"><div class="code-head"><span class="code-label">text</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code>rio session [SESSION_ID] [--format compact|json]
+rio session --list [--limit N] [--format compact|json]
+</code></pre></div>
+<p><code>SESSION_ID</code> accepts a full run ID, a unique prefix (such as the 8-character ID shown in
+the status bar), <code>session:&lt;id&gt;</code> copied directly from the status bar, or <code>last</code> / omitted
+for the most recent session.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Option</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>SESSION_ID</code></td>
+<td>Full ID, unique prefix, <code>session:&lt;id&gt;</code>, or omitted/<code>last</code> for the latest session.</td>
+</tr>
+<tr>
+<td><code>--list</code></td>
+<td>List recent recorded sessions newest-first.</td>
+</tr>
+<tr>
+<td><code>--limit N</code></td>
+<td>Maximum sessions to show with <code>--list</code> (default: 20).</td>
+</tr>
+<tr>
+<td><code>--format compact\|json</code></td>
+<td>Output format (default: <code>compact</code>).</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="environment-variables">Environment Variables<a class="anchor" href="#environment-variables" aria-label="Link to Environment Variables">#</a></h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Variable</th>
+<th>Surface</th>
+<th>Purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>RIO_PROGRAM_STATUS</code></td>
+<td><code>rio run</code></td>
+<td>Set <code>1</code> or <code>0</code> to force OSC 7501 status reporting on or off.</td>
+</tr>
+<tr>
+<td><code>RIO_PROGRESS</code></td>
+<td><code>rio run</code></td>
+<td>Set <code>1</code> or <code>0</code> to force the live status bar / thinking block on or off (also disables custom <code>register_ui</code> UIs when <code>0</code>; <code>compact</code> mode only).</td>
+</tr>
+<tr>
+<td><code>RIO_STATUS_BAR</code></td>
+<td><code>rio run</code></td>
+<td>Override the human-mode top status bar template (default: <code>{session} \| {tokens} \| {cost} \| {duration}</code>; <code>""</code> hides it). <code>RIO_FINAL_OUTPUT</code> is also accepted as a legacy fallback.</td>
+</tr>
+<tr>
+<td><code>RIO_MCP_SOCKET_TOKEN</code></td>
+<td><code>rio acp</code> -&gt; <code>rio mcp</code></td>
+<td>Per-session bearer token for <code>--mcp-socket</code> (stripped from <code>/cmd/</code> by default).</td>
+</tr>
+<tr>
+<td><code>RIO_EXT_FLAGS</code></td>
+<td><code>rio run</code> -&gt; <code>rio mcp</code></td>
+<td>JSON object forwarding parsed extension CLI flag values into <code>rio mcp</code>.</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="rio-version"><code>rio version</code><a class="anchor" href="#rio-version" aria-label="Link to rio version">#</a></h2>
+<p>Prints the installed version (<code>{"version": "..."}</code> with <code>--format json</code>).</p>
+      <nav class="page-pager" aria-label="Page pagination">
+        <a class="pager-link" href="../../get-started/quickstart/index.html">&larr; Quick Start</a>
+        <a class="pager-link" href="../../manual/settings/index.html">Settings &rarr;</a>
+      </nav>
+    </article>
+  </main>
+
+  <aside class="toc-col" aria-label="On this page"><div class="toc-title">On this page</div><ul class="toc-list"><li><a href="#rio-run">rio run</a></li><li><a href="#rio-mcp">rio mcp</a></li><li><a href="#rio-acp">rio acp</a></li><li><a href="#rio-ext">rio ext</a></li><li><a href="#rio-snapshot">rio snapshot</a></li><li><a href="#rio-steer">rio steer</a></li><li><a href="#rio-session">rio session</a></li><li><a href="#environment-variables">Environment Variables</a></li><li><a href="#rio-version">rio version</a></li></ul></aside>
+</div>
+
+<div class="search-backdrop" id="search-backdrop" role="dialog" aria-modal="true" aria-label="Search documentation">
+  <div class="search-modal">
+    <div class="search-input-wrap">
+      <input class="search-input" id="search-input" type="search" placeholder="Search CLI, codemode, MCP extensions, ACP..." autocomplete="off">
+    </div>
+    <div class="search-results" id="search-results"></div>
+  </div>
+</div>
+
+<script src="../../assets/docs.js"></script>
+</body>
+</html>

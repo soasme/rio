@@ -1,0 +1,1713 @@
+# Rio (0.19.0)
+
+> Run coding agent CLIs headless with Small Python codemode over MCP, MCP extensions, and ACP v1.
+
+Website: https://soasme.github.io/rio/
+Repository: https://github.com/soasme/rio
+
+---
+
+<!-- source: docs/quickstart.md -->
+
+# Run your first task
+
+This tutorial walks through installing Rio, running a task with Small Python codemode, connecting an external MCP server, and wiring Rio into an ACP editor.
+
+## Install Rio
+
+```bash
+uv tool install rio
+```
+
+## Install an agent CLI
+
+Rio runs an agent CLI you already use. Install one and log in with it, for example Claude Code or Codex:
+
+```bash
+npm install -g @anthropic-ai/claude-code
+claude
+```
+
+## Run a task
+
+Change to the project Rio should work in and describe the outcome:
+
+```bash
+cd my-project
+rio run "Fix the rounding bug in calculator.py."
+```
+
+The agent CLI prints its progress while calling Rio's `python` codemode tool (`small-python`, core Python 3 + builtins only). When it finishes, Rio prints the run directory (`~/.local/state/rio/runs/<RUN_ID>/`), which keeps the full output of every codemode call.
+
+Pick another agent CLI with `--agent codex`, `--agent gemini`, or `--agent agy`, and optionally pass `-m MODEL`.
+
+## Run a task from a Markdown file
+
+For a longer request, write the instructions in a Markdown file:
+
+```markdown
+# Task
+
+Fix calculator.divide so it returns the exact quotient.
+Only modify calculator.py.
+```
+
+Then pass the file directly to `rio run`:
+
+```bash
+rio run task.md
+```
+
+When given a single existing `.md` file path, Rio reads its contents as the task text. If you pass additional words (for example `rio run "Follow task.md and double-check edge cases."`), Rio sends the joined arguments as the task text.
+
+## Connect an external MCP server
+
+To expose external tools or skills inside Small Python codemode, add `~/.config/rio/mcp.json` (repository `.mcp.json` files are never auto-loaded):
+
+```json
+{
+  "mcpServers": {
+    "docs": {
+      "url": "https://mcp.example.com/mcp",
+      "headers": {
+        "Authorization": "Bearer ${DOCS_TOKEN}"
+      }
+    }
+  }
+}
+```
+
+Rio notes the configured server names under `/mnt/mcp/` in its system prompt; codemode can then discover tools lazily via `open("/mnt/mcp/docs/").read()`, inspect a tool schema with `open("/mnt/mcp/docs/search").read()`, call it via `open("/mnt/mcp/docs/search", "r+")`, and read skills from `open("/mnt/skills/").read()`.
+
+## Use Rio from Zed or JetBrains (ACP)
+
+Point your editor's ACP external agent configuration at `rio acp`:
+
+```json
+{
+  "agent_servers": {
+    "Rio": {
+      "command": "/absolute/path/to/rio",
+      "args": ["acp", "--agent", "claude"]
+    }
+  }
+}
+```
+
+See [ACP v1 (Editors)](acp.md) for full editor configuration and per-session MCP server support.
+
+---
+
+<!-- source: docs/oafs.md -->
+
+# Open Agent File System (OAFS v1)
+
+OAFS gives a code-running agent everything beyond its workspace as files, the way Plan 9 does. The agent needs one primitive, `open()`, and no rules beyond what Plan 9 and Inferno already define. Each directory below follows a published manual page, so a model that knows Plan 9 already knows OAFS.
+
+The rules:
+
+1. Everything is a file. `open()` reaches the workspace, a per-call `/tmp`, and the tree below.
+2. Reading a directory lists it: one name per line, `/` after subdirectories.
+3. A write is one message. Reading the same open file returns the reply.
+
+## Tree
+
+```text
+/
+├── dev/      cons(3): null pid random sysname time user
+├── env/      env(3): one file per variable
+├── cmd/      Inferno cmd(3): host commands
+├── net/      ip(3) and ndb(8): cs dns tcp/ udp/
+├── mnt/      mcp/ skills/ inbox, plus ext/ and extension mounts
+└── tmp/      per-call scratch directory
+```
+
+Workspace paths are plain files and directories; reading a workspace directory lists it.
+
+## `/dev` (`cons(3)`)
+
+| File | Read |
+| --- | --- |
+| `null` | `""`; writes are discarded |
+| `time` | `seconds nanoseconds ticks hz` |
+| `random` | 64 hex digits |
+| `pid` | the server's process id |
+| `user` | the user name |
+| `sysname` | the host name |
+
+## `/env` (`env(3)`)
+
+One read-only file per environment variable. Secrets are filtered out (see [Settings](settings.md)).
+
+## `/cmd` (Inferno `cmd(3)`)
+
+| File | Read | Write |
+| --- | --- | --- |
+| `/cmd/` | `clone` and one `n/` per command | |
+| `/cmd/clone` | reserves `/cmd/n/` and returns `n` | a `ctl` message for a new `n`; the reply is `n` |
+| `/cmd/n/ctl` | `n` | `dir <path>` (inside the workspace), `exec <command>`, `kill`, `notify` |
+| `/cmd/n/data` | stdout, once the command exits | |
+| `/cmd/n/stderr` | stderr, once the command exits | |
+| `/cmd/n/wait` | blocks until exit: `pid user sys real 'status'` (`''` is success) | |
+| `/cmd/n/status` | `cmd/n opens state wdir arg0` (`Open`, `Execute`, `Done`) | |
+
+```python
+f = open("/cmd/clone", "r+")
+f.write("exec pytest -q")
+n = f.read().strip()
+print(open(f"/cmd/{n}/wait").read(), open(f"/cmd/{n}/data").read())
+```
+
+Commands run with `bash -c` in their own process group with filtered environment variables, and are killed when the session ends.
+
+`notify` (Rio's addition to `cmd(3)`, before or after `exec`) streams a command into the run's inbox. New output lines arrive about once a second as `system/notify` events from `cmd/n` (data `{"cmd": n, "stream": "stdout"|"stderr"}`, at most 50 lines and 4,000 characters each; the rest stays in `data`). One last event with data `{"cmd": n, "end": true, "status": ..., "returncode": ...}` marks the exit. Events ride on the next `python` result, or block on `/mnt/inbox`, so the model can do other work while tests run:
+
+```python
+f = open("/cmd/clone", "r+")
+f.write("notify\nexec pytest -q")
+n = f.read().strip()
+# ...other work; later results end with "[rio inbox KEY: ...] ... from cmd/0]: exit 0 after 41.2s: pytest -q"
+```
+
+## `/net` (`ip(3)`, `ndb(8)`)
+
+| File | Behavior |
+| --- | --- |
+| `cs` | write `[proto!]host!port`, read `/net/<proto>/clone ip!port` |
+| `dns` | write `host [ip\|a\|aaaa]`, read `host ip addr` lines |
+| `<proto>/clone` | read to allocate connection `n` (`tcp`, `udp`) |
+| `<proto>/n/ctl` | `connect host!port`, `announce addr!port`, `hangup` |
+| `<proto>/n/data` | read and write the connection |
+| `tcp/n/listen` | blocks until a call arrives, returns the new connection `n` |
+| `<proto>/n/{local,remote,status}` | endpoints and state |
+
+Policy: cloud metadata and link-local addresses are blocked, `announce` binds to loopback, and host allow/deny lists apply (see [Settings](settings.md)). There is no TLS device; use `curl` through `/cmd`.
+
+## `/mnt`
+
+| Path | Behavior |
+| --- | --- |
+| `mcp/<server>/` | lists the server's tools |
+| `mcp/<server>/<tool>` | read: description and input schema; write `repr(args)`, read `repr(result)` |
+| `skills/` | Agent Skills as `<source>/<name>` with descriptions; files below are read-only, remote reads are SHA-256 verified |
+| `inbox` | like a plumber port: a read returns new messages (`[sender] body`), blocking until one arrives |
+| `scratch/` | bounded per-run scratch store (`<run_dir>/scratch/`, 256 KiB/file, 1 MiB total) that persists across `python` calls without modifying `cwd` |
+| `ext/<tool>` | extension tools, called like MCP tools |
+| `<ns>/` | extension mounts |
+
+## Errors
+
+| Condition | Exception |
+| --- | --- |
+| Unknown path | `FileNotFoundError` |
+| Write to a read-only file, path outside the workspace, policy block | `PermissionError` |
+| Malformed message | `ValueError` |
+| Transport or tool failure | `OSError` |
+| Blocking read passed the call's deadline | `TimeoutError` |
+
+Blocking reads (`wait`, `data`, `listen`, `inbox`) end at the `python` call's `timeout_s` or cancellation; the command or connection keeps running.
+
+## Security
+
+- The sandbox has no standard library, so every effect goes through `open()`, where policy runs: `pre_cmd` hooks and extension guards before a command starts, `pre_mcp` before a tool call, `net_policy` on `/net`.
+- OAFS is location-transparent: an extension can register an `ExecutionBackend` (`rio.register_backend()`) to route workspace files, `/cmd/`, `/net/`, and `/env/` into a container, micro-VM, or remote host. When a `WorkspaceBackend` is registered, Small Python does not mount the host `cwd`.
+- `/env` and `/cmd` share one secret filter.
+- Repository files never configure MCP servers, hooks, or extensions.
+- Commands and connections belong to the session and end with it.
+
+---
+
+<!-- source: docs/codemode.md -->
+
+# Small Python Codemode
+
+Instead of giving the model a raw shell (`bash`), Rio exposes one MCP tool: **`python`**, backed by [Small Python](https://pypi.org/project/small-python/) (`small-python >= 0.11.0`).
+
+## Why Codemode with Only Builtins?
+
+Each `python` call runs in a fresh, isolated Small Python worker process configured with `std=False` and **zero custom globals**:
+
+- **Core Python 3 + builtins only**: no `os`, `sys`, `subprocess`, `socket`, or other standard library imports, and no custom host functions in `globals()`.
+- **One capability boundary (`open()`)**: `open()` accesses files in `cwd`, a fresh per-call `/tmp` scratch directory, and Rio's virtual `/` namespace for progressive disclosure and MCP RPC.
+- **Ephemeral scratch space**: `/tmp` is automatically removed when the call finishes, fails, or times out.
+- **Model-chosen timeout**: every call chooses its own `timeout_s` (`1` to `86400`, default `120`). The timeout also bounds blocking reads such as `/cmd/n/wait`, `/mnt/inbox`, and `/net` `listen`/`data`: when it runs out they raise `TimeoutError` and the job keeps running, so read it again in a later call. A `/mnt/mcp/<server>/<tool>` call waits for the external server until the timeout, then rio sends it `notifications/cancelled` (or `tasks/cancel` for a task) and raises `OSError`.
+- **Cancellation**: MCP `notifications/cancelled` stops a running call (including one blocked in a `/` read); a cancelled `tools/call` gets no response.
+
+## Tool Schema
+
+By default, `rio mcp` exposes one tool in `tools/list` (`python`). Loaded extensions that register tools with `exposure="direct"` append additional entries to `tools/list`.
+
+```json
+{
+  "name": "python",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "code": { "type": "string" },
+      "timeout_s": { "type": "integer", "description": "seconds before execution is stopped" }
+    },
+    "required": ["code"],
+    "additionalProperties": false
+  }
+}
+```
+
+Any unknown tool name (including `bash` or `edit`), a non-string `code`, or an out-of-range / boolean `timeout_s` returns an MCP tool error (`isError: true`) without starting a runtime. `rio mcp` also accepts the `rio/steer` request (returning `{"ok": true, "id": "..."}`) to inject events directly into the server's inbox.
+
+## Files
+
+`open()` reaches the workspace, a per-call `/tmp`, and the [OAFS](oafs.md) tree at `/`. Three rules cover all of it: everything is a file, reading a directory lists it, and a write is one message whose reply is read from the same open file.
+
+New messages from `rio steer`, ACP `_rio/steer`, and external MCP server notifications are appended once to the next `python` result, above the status line (see [Steering](steering.md)).
+
+## Examples
+
+```python
+# Explore and edit project files using only Python 3 builtins
+print(open(".").read())
+src = open("calculator.py").read()
+open("calculator.py", "w").write(src.replace("return a // b", "return a / b"))
+
+# Run a command (Inferno cmd(3)) and read its result
+f = open("/cmd/clone", "r+")
+f.write("exec pytest -q")
+n = f.read().strip()
+print(open(f"/cmd/{n}/wait").read(), open(f"/cmd/{n}/data").read())
+```
+
+```python
+# Progressive MCP discovery and call via open()
+print(open("/mnt/mcp/").read())  # server names only
+print(open("/mnt/mcp/docs/").read())  # tool names
+print(open("/mnt/mcp/docs/search").read())  # single tool schema
+
+with open("/mnt/mcp/docs/search", "r+") as f:
+    f.write(repr({"query": "tasks"}))
+    result = eval(f.read())
+print(result)
+```
+
+Attempting a standard library import raises `ModuleNotFoundError` with a concise reminder:
+
+```text
+File "<codemode>", line 1
+ModuleNotFoundError: No module named 'os'
+Small Python provides core Python 3 language features and builtins only (no stdlib imports).
+[exit 1, 0.0s]
+```
+
+## Output Formatting & Truncation
+
+Every call streams its printed output to `~/.local/state/rio/runs/<RUN_ID>/out/NNNN.txt` (`0001.txt`, `0002.txt`, ...).
+
+- Output up to **40,000 bytes** is returned verbatim.
+- Output over **40,000 bytes** shows the first 20,000 bytes and last 20,000 bytes separated by `[N bytes omitted; full output: /path/to/0001.txt]`.
+- Every call ends with a status line: `[exit N, Ts]`, `[killed after Ns timeout]`, `[cancelled, Ts]`, or `[worker error, Ts]`.
+- Inside `rio run` and `rio acp`, a meter line follows: `[meter: call 3 | context 41.2k | 120.4k tokens | ~$0.42 | 2m13s]`. It shows the call number, the current context size, tokens and cost so far (`~` marks an estimate), and elapsed time. Fields the agent CLI has not reported yet are left out. Claude Code reports usage per message; Codex and Gemini CLI report it at the end of a turn. A standalone `rio mcp` server adds no meter.
+
+The bounds of `timeout_ok` and `window` are checked by Tanny (`src/rio/tools.py`), the mount-before-exec cleanup, deadline-bounded blocking reads, and cancellation lifecycle in `specs/codemode_call.py`, and `/` VFS write gating and lazy connection in `specs/rio_vfs.py`.
+
+---
+
+<!-- source: docs/extensions.md -->
+
+# Extensions API (v1)
+
+Rio treats coding agent CLIs (Claude Code, Codex, Gemini CLI, Antigravity) as bare LLM loops: it strips built-in tools and prompts where possible and exposes one stable, typed Python Extension API (`rio.extensions`, `API_VERSION = 1`) around the runtime so workflows work identically across every supported CLI and ACP editor.
+
+## Versioning & Stability
+
+- **Public module**: `rio.extensions` (`API_VERSION = 1`).
+- **Entrypoint**: every extension module must export a callable `setup(rio: ExtensionAPI) -> None`.
+- **Version check**: modules may declare `EXTENSION_API_VERSION = 1`. If declared and unequal to `API_VERSION`, loading fails with `ExtensionError`.
+- **Structured records**: all events, results, capability definitions, and entries are Python `dataclass` types.
+- **Identifier grammar**: extension names, tool names, VFS namespaces, workflow command names, and CLI flag names must match `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`.
+
+## Discovery & Trust Boundary
+
+Rio discovers extensions in deterministic order strictly from user-owned sources:
+
+1. `~/.config/rio/extensions/*.py` (excluding names starting with `_` or `.`) and `~/.config/rio/extensions/<pkg>/__init__.py`, sorted lexicographically.
+2. Paths listed under `"extensions": [...]` in `~/.config/rio/config.json`.
+3. Explicit `-e` / `--extension PATH` CLI flags (repeatable on `rio run`, `rio mcp`, `rio acp`, `rio ext`).
+
+An entry in `config.json` or `-e` may also name an installed top-level module, such as a plugin installed with `uv tool install rio --with rio-sandbox` and listed as `"rio_sandbox"`. Rio uses a module name only when no file or directory by that name exists, and searches `sys.path` without the current directory, so a repository cannot plant a module under that name.
+
+Paths are deduplicated by resolved path while preserving first-seen order. Untrusted repository paths (such as `<cwd>/.rio/extensions/`) are **never** auto-loaded. Two extensions with the same name fail to load (`Extension 'foo' is already loaded`) instead of silently replacing each other's tools, mounts, servers, or commands.
+
+> [!IMPORTANT]
+> Do not spawn long-lived subprocesses, sockets, or background threads inside `setup(rio)`. Some commands (such as `rio ext list`) load extensions without starting a session. Start session resources in `session_start` and release them in an idempotent `session_shutdown` handler.
+
+## `ExtensionAPI` Reference
+
+| Method / Property | Signature | Rules & Guarantees |
+| --- | --- | --- |
+| `api_version` | `int` (`1`) | Current Extension API major version. |
+| `extension_name` | `str` | Derived from filename stem (or package dir name for `__init__.py`). |
+| `events` | `EventBus` | Thread-safe inter-extension pub/sub: `events.on(channel, fn) -> unsubscribe` and `events.emit(channel, payload)`. |
+| `on` | `on(event, handler) -> Callable[[], None]` | Subscribes `handler(event, ctx)` in load + registration order. Returns an unsubscribe function. Unknown event names raise `ExtensionError`. |
+| `register_tool` | `register_tool(tool: ToolDefinition)` | Registers a callable tool. Cannot override `"python"` or a tool owned by another extension (same extension may re-register). |
+| `set_tool_exposure` | `set_tool_exposure(name, exposure)` | Changes a tool between `"codemode"`, `"direct"`, and `"hidden"`. Call it during setup: agent CLIs read the tool list once at launch (Claude Code's `--allowedTools` is fixed), so a change mid-session is not seen. |
+| `get_tools` | `get_tools() -> list[ToolInfo]` | Returns sorted metadata snapshots for all registered extension tools. |
+| `register_vfs` | `register_vfs(namespace, *, description, read, write=None)` | Mounts `/mnt/<namespace>/` in Small Python's `open()` and adds it to `/mnt/`. Cannot override reserved OAFS namespaces (`dev`, `env`, `cmd`, `net`, `mnt`, `tmp`, `mcp`, `skills`, `inbox`, `ext`, `scratch`) or another extension's mount. |
+| `register_backend` | `register_backend(backend: ExecutionBackend)` | Registers a pluggable OAFS execution backend (`cmd`, `workspace`, `net`, `env`, `close`). Makes OAFS location-transparent so a sandbox, container, micro-VM, or remote host can execute requests while Rio keeps hooks, policy, and agent CLIs on the host. When `workspace` is set, Small Python does not mount the host `cwd`. [`rio-sandbox`](../packages/rio-sandbox/README.md) is one such backend: `/cmd` under Seatbelt or bubblewrap. |
+| `register_ui` | `register_ui(ui: CliUiProvider)` | Replaces the entire human-mode CLI UI for `rio run` (`--format compact`). Receives `start(RunUiStart)` (with `run_id` and `run_dir`), live `on_event(event)`, and terminal `finish(RunUiFinish)` (including `usage`, `wall_duration_s`, `api_duration_s`, `text`, `status_bar`, and `interrupted`). Never activates in `--format json` or when `RIO_PROGRESS=0`. Fails closed if another non-replaceable UI is already registered. |
+| `register_mcp_server` | `register_mcp_server(name, config)` | Programmatically registers a stdio or Streamable HTTP `McpServerConfig` (or dict). Must specify exactly one of `command` or `url`. User `~/.config/rio/mcp.json` and ACP session servers take precedence on name collisions. |
+| `unregister_mcp_server` | `unregister_mcp_server(name)` | Removes an MCP server registered by the same extension. |
+| `register_command` | `register_command(name, handler, *, description="")` | Registers a workflow command `handler(argv: list[str], ctx: ExtensionContext) -> int \| None`, invoked via `rio ext run <name>`. |
+| `register_flag` | `register_flag(name, *, flag_type="bool", default=False, description="")` | Registers `--<name>` (`flag_type` is `"bool"` or `"str"`). Parsed on `rio run` and `rio ext run`, and forwarded into `rio mcp` via `RIO_EXT_FLAGS`. |
+| `get_flag` | `get_flag(name) -> bool \| str \| None` | Returns the parsed value or declared default (`None` if unregistered). |
+| `append_entry` | `append_entry(custom_type, data=None) -> EntryRecord \| None` | Persists a durable non-context record to `0600` `<run_dir>/entries.jsonl` when a context is bound. |
+
+### Tool Exposure Modes
+
+| Exposure | Listed in `/mnt/ext/` | Callable via `/mnt/ext/<tool>` | Listed in MCP `tools/list` | Added to Claude `--allowedTools` |
+| --- | --- | --- | --- | --- |
+| `"codemode"` (default) | Yes | Yes (`r+` RPC) | No (zero prompt bloat) | No |
+| `"direct"` | Yes | Yes (`r+` RPC) | Yes | Yes (`mcp__rio__<name>`) |
+| `"hidden"` | No | No (`FileNotFoundError`) | No | No |
+
+`ToolDefinition` fields:
+
+- `name: str` — identifier matching `NAME_RE`, not `"python"`.
+- `description: str` — shown in `/mnt/ext/` and (when `"direct"`) MCP `tools/list`.
+- `input_schema: dict[str, Any]` — JSON Schema object (default `{"type": "object", "properties": {}}`).
+- `execute: Callable[[dict[str, Any], ExtensionContext], Any]` — returns native Python data (`repr()` in codemode; text or JSON string when `"direct"`).
+- `exposure: Literal["codemode", "direct", "hidden"] = "codemode"`.
+- `annotations: ToolAnnotations` — optional MCP hints (`read_only_hint`, `destructive_hint`, `idempotent_hint`, `open_world_hint`).
+
+## Lifecycle Events & Dispatch Contracts
+
+Handlers execute sequentially in extension load order, then registration order. Each event falls into one of four contracts:
+
+1. **Fail-closed guards** (`before_run`, `before_python`, `before_cmd`, `before_mcp`): returning `block=True` **or raising any exception** raises `ExtensionBlockedError` (a `PermissionError` subclass) immediately and prevents execution. Non-blocking mutations compose: subsequent handlers receive the updated event.
+2. **Composable transforms** (`after_python`, `after_mcp`, `inbox_event`): handlers run in order, each seeing prior changes. Exceptions in a transform handler are caught so completed results are not lost.
+3. **Actionable boundary** (`run_end`): the first handler returning a non-empty `continue_task` schedules one follow-up bare-ADE iteration when `returncode == 0`, `cancelled == False`, and `iteration < MAX_CONTINUATIONS` (`8`).
+4. **Notifications** (`run_start`, `session_start`, `session_shutdown`, `after_cmd`): return values are ignored and exceptions are isolated. `session_shutdown` is guaranteed to fire at most once per server instance.
+
+### Event & Result Schemas
+
+| Event Name | Event Model Fields | Result Model Fields |
+| --- | --- | --- |
+| `before_run` | `BeforeRunEvent`: `task: str`, `agent: str`, `model: str \| None`, `cwd: Path`, `system_prompt: str`, `env: dict[str, str]`, `iteration: int` | `BeforeRunResult`: `task`, `system_prompt`, `append_system`, `env`, `block: bool = False`, `reason: str = ""` |
+| `run_start` | `RunStartEvent`: `task: str`, `agent: str`, `model: str \| None`, `cwd: Path`, `run_id: str`, `iteration: int` | `None` |
+| `run_end` | `RunEndEvent`: `task: str`, `agent: str`, `model: str \| None`, `cwd: Path`, `run_id: str`, `returncode: int`, `cancelled: bool`, `iteration: int` | `RunEndResult`: `continue_task: str \| None = None` |
+| `final_output` | `FinalOutputEvent`: `text: str`, `status_bar: str`, `run_id: str`, `run_dir: Path`, `agent: str`, `returncode: int`, `model: str \| None`, `snapshot_id: str \| None`, `duration_s: float`, `api_duration_s: float \| None`, `usage: RunUsage` | `FinalOutputResult`: `text: str \| None`, `status_bar: str \| None` |
+| `session_start` | `SessionStartEvent`: `cwd: Path`, `run_id: str`, `out_dir: Path` | `None` |
+| `session_shutdown` | `SessionShutdownEvent`: `cwd: Path`, `run_id: str` | `None` |
+| `before_python` | `BeforePythonEvent`: `code: str`, `timeout_s: int`, `call_num: int` | `BeforePythonResult`: `code`, `timeout_s`, `block: bool = False`, `reason: str = ""` |
+| `after_python` | `AfterPythonEvent`: `code: str`, `output: str`, `is_error: bool`, `call_num: int` | `AfterPythonResult`: `output`, `is_error` |
+| `before_cmd` | `BeforeCmdEvent`: `command: str`, `timeout_s: int` | `BeforeCmdResult`: `command`, `timeout_s`, `block: bool = False`, `reason: str = ""` |
+| `after_cmd` | `AfterCmdEvent`: `job_id: str`, `command: str`, `status: str`, `returncode: int \| None`, `out_path: Path` | `None` |
+| `before_mcp` | `BeforeMcpEvent`: `server: str`, `tool: str`, `arguments: dict[str, Any]` | `BeforeMcpResult`: `arguments`, `block: bool = False`, `reason: str = ""` |
+| `after_mcp` | `AfterMcpEvent`: `server: str`, `tool: str`, `arguments: dict[str, Any]`, `result: Any`, `is_error: bool` | `AfterMcpResult`: `result`, `replace_result: bool = False`, `is_error` |
+| `inbox_event` | `InboxHookEvent`: `event_id: str`, `source: str`, `kind: str`, `sender: str`, `priority: str`, `body: str`, `data: dict[str, Any]` | `InboxHookResult`: `body`, `suppress: bool = False` |
+
+> [!NOTE]
+> In `BeforeRunResult`, `system_prompt` replaces the full system prompt; `append_system` appends a blank-line-separated section when `system_prompt` is `None`. In `AfterMcpResult`, set `replace_result=True` when replacing `result` (allowing `None` as a valid replacement value).
+
+## `ExtensionContext` Reference
+
+Every event handler, tool `execute()`, VFS callback, and workflow command receives `ctx: ExtensionContext`:
+
+| Member | Type / Signature | Behavior |
+| --- | --- | --- |
+| `ctx.cwd` | `Path` | Resolved project working directory. |
+| `ctx.run_dir` | `Path` | Current run or session directory (`~/.local/state/rio/runs/<run_id>/`). |
+| `ctx.run_id` | `str` | Identifier of the current run or ACP session. |
+| `ctx.mode` | `Literal["run", "mcp", "acp", "command"]` | Execution surface invoking the extension. |
+| `ctx.get_flag(name)` | `bool \| str \| None` | Read a registered CLI flag value. |
+| `ctx.steer(body, *, sender="extension", priority="high", data=None)` | `bool` | Push a steering event into the active `EventInbox` (returns `False` if no inbox is attached). |
+| `ctx.append_entry(custom_type, data=None, *, extension="")` | `EntryRecord` | Append `{ts, custom_type, data, extension}` to `0600` `<run_dir>/entries.jsonl`. |
+| `ctx.read_entries(custom_type=None)` | `list[EntryRecord]` | Read durable entries from `<run_dir>/entries.jsonl`, optionally filtered by `custom_type`. |
+| `ctx.exec(command, *, timeout_s=30, cwd=None)` | `ExecResult` | Run a host command (`str` via `bash -c` or `list[str]`) in its own process group; returns `ExecResult(returncode, stdout, stderr, timed_out)`. |
+| `ctx.create_snapshot(label="")` | `SnapshotRecord` | Capture a git-safe out-of-repo snapshot of `ctx.cwd`. |
+| `ctx.restore_snapshot(snapshot_id, *, force=False)` | `RestoreResult` | Conflict-checked restore of a snapshot. |
+| `ctx.call_tool(name, arguments=None)` | `Any` | Invoke another registered extension tool with recursion-depth protection (`MAX_NESTED_TOOL_DEPTH = 16`). |
+| `ctx.run_agent(task, *, agent="claude", model=None, cwd=None, snapshot=False, append_system="")` | `AgentRunResult` | Launch a bare ADE loop as a sub-workflow step (available in `"run"` and `"command"` modes; returns `AgentRunResult(returncode, run_dir, snapshot_id)`). |
+
+## Workflow Examples
+
+### 1. Plan-Then-Implement Continuation + Guard
+
+```python
+from rio.extensions import (
+    BeforeCmdEvent,
+    BeforeCmdResult,
+    BeforeRunEvent,
+    BeforeRunResult,
+    ExtensionAPI,
+    ExtensionContext,
+    RunEndEvent,
+    RunEndResult,
+)
+
+EXTENSION_API_VERSION = 1
+
+
+def setup(rio: ExtensionAPI) -> None:
+    rio.register_flag(
+        "plan-first", flag_type="bool", default=False, description="Plan before editing"
+    )
+
+    def guard_cmd(event: BeforeCmdEvent, ctx: ExtensionContext) -> BeforeCmdResult | None:
+        if "rm -rf" in event.command:
+            return BeforeCmdResult(block=True, reason="Destructive rm -rf is blocked")
+        return None
+
+    def before_run(event: BeforeRunEvent, ctx: ExtensionContext) -> BeforeRunResult | None:
+        if ctx.get_flag("plan-first") and event.iteration == 0:
+            return BeforeRunResult(append_system="Write a concise plan before editing any files.")
+        return None
+
+    def after_run(event: RunEndEvent, ctx: ExtensionContext) -> RunEndResult | None:
+        if ctx.get_flag("plan-first") and event.iteration == 0 and event.returncode == 0:
+            return RunEndResult(continue_task="Execute the plan and verify with tests.")
+        return None
+
+    rio.on("before_cmd", guard_cmd)
+    rio.on("before_run", before_run)
+    rio.on("run_end", after_run)
+```
+
+```bash
+rio ext list -e ./plan_workflow.py
+rio run -e ./plan_workflow.py --plan-first "Refactor auth.py"
+```
+
+### 2. Custom `/mnt/<namespace>/` VFS + Codemode Tool
+
+```python
+from typing import Any
+from rio.extensions import ExtensionAPI, ExtensionContext, ToolAnnotations, ToolDefinition
+
+
+def setup(rio: ExtensionAPI) -> None:
+    notes: dict[str, str] = {}
+
+    def read_notes(parts: list[str], trailing_slash: bool, ctx: ExtensionContext) -> str:
+        if not parts:
+            return "\n".join(sorted(notes)) + ("\n" if notes else "(empty)\n")
+        return notes.get("/".join(parts), "")
+
+    def write_notes(parts: list[str], payload: str, ctx: ExtensionContext) -> str:
+        key = "/".join(parts) or "default"
+        notes[key] = payload
+        ctx.append_entry("note_saved", {"key": key}, extension="notes")
+        return f"saved {key}\n"
+
+    rio.register_vfs(
+        "notes",
+        description="scratch notes shared across python calls (/mnt/notes/<key>)",
+        read=read_notes,
+        write=write_notes,
+    )
+    rio.register_tool(
+        ToolDefinition(
+            name="count_notes",
+            description="Return the number of saved notes",
+            input_schema={"type": "object", "properties": {}},
+            execute=lambda args, ctx: {"count": len(notes)},
+            exposure="codemode",
+            annotations=ToolAnnotations(read_only_hint=True),
+        )
+    )
+```
+
+### 3. Multi-Step Workflow Command (`rio ext run`)
+
+```python
+from rio.extensions import ExtensionAPI, ExtensionContext
+
+
+def setup(rio: ExtensionAPI) -> None:
+    def pr_pipeline(argv: list[str], ctx: ExtensionContext) -> int:
+        target = " ".join(argv) or "current branch"
+        snap = ctx.create_snapshot(label="before-pipeline")
+        step1 = ctx.run_agent(f"Implement requested changes for {target}")
+        if step1.returncode != 0:
+            ctx.restore_snapshot(snap.snapshot_id)
+            return step1.returncode
+        step2 = ctx.run_agent("Review git diff and fix any regressions or missing tests.")
+        return step2.returncode
+
+    rio.register_command("ship", pr_pipeline, description="Snapshot, implement, and review")
+```
+
+```bash
+rio ext run ship -e ./pipeline.py "Fix issue 42"
+```
+
+## Formal Guarantees
+
+Extension trust isolation, reserved VFS namespace protection, fail-closed guards, bounded continuations, and idempotent shutdown are model-checked in `specs/extensions.py::extension_lifecycle_model` and proven in `tests/lean/RioAgent.lean`.
+
+---
+
+<!-- source: docs/skills.md -->
+
+# Skills
+
+Rio supports the [Agent Skills](https://agentskills.io/) specification and the MCP Skills extension (`io.modelcontextprotocol/skills`), surfacing both local project skills and remote MCP skill catalogs through progressive disclosure under `/mnt/skills/`.
+
+No skill contents are injected into the system prompt up front. The agent lists available skills on demand and reads only the files it needs.
+
+## Directory Layout
+
+Place local skills in either `<cwd>/.agents/skills/<name>/` or `<cwd>/.claude/skills/<name>/`:
+
+```text
+.agents/skills/
+└── release-checks/
+    ├── SKILL.md
+    ├── checklist.md
+    └── scripts/
+        └── verify.py
+```
+
+Every skill directory contains a `SKILL.md` with YAML frontmatter:
+
+```markdown
+---
+name: release-checks
+description: Run release gates and changelog checks before tagging.
+---
+
+# Release Checks
+
+1. Run `make check` via `/cmd`.
+2. Verify `CHANGELOG.md` includes the version heading.
+```
+
+## Progressive Disclosure via `/mnt/skills/`
+
+Inside Small Python codemode, skills are read through standard `open()`:
+
+```python
+# 1. List all local and remote skills with 1-line descriptions
+print(open("/mnt/skills/").read())
+
+# 2. Read a local skill's instructions
+print(open("/mnt/skills/local/release-checks/SKILL.md").read())
+
+# 3. List supporting files in a skill directory
+print(open("/mnt/skills/local/release-checks/").read())
+
+# 4. Read a skill served by an external MCP server
+print(open("/mnt/skills/docs-server/api-guide/SKILL.md").read())
+```
+
+All `/mnt/skills/` paths are strictly read-only (`PermissionError` on write).
+
+## Security & Integrity
+
+- **Symlink containment**: `SkillCatalog` rejects symlinks that resolve outside the skill root directory.
+- **Per-skill limits**: a skill may have at most 512 files and 16 MiB in total. A skill over either limit, with an unreadable file, or without valid frontmatter is omitted entirely and logged; no partial manifest is served.
+- **Verbatim frontmatter**: `skills/list` and `skills/get` return frontmatter exactly as written. `name` and `description` are required. The parser accepts a strict YAML subset: plain and quoted scalars, `|`/`>` block scalars, block and flow lists of scalars, and nested mappings. Anything else (anchors, flow mappings, multi-line plain scalars) omits the skill.
+- **Caching**: digests are cached per skill and recomputed only when a file's path, mtime, or size changes.
+- **SHA-256 verification**: `rio mcp` computes `sha256:<hex>` digests for every resource in `skills/list` and `skills/get`. When reading a remote skill from `/mnt/skills/<server>/<path>`, `McpClient` verifies the returned bytes against the manifest size and digest and raises an error on any mismatch (`specs/mcp_skills.py`).
+- **Capability gating**: `McpClient` only calls `skills/list` / `skills/get` when the remote server advertises `io.modelcontextprotocol/skills`, and only calls `resources/directory/read` when `directoryRead: true`.
+
+## Serving Skills over MCP
+
+`rio mcp` automatically publishes local skills over stdio MCP (`skills/list`, `skills/get`, `resources/list`, `resources/read`, and `resources/directory/read`). See [MCP & Extensions](mcp.md) for the wire protocol.
+
+---
+
+<!-- source: docs/steering.md -->
+
+# Steering & Event Inbox
+
+Rio routes human steering, ACP editor steering, and live external MCP server notifications through one ordered, session-scoped inbox. The agent sees new messages at the end of its next `python` result, or by reading `/mnt/inbox`.
+
+## Sources
+
+| Source | How events arrive |
+| --- | --- |
+| Human CLI | `rio steer "Focus on parser tests"` (targets the active run for `cwd`, or `--run <id>`) |
+| ACP editor | `_rio/steer` JSON-RPC request or notification over `rio acp` |
+| External MCP server | Live stdio or Streamable HTTP SSE notifications (`notifications/message`, `notifications/resources/updated`, `notifications/tools/list_changed`, `notifications/progress`, `notifications/rio/steer`) |
+| Extensions | `ctx.steer(body, sender=..., priority=...)` inside any extension handler |
+| `/cmd` jobs | `notify` in `/cmd/n/ctl`: output lines and a final `end` event as `system/notify` from `cmd/n` ([OAFS](oafs.md)) |
+
+## Delivery
+
+New messages are appended once to the next `python` result, above the status line, and marked delivered. `/mnt/inbox` works like a Plan 9 plumber port: a read returns new messages, one `[sender] body` line each, and blocks until one arrives (bounded by the call's `timeout_s`).
+
+```python
+print(open("/mnt/inbox").read())
+```
+
+The appended block starts with `[rio inbox KEY: N new event(s)]`. `KEY` is 8 random hex digits made for each run, named in the system prompt, and handed to `rio mcp` in `RIO_INBOX_KEY`, which it removes from its environment, so neither `/env` nor `/cmd` sees it. A file or command output can print a line that looks like the inbox, but it cannot know the key, so the model can tell a real steer from a forged one. In tests with Claude Haiku, the model followed a real steer mid-run and ignored a forged one in a file. A process that can run code as you can still write to the inbox itself; the key stops forged text, not other programs.
+
+This delivery state machine is model-checked in `specs/inbox_events.py` and proved in `tests/lean/RioAgent.lean`.
+
+## Storage (Maildir)
+
+Each run stores events in a [Maildir](https://cr.yp.to/proto/maildir.html) at `~/.local/state/rio/runs/<run_id>/inbox/` (dirs `0700`, files `0600`, symlinks refused) and publishes active discovery metadata in `0600` `run.json` (removed cleanly on shutdown).
+
+| State | File |
+| --- | --- |
+| `unread` | `new/<time>.<id>.<host>` |
+| `delivered` | `cur/<time>.<id>.<host>:2,` |
+
+Writers create `tmp/<name>` and rename it into `new/`. The event id is the 12-hex unique part of the name. State lives on disk, so a new `rio mcp` on the same run dir (such as each ACP turn) does not re-deliver events.
+
+## Wire Format (v1)
+
+Each message file holds one JSON object:
+
+```json
+{
+  "v": 1,
+  "ts": "2026-12-09T10:00:00+00:00",
+  "source": "human",
+  "kind": "steer",
+  "sender": "human",
+  "priority": "high",
+  "body": "Stop editing auth.py; focus on parser.py tests.",
+  "data": {}
+}
+```
+
+- **Allowed enums**: `source` in `{"human", "agent", "mcp", "system"}`; `kind` in `{"steer", "notify", "mcp_notification"}`; `priority` in `{"normal", "high", "interrupt"}`.
+- **Bounds**: `run_id` matches `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`, `body` is capped at 16,384 characters, the whole message at 128 KiB (larger messages are rejected), and runs whose `run.lock` is not held by a live process are ignored.
+
+---
+
+<!-- source: docs/sdk.md -->
+
+# Python SDK
+
+Rio exposes a stable, typed top-level Python library API (`rio.API_VERSION == 1`, PEP 561 `py.typed`) built on standard-library dataclasses with zero Pydantic runtime dependencies.
+
+## Stable Top-Level API (`import rio`)
+
+| Symbol | Purpose |
+| --- | --- |
+| `rio.run(...) -> RunResult` | Run Claude Code, Codex, Gemini CLI, or Antigravity headless with Small Python codemode over MCP, optional snapshots, extensions, cancellation, and `compact` or streaming `json` events. |
+| `rio.Session(...)` | Context-managed persistent Small Python + [OAFS v1](oafs.md) session with `.exec()`, `.steer()`, `.create_snapshot()`, and `.restore_snapshot()`. |
+| `rio.exec_code(...) -> CodeResult` | One-shot Small Python execution with OAFS v1 mounted at `/`. |
+| `rio.RunResult`, `rio.CodeResult` | Structured dataclass results with `.ok` and `.to_dict()`. |
+| `rio.steer()`, `rio.list_runs()` | Inspect and steer active Rio runs. |
+| `rio.list_sessions()`, `rio.resolve_session()`, `rio.load_session_history()`, `rio.SessionRecord`, `rio.SessionHistory` | Inspect recorded session metadata, full event history, and extension entries. |
+| `rio.render_prompt()`, `rio.list_prompts()`, `rio.PromptTemplate` | Load and expand user-owned `~/.config/rio/prompts/*.md` templates. |
+| `rio.InMemoryTelemetry`, `rio.TelemetryContext`, `rio.NOOP_TELEMETRY` | Zero-dependency passive callback-scoped telemetry spans for `rio.run()` and `rio.Session`. |
+| `rio.ExecutionBackend`, `rio.CmdBackend`, `rio.WorkspaceBackend`, `rio.NetBackend` | Pluggable OAFS execution backends registered via `ExtensionAPI.register_backend()`. |
+| `rio.CliUi`, `rio.CliUiProvider`, `rio.RunUiStart`, `rio.RunUiFinish` | Pluggable CLI UI contracts registered via `ExtensionAPI.register_ui()`. |
+| `rio.SnapshotStore`, `rio.ExtensionRuntime`, `rio.ExtensionAPI`, `rio.ToolDefinition`, `rio.McpServerConfig`, `rio.NetPolicy` | Re-exported stable types for snapshots, extensions, external MCP servers, and network policy. |
+
+## Running an Agent CLI Programmatically
+
+`rio.run()` defaults to `capture_output=True` so stdout, stderr, and parsed JSON events are returned in `RunResult`. Pass `output_format="json"` to request streaming NDJSON from the agent CLI and optionally handle events live with `on_event`:
+
+```python
+import rio
+
+result = rio.run(
+    "Summarize README.md in one sentence.",
+    agent="claude",
+    model="sonnet",
+    cwd=".",
+    output_format="json",
+    on_event=lambda event: print(event.get("type")),
+)
+print(result.ok, result.returncode, result.run_dir)
+print(len(result.events), "events")
+```
+
+See [examples/sdk/03_headless_run.py](../examples/sdk/03_headless_run.py).
+
+Pass `resume=` an earlier run's ID (or unique prefix) to send the task as that run's next message. The run keeps its run dir, agent, and cwd; `model` and `thinking` may change:
+
+```python
+first = rio.run("Add a parser for config files.", cwd=".")
+rio.run("Now add tests for it.", resume=first.run_id)
+```
+
+Pass `verify=` a shell command that must pass before the run counts as done. Failed output goes back to the agent, up to three times:
+
+```python
+rio.run("Fix the failing parser tests.", verify="uv run pytest -q tests/test_parser.py")
+```
+
+## Minimal Codemode Execution
+
+```python
+import rio
+
+result = rio.exec_code(
+    'print(open("/").read())\nprint(open("/dev/osversion").read().strip())\n',
+    cwd=".",
+    timeout_s=10,
+)
+print(result.ok, result.returncode)
+print(result.output)
+```
+
+See [examples/sdk/01_minimal.py](../examples/sdk/01_minimal.py).
+
+## Persistent Session with Custom VFS & Extensions
+
+`rio.Session` shares one `CmdManager`, `NetManager`, `McpClient`, `EventInbox`, and `ExtensionRuntime` across multiple `.exec()` calls and releases all resources when the context exits:
+
+```python
+import rio
+
+rt = rio.ExtensionRuntime()
+state = {"status": "ready"}
+
+
+def setup(api: rio.ExtensionAPI) -> None:
+    api.register_vfs(
+        "state",
+        description="in-memory workflow state (/mnt/state/)",
+        read=lambda rest, _slash, _ctx: state["status"] + "\n",
+        write=lambda rest, body, _ctx: state.__setitem__("status", body.strip()) or "ok\n",
+    )
+    api.register_tool(
+        rio.ToolDefinition(
+            name="word_count",
+            description="Count words in text",
+            input_schema={"type": "object", "properties": {"text": {"type": "string"}}},
+            execute=lambda args, _ctx: {"words": len(str(args.get("text", "")).split())},
+        )
+    )
+
+
+rt.load_setup("custom", setup)
+
+with rio.Session(cwd=".", extensions=rt) as session:
+    res = session.exec(
+        'with open("/mnt/state/now", "w") as f:\n'
+        '    f.write("running")\n'
+        'print(open("/mnt/state/now").read().strip())\n'
+        'with open("/mnt/ext/word_count", "r+") as f:\n'
+        '    f.write(repr({"text": "plan 9 agent fs"}))\n'
+        "    print(eval(f.read()))\n",
+        timeout_s=10,
+    )
+    print(res.output)
+```
+
+See [examples/sdk/02_custom_vfs_and_hooks.py](../examples/sdk/02_custom_vfs_and_hooks.py).
+
+## Lower-Level Modules
+
+All core submodules remain directly importable for custom wiring:
+
+| Module | Purpose |
+| --- | --- |
+| `rio.api` | High-level library implementation (`run`, `Session`, `exec_code`, `RunResult`, `parse_json_line`) |
+| `rio.tools` | `exec_code()`, `run_code()`, `call()`, `CodeResult` — Small Python (`std=False`) with OAFS v1 |
+| `rio.vfs` | `RioVfs` — host backing store for `/` (`/dev/`, `/env/`, `/cmd/`, `/net/`, `/mnt/`) |
+| `rio.cmd` | `CmdManager` — Inferno `cmd(3)` device behind `/cmd/` |
+| `rio.net` | `NetManager`, `NetPolicy` — Plan 9 `/net/` (`tcp`, `udp`, `cs`, `dns`) |
+| `rio.mcp_client` | `McpClient`, `McpServerConfig` — lazy stdio & Streamable HTTP MCP client |
+| `rio.inbox` | `EventInbox` — ordered steering and live MCP notification queue behind `/mnt/inbox` |
+| `rio.extensions` | `ExtensionRuntime`, `ExtensionContext`, `ToolDefinition` — Extension API (v1) |
+| `rio.snapshots` | `SnapshotStore` — git-safe out-of-repo workspace snapshots with conflict-checked rollback |
+| `rio.agents` | `Run`, `Launch`, `AGENTS`, `resolve_launch` — agent CLI command builders |
+
+## Embedding an MCP or ACP Server
+
+- **MCP stdio server**: instantiate `rio.mcp.Server(cwd, out_dir, extensions=rt)` and pass JSON-RPC messages to `server.handle(msg)` (or `rio.mcp.serve(server)` for stdio).
+- **ACP v1 server**: instantiate `rio.acp.Server(write, agent="claude", extensions=[...])` or call `rio.acp.serve(...)`.
+- **Runtime dependencies**: Rio wheels require only `small-python` and `cryptography`.
+
+---
+
+<!-- source: docs/cli.md -->
+
+# Command-line interface
+
+```text
+rio run [-a AGENT] [-r RUN] [--verify CMD] [-m MODEL] [-t LEVEL] [--cwd PATH] [--snapshot] [--format compact|json] [--mcp-config PATH]... [-e EXT]... TASK...
+rio mcp [--cwd PATH] [--out PATH] [--mcp-socket PATH] [--mcp-config PATH]... [-e EXT]...
+rio acp [-a AGENT] [-m MODEL] [-t LEVEL] [--mcp-config PATH]... [-e EXT]...
+rio ext {list,run} ...
+rio snapshot {create,list,restore} ...
+rio steer [--list | --run RUN_ID | --cwd PATH] [--format compact|json] MESSAGE...
+rio session [SESSION_ID] [--list] [--limit N] [--format compact|json]
+rio version [--format compact|json]
+```
+
+A subcommand is required. Bare `rio` prints usage to stderr and exits with status 2.
+
+## `rio run`
+
+Runs a task with an agent CLI in headless mode and Rio's Small Python `python`
+codemode tool over MCP. A sole Markdown file is read as task text; a leading
+`@NAME` expands user-owned `~/.config/rio/prompts/NAME.md` with positional
+arguments (`$1..$N`, `$@`, `$ARGUMENTS`, `${N:-default}`); otherwise the
+arguments are joined.
+
+| Option | Description |
+| --- | --- |
+| `-a`, `--agent claude\|codex\|gemini\|agy` | Agent CLI; defaults to `claude`. It must be installed and logged in. |
+| `-r`, `--resume RUN` | Send TASK as the next message of an earlier run (run ID or unique prefix). The run keeps its run directory, agent, and working directory; `--model` and `--thinking` apply to this message. Works for `claude` and `codex` runs that are not running. |
+| `--verify CMD` | Completion gate. After the agent CLI exits 0, Rio runs `CMD` with `/bin/sh` in the project (30-minute limit; full output in `out/verify-N.txt`). If it fails, Rio sends the exit code and the last 4,000 characters of output back as the next message of the same session (`claude`, or `codex` with a reported thread; other agents get the task again with the failure), up to 3 times. A check still failing after that ends the run with exit code 1. With `--format json`, each check emits `{"type":"rio.verify","command":...,"returncode":N,"fix":N}`. |
+| `-m`, `--model MODEL` | Model name, passed to the agent CLI. |
+| `-t`, `--thinking low\|medium\|high\|xhigh\|max` | Reasoning effort level (`--effort` on `claude`/`agy`; `-c model_reasoning_effort=...` on `codex`). |
+| `--cwd PATH` | Project directory; defaults to the current directory. |
+| `--snapshot` | Capture a git-safe out-of-repo workspace snapshot before running (also enabled via `"snapshots": true` in `~/.config/rio/config.json`). |
+| `--format compact\|json` | Output format; defaults to `compact`. With `json`, Rio enables the agent CLI's streaming JSON/NDJSON flag, forwards every JSON event line on stdout (wrapping stray plain text as `{"type":"rio.stdout","text":...}`), and appends a final `{"type":"rio.run",...}` summary line (or `{"type":"rio.error",...}` on launch error) instead of printing `Run: DIR` on stderr. |
+| `--mcp-config PATH` | Load an explicit MCP server config JSON file (repeatable; e.g. `--mcp-config .mcp.json`). Fails closed on missing files or name collisions with `~/.config/rio/mcp.json`. |
+| `-e`, `--extension PATH` | Load a Rio extension file or package directory (repeatable; custom extension flags registered via `rio.register_flag()` are accepted directly on `rio run`). |
+
+In default human mode (`--format compact` when stderr is a terminal and `TERM` is
+not `dumb`), `rio run` renders a live **status bar** fixed on top (header) above an
+ephemeral thinking/progress block on stderr. The status bar updates in realtime with
+the session link, token count, cost, and API/wall duration (default:
+`{session} | {tokens} | {cost} | {duration}`, where `{session}` is an OSC 8 link to
+the run directory, `{cost}` formats exact `$0.xxxx` or model-estimated `~$0.xxxx` up
+to 4 decimal places, and `{duration}` shows `api Xs / wall Ys` when API latency is
+reported or `wall Ys` otherwise). On completion, the ephemeral thinking block is
+erased, leaving the finalized status bar on top and only the final assistant text
+below on stdout (no footer). Customize the status bar via `"status_bar"` in
+`~/.config/rio/config.json`, the `RIO_STATUS_BAR` environment variable (set `""` to
+hide), or an extension's `final_output` hook. To replace the entire human-mode CLI
+UI, register a `CliUiProvider` in an extension via `rio.register_ui()`. Supported
+status bar placeholders: `{session}`, `{run_id}`, `{run_dir}`, `{session_id}`,
+`{tokens}`, `{input_tokens}`, `{output_tokens}`, `{total_tokens}`, `{cost}`,
+`{agent}`, `{model}`, `{duration}`, `{api_duration}`, `{wall_duration}`,
+`{returncode}`, `{snapshot_id}`, `{status}`. Set `RIO_PROGRESS=1` or `RIO_PROGRESS=0`
+to force the status bar/progress block or custom UI on or off. When stderr is not a
+terminal (or `RIO_PROGRESS=0`) and no custom UI extension is active, the agent CLI
+writes directly and Rio prints `Run: DIR` on stderr. Rio exits with the CLI's exit
+code; 1 if `--cwd` does not exist, the CLI cannot be launched, or the `--verify` command still fails, 124 when the
+[watchdog](settings.md#watchdog-configjson) stops a CLI that made no progress, 130 on interrupt.
+
+`rio run` reports its status to the terminal with
+[OSC 7501](https://mitchellh.com/writing/program-status-osc7501) on stderr:
+`working` while it runs, then `done`, `error`, or `idle` on interrupt. It reports
+when stderr is a terminal and `TERM` is not `dumb`. Set `RIO_PROGRAM_STATUS=1` or
+`RIO_PROGRAM_STATUS=0` to force reporting on or off.
+
+## `rio mcp`
+
+Serves the `python` codemode tool over stdio MCP until stdin closes.
+
+| Option | Description |
+| --- | --- |
+| `--cwd PATH` | Working directory mounted for `open()`; defaults to the current directory. |
+| `--out PATH` | Directory for full call output; defaults to a new `~/.local/state/rio/runs/RUN_ID/out`. |
+| `--mcp-socket PATH` | Optional `0600` Unix domain socket serving per-session MCP servers and relaying ACP tool updates (authenticated with `RIO_MCP_SOCKET_TOKEN`). |
+| `--mcp-config PATH` | Load an explicit MCP server config JSON file (repeatable). |
+| `-e`, `--extension PATH` | Load a Rio extension file or package directory (repeatable). |
+
+`python` takes `code` and an optional `timeout_s` (1 to 86400, default 120). Code runs
+in a fresh Small Python runtime (`std=False`, core Python 3 language features and
+builtins only — zero custom globals) with `open()` accessing `cwd`, a per-call `/tmp`,
+and the [OAFS](oafs.md) tree under `/` (`/dev/`, `/env/`, `/cmd/`, `/net/`, `/mnt/`). `rio mcp` also advertises the
+`io.modelcontextprotocol/skills` (`skills/list`, `skills/get`, `resources/list`,
+`resources/read`, `resources/directory/read`) extension, plus the `rio/steer`
+request. It returns captured output ending in `[exit N, Ts]`,
+`[killed after Ns timeout]`, or `[worker error, Ts]`. Output over 40,000 bytes shows
+its head and tail and the path of the full output.
+
+## `rio acp`
+
+Serves [Agent Client Protocol v1](https://agentclientprotocol.com/) over
+newline-delimited JSON-RPC 2.0 on stdin/stdout (`initialize`, `session/new`,
+`session/prompt`, `session/cancel`, `_rio/steer`, streaming
+`session/update` with `tool_call`, `tool_call_update`, and `agent_message_chunk`).
+
+| Option | Description |
+| --- | --- |
+| `-a`, `--agent claude\|codex\|gemini\|agy` | Default agent CLI for new ACP sessions; switchable live via `session/set_config_option` / `session/set_mode`. |
+| `-m`, `--model MODEL` | Default model name for new ACP sessions. |
+| `-t`, `--thinking low\|medium\|high\|xhigh\|max` | Default reasoning effort level for new ACP sessions. |
+| `--mcp-config PATH` | Load an explicit MCP server config JSON file for all ACP sessions (repeatable). |
+| `-e`, `--extension PATH` | Load a Rio extension file or package directory (repeatable). |
+
+`session/new` accepts `cwd` (existing absolute directory) and optional `mcpServers`
+(stdio and Streamable HTTP). Diagnostics go to stderr; stdout is reserved for ACP.
+
+## `rio ext`
+
+Inspects loaded extensions (`~/.config/rio/extensions/`, `~/.config/rio/config.json`, `-e PATH`) or runs
+an extension-registered workflow command with `ExtensionContext` (including `ctx.run_agent`).
+
+```text
+rio ext list [--format compact|json] [-e PATH]...
+rio ext run COMMAND [-e PATH]... [--cwd PATH] [-a AGENT] [-m MODEL] [ARGS...]
+```
+
+See [Extensions API (v1)](extensions.md) for the full Python API.
+
+## `rio snapshot`
+
+Creates, lists, and restores git-safe out-of-repo workspace snapshots stored under
+`~/.local/state/rio/snapshots/`. Snapshots never modify the project's `.git/` directory, skip files
+ignored by the workspace's `.gitignore` files, dependency and cache dirs such as `.venv/` and
+`node_modules/`, symlinks, and files over 1 MiB, and keep the
+newest 50 snapshots per workspace.
+
+```text
+rio snapshot create [--cwd PATH] [--label TEXT] [--format compact|json]
+rio snapshot list [--cwd PATH] [--format compact|json]
+rio snapshot diff SNAPSHOT_ID [--cwd PATH] [--format compact|json]
+rio snapshot restore SNAPSHOT_ID [--cwd PATH] [--force] [--format compact|json]
+```
+
+`diff` prints a unified diff of what changed since the snapshot: to the post-run tree once the run
+has finished, or to the workspace now while it runs. Binary files are named, not shown.
+
+`restore` checks for post-run local edits and refuses to overwrite conflicted files unless
+`--force` is passed.
+
+## `rio steer`
+
+Sends human steering messages to a running Rio agent's inbox
+(the `~/.local/state/rio/runs/<run_id>/inbox/` Maildir). The running agent receives the message automatically
+on its next `python` tool result, or by reading `/mnt/inbox`.
+
+```text
+rio steer --list [--format compact|json]
+rio steer [--run RUN_ID | --cwd PATH] [--from SENDER] [--source human|agent|system] \
+          [--kind steer|notify] [--priority normal|high|interrupt] [--format compact|json] MESSAGE...
+```
+
+When `--run` is omitted, Rio matches the active run whose working directory equals `--cwd`
+(defaulting to the current directory). A message for a run that is not running (for
+example an ACP session between turns) is queued in its Maildir and delivered on its next
+turn; `rio steer` says so instead of `Steered`.
+
+| Option | Description |
+| --- | --- |
+| `--list` | List active Rio runs (`run_id`, `pid`, `cwd`, `started_at`). |
+| `--run RUN_ID` | Target a specific run ID under `~/.local/state/rio/runs/`. |
+| `--cwd PATH` | Match the most recent active run in `PATH` (default: current directory). |
+| `--from SENDER` | Sender label (default: `human`). |
+| `--source human\|agent\|system` | Event source (default: `human`). |
+| `--kind steer\|notify` | Event kind (default: `steer`). |
+| `--priority normal\|high\|interrupt` | Event priority (default: `high`). |
+| `--format compact\|json` | Output format (default: `compact`). |
+
+## `rio session`
+
+Inspects the full persisted history (task, thinking traces, tool calls, tool results,
+assistant messages, extension entries, and usage/duration metrics) of a live or completed
+session stored under `~/.local/state/rio/runs/<run_id>/`.
+
+```text
+rio session [SESSION_ID] [--format compact|json]
+rio session --list [--limit N] [--format compact|json]
+```
+
+`SESSION_ID` accepts a full run ID, a unique prefix (such as the 8-character ID shown in
+the status bar), `session:<id>` copied directly from the status bar, or `last` / omitted
+for the most recent session.
+
+| Option | Description |
+| --- | --- |
+| `SESSION_ID` | Full ID, unique prefix, `session:<id>`, or omitted/`last` for the latest session. |
+| `--list` | List recent recorded sessions newest-first. |
+| `--limit N` | Maximum sessions to show with `--list` (default: 20). |
+| `--format compact\|json` | Output format (default: `compact`). |
+
+## Environment Variables
+
+| Variable | Surface | Purpose |
+| --- | --- | --- |
+| `RIO_PROGRAM_STATUS` | `rio run` | Set `1` or `0` to force OSC 7501 status reporting on or off. |
+| `RIO_PROGRESS` | `rio run` | Set `1` or `0` to force the live status bar / thinking block on or off (also disables custom `register_ui` UIs when `0`; `compact` mode only). |
+| `RIO_STATUS_BAR` | `rio run` | Override the human-mode top status bar template (default: `{session} \| {tokens} \| {cost} \| {duration}`; `""` hides it). `RIO_FINAL_OUTPUT` is also accepted as a legacy fallback. |
+| `RIO_MCP_SOCKET_TOKEN` | `rio acp` -> `rio mcp` | Per-session bearer token for `--mcp-socket` (stripped from `/cmd/` by default). |
+| `RIO_EXT_FLAGS` | `rio run` -> `rio mcp` | JSON object forwarding parsed extension CLI flag values into `rio mcp`. |
+
+## `rio version`
+
+Prints the installed version (`{"version": "..."}` with `--format json`).
+
+---
+
+<!-- source: docs/settings.md -->
+
+# Configuration
+
+Rio configures external MCP servers and subprocess environment policies strictly from user-owned files under `~/.config/rio/` (or explicit ACP client requests). Repository files such as `<cwd>/.mcp.json` are never auto-loaded, so opening an untrusted checkout cannot execute commands or inject MCP servers.
+
+## MCP Servers (`~/.config/rio/mcp.json`)
+
+Rio connects external MCP servers into Small Python codemode lazily on first use. Define user-wide servers in `~/.config/rio/mcp.json` using the standard `mcpServers` object:
+
+```json
+{
+  "mcpServers": {
+    "filesystem": {
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-filesystem", "/workspace"],
+      "env": {
+        "LOG_LEVEL": "${MCP_LOG_LEVEL}"
+      }
+    },
+    "docs": {
+      "url": "https://mcp.example.com/mcp",
+      "headers": {
+        "Authorization": "Bearer ${DOCS_TOKEN}"
+      }
+    }
+  }
+}
+```
+
+Each server entry must specify **either** `command` (stdio transport) **or** `url` (Streamable HTTP transport, `http://` or `https://`), never both. HTTP URLs must include a host and reject userinfo (`user:pass@`), fragments (`#...`), port `0`, and control characters. HTTP header names must be valid RFC 7230 tokens and values cannot contain `\r`, `\n`, or NUL bytes.
+
+### Server Naming Rules
+
+Server names must match `^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`: start with an ASCII letter or digit, contain only letters, digits, `.`, `_`, or `-`, and be at most 128 characters.
+
+### Environment Expansion
+
+In `~/.config/rio/mcp.json`, `${VAR}` references inside `env`, `headers`, and `oauth` string fields expand from the host environment when loaded. Unset variables expand to the empty string.
+
+## Command Environment Policy (`~/.config/rio/config.json`)
+
+Commands submitted to `/cmd` run with a filtered copy of the host environment so host API keys, secrets, and tokens do not leak to untrusted repository scripts or build tools.
+
+By default (`inherit: "all"`), Rio drops any variable matching `*KEY*`, `*SECRET*`, `*TOKEN*`, `*PASS*`, `*PWD*`, `*CREDENTIAL*`, `*AUTH*`, `*COOKIE*`, `*PRIVATE*`, `SSH_AUTH_SOCK`, `GPG_AGENT_INFO`, `KUBECONFIG`, `DATABASE_URL`, or `REDIS_URL` (case-insensitive), plus `RIO_MCP_SOCKET_TOKEN`. Git identity (`GIT_AUTHOR_*`, `GIT_COMMITTER_*`), `PWD`, and `OLDPWD` are kept. You can customize this policy only in user-owned `~/.config/rio/config.json`:
+
+```json
+{
+  "env_policy": {
+    "inherit": "all",
+    "drop_secrets": true,
+    "exclude": ["AWS_*"],
+    "include_only": [],
+    "set": {
+      "CI": "1"
+    }
+  }
+}
+```
+
+| Field | Default | Behavior |
+| --- | --- | --- |
+| `inherit` | `"all"` | `"all"` inherits host env; `"core"` keeps only minimal POSIX/macOS vars (`HOME`, `LANG`, `LC_ALL`, `LC_CTYPE`, `LOGNAME`, `PATH`, `SHELL`, `TERM`, `TMPDIR`, `USER`, `TZ`); `"none"` starts empty. |
+| `drop_secrets` | `true` | When `true`, drops the default secret patterns above (dropping `RIO_MCP_SOCKET_TOKEN` and host API secrets). Your `exclude` patterns always apply. |
+| `exclude` | `[]` | Additional case-insensitive glob patterns removed after inheritance. |
+| `include_only` | `[]` | When non-empty, keeps only matching variable names (still filtered by `drop_secrets` and `exclude`). |
+| `set` | `{}` | Explicit literal key/value overrides applied last. |
+
+## Lifecycle Hooks (`~/.config/rio/config.json`)
+
+Define user-owned shell hooks under `"hooks"` in `~/.config/rio/config.json` (never loaded from a repository). They are the language-agnostic form of the [extension](extensions.md) `before_cmd`/`after_cmd`/`before_mcp`/`after_mcp` events: `rio mcp` installs them as a built-in `shell_hooks` extension that runs after any loaded extensions, so they apply uniformly across all agent CLIs (`claude`, `codex`, `gemini`, `agy`):
+
+```json
+{
+  "hooks": {
+    "timeout_s": 30,
+    "pre_cmd": ["python3 ~/.config/rio/hooks/guard_cmd.py"],
+    "post_cmd": [],
+    "pre_mcp": ["python3 ~/.config/rio/hooks/guard_mcp.py"],
+    "post_mcp": []
+  }
+}
+```
+
+- Each hook receives one JSON line on stdin (`event`, `cwd`, plus `command`/`timeout_s` for `cmd` hooks or `server`/`tool`/`arguments` for `mcp` hooks) and runs in its own process group with a strict timeout (`1` to `300` seconds, default `30`).
+- A nonzero exit code or timeout from `pre_cmd` or `pre_mcp` blocks the operation before it starts and returns the hook's stderr/stdout message to the model as a `PermissionError` (`Extension before_cmd blocked: pre_cmd hook: <message>`).
+- `post_cmd` and `post_mcp` run after completion on a best-effort basis.
+
+## Workspace Snapshots (`~/.config/rio/config.json`)
+
+Set `"snapshots": true` in `~/.config/rio/config.json` (or pass `--snapshot` to `rio run`) to automatically capture an out-of-repo git snapshot before every `rio run` or `rio acp` turn and record the post-turn baseline on completion.
+
+Snapshots live under `~/.local/state/rio/snapshots/<workspace-hash>/repo.git`, run git with `core.fsmonitor=false`, `core.hooksPath=/dev/null`, and isolated config (`GIT_CONFIG_NOSYSTEM=1`, `GIT_CONFIG_GLOBAL=/dev/null`), skip files ignored by the workspace's `.gitignore` files, `.venv/`, `venv/`, `node_modules/`, `__pycache__/`, `.mypy_cache/`, `.pytest_cache/`, `.ruff_cache/`, `.tox/`, `.git/`, nested git repositories, symlinks, and files larger than 1 MiB, keep the newest 50 snapshots per workspace, and refuse to overwrite post-run local edits during `rio snapshot restore` unless `--force` is passed.
+
+## Watchdog (`config.json`)
+
+`rio run` and `rio acp` stop an agent CLI that makes no progress, so a run never hangs until restarted. Progress is a line on the CLI's stdout or a `python` or direct extension tool call. A running call holds the clock, so a call may use the whole `timeout_s` the model chose. After `watchdog_idle_s` seconds without progress (default `1800`), Rio stops the CLI's process group. `rio run` then exits with code `124` and a message on stderr, and `rio acp` ends the turn with an error. Set `"watchdog_idle_s": 0` to turn it off.
+
+`rio mcp` keeps one file in `<run_dir>/busy/` while each call runs. A standalone `rio mcp` writes none. When stdout is not captured (`rio run` writing straight to a terminal), only tool calls count as progress.
+
+## Extensions (`~/.config/rio/config.json` & `~/.config/rio/extensions/`)
+
+Place Python extensions in `~/.config/rio/extensions/<name>.py` or `~/.config/rio/extensions/<pkg>/__init__.py`, or list explicit paths or installed module names in `~/.config/rio/config.json`:
+
+```json
+{
+  "extensions": [
+    "~/my-workflows/plan_mode.py",
+    "~/my-workflows/pr_review",
+    "rio_sandbox"
+  ]
+}
+```
+
+Repository directories (`<cwd>/.rio/extensions/`) are never auto-loaded. See [Extensions API (v1)](extensions.md) for the full contract.
+
+## Network Policy (`~/.config/rio/config.json`)
+
+Control `/net/` networking (TCP, UDP, TLS, `cs`, `dns`) under `"net_policy"` in `~/.config/rio/config.json` (never read from a repository):
+
+```json
+{
+  "net_policy": {
+    "enabled": true,
+    "allow_hosts": [],
+    "deny_hosts": ["*.internal"],
+    "allow_metadata": false,
+    "allow_non_loopback_bind": false
+  }
+}
+```
+
+- Cloud metadata and link-local addresses (`169.254.169.254`, `fd00:ec2::254`, `169.254.0.0/16`, `fe80::/10`, `metadata.google.internal`) are blocked unless `"allow_metadata": true`.
+- `announce` binds only to loopback (`127.0.0.1` / `::1`; `*` maps to `127.0.0.1`) unless `"allow_non_loopback_bind": true`.
+- **Scope**: `net_policy` governs `/net/` only. `/cmd/` subprocesses (for example `curl`) keep your normal network access, so this is not an egress firewall. For enforced egress control, run Rio in a container or VM with a network policy.
+
+## ACP Model Catalog (`~/.config/rio/config.json`)
+
+Override the model dropdown options shown in `rio acp` for any agent CLI under `"models"` in `~/.config/rio/config.json`:
+
+```json
+{
+  "models": {
+    "claude": ["opus", "sonnet", "haiku"],
+    "codex": ["gpt-5.4", "gpt-5.3-codex", "o3"],
+    "gemini": ["gemini-2.5-pro", "gemini-2.5-flash"]
+  }
+}
+```
+
+## Directory Layout
+
+Rio follows the [XDG Base Directory](https://specifications.freedesktop.org/basedir-spec/latest/) layout: config in `$XDG_CONFIG_HOME/rio` (default `~/.config/rio`), runs and snapshots in `$XDG_STATE_HOME/rio` (default `~/.local/state/rio`). While only the legacy `~/.rio` exists, Rio keeps using it. To migrate:
+
+```bash
+mkdir -p ~/.config/rio ~/.local/state/rio
+mv ~/.rio/runs ~/.rio/snapshots ~/.local/state/rio/ 2>/dev/null
+mv ~/.rio/* ~/.config/rio/ && rmdir ~/.rio
+```
+
+| Path | Mode | Purpose |
+| --- | --- | --- |
+| `~/.config/rio/mcp.json` | user | Global external MCP server definitions (`${VAR}` expanded). |
+| `~/.config/rio/config.json` | user | `env_policy`, `hooks`, `snapshots`, `watchdog_idle_s`, and `extensions` configuration. |
+| `~/.config/rio/extensions/` | user | Auto-discovered Python extensions (`*.py` excluding `_*.py`, `<pkg>/__init__.py`). |
+| `~/.local/state/rio/runs/<run_id>/out/` | user | Numbered full codemode outputs (`0001.txt`, ...) and `/cmd` outputs (`cmd-0001.txt`, ...). |
+| `~/.local/state/rio/runs/<run_id>/inbox/` | `0700` dirs, `0600` files | Maildir steering and event inbox (Rio Event Protocol v1). |
+| `~/.local/state/rio/runs/<run_id>/run.json` | `0600` | Active run registration (`run_id`, `pid`, `cwd`, `started_at`); removed on close. |
+| `~/.local/state/rio/runs/<run_id>/meter.json` | `0600` | Run meter (start time, context size, tokens, cost) read by `rio mcp` for the `[meter: ...]` line. |
+| `~/.local/state/rio/runs/<run_id>/entries.jsonl` | `0600` | Durable non-context entries written by extensions (`append_entry()`). |
+| `~/.local/state/rio/snapshots/<hash>/` | user | Out-of-repo bare git store (`repo.git`); each snapshot is a ref under `refs/rio/snapshots/`. |
+
+## OAuth Client Credentials
+
+HTTP MCP servers can declare an `oauth` object for the `io.modelcontextprotocol/oauth-client-credentials` extension (`ext-auth`). Supply either `clientSecret` or `privateKeyFile` (never both):
+
+```json
+{
+  "mcpServers": {
+    "internal-api": {
+      "url": "https://api.example.com/mcp",
+      "oauth": {
+        "clientId": "${OAUTH_CLIENT_ID}",
+        "clientSecret": "${OAUTH_CLIENT_SECRET}",
+        "scope": "mcp:read mcp:write"
+      }
+    },
+    "private-jwt-api": {
+      "url": "https://secure.example.com/mcp",
+      "oauth": {
+        "clientId": "rio-agent",
+        "privateKeyFile": "~/.config/rio/keys/mcp-client.pem",
+        "keyId": "key-2026-01"
+      }
+    }
+  }
+}
+```
+
+When the server responds with HTTP `401`, Rio discovers RFC 9728 Protected Resource Metadata and RFC 8414 / OIDC Authorization Server Metadata, requests a token with `grant_type=client_credentials` and RFC 8707 `resource`, and retries once. See [MCP & Extensions](mcp.md) for details.
+
+## ACP Per-Session Servers
+
+When an editor opens a session via `rio acp` (`session/new` with `mcpServers`), Rio validates the client-supplied list and holds it in memory behind a private `0600` Unix domain socket (`--mcp-socket`), authenticated by a per-session random bearer token in `RIO_MCP_SOCKET_TOKEN`.
+
+- **Zero credentials on disk**: session MCP headers and env secrets are never written to a JSON file.
+- **Literal values**: client-supplied `env` and `headers` are never expanded from `${VAR}` on the host, and duplicate keys are rejected.
+- **No collisions**: session server names cannot duplicate each other or collide with names in `~/.config/rio/mcp.json`.
+- **Clean teardown**: the Unix socket and its `0700` parent directory are removed when `rio acp` closes.
+- **Sanitized errors**: transport failures never echo URLs, headers, or credentials.
+
+---
+
+<!-- source: docs/agents.md -->
+
+# Agent CLIs
+
+Rio does not bundle an LLM HTTP client or manage model credentials. Instead, it launches an installed agent CLI in headless mode, replaces its system prompt where supported, disables overlapping built-in tools where possible, and connects it to `rio mcp` for the single `python` codemode tool.
+
+## Supported CLIs
+
+| Agent | Flag | Headless invocation | System prompt | Thinking / effort | JSON stream (`--format json`) | Built-in tools | Rio MCP wiring |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Claude Code | `--agent claude` (default) | `claude -p <task>` | `--system-prompt` | `--effort low\|medium\|high\|xhigh\|max` | `--output-format stream-json --verbose` | Disabled (`--tools ""`) | `--mcp-config`, `--strict-mcp-config`, `--allowedTools mcp__rio__python[,mcp__rio__<direct_tool>...]` |
+| Codex CLI | `--agent codex` | `codex exec --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox -C <cwd> -- <task>` | `-c developer_instructions=...` | `-c model_reasoning_effort=low\|medium\|high\|xhigh` | `--json` | Shell disabled (`features.shell_tool=false`, `features.unified_exec=false`) | `-c mcp_servers.rio.command=...`, `-c mcp_servers.rio.args=...` |
+| Gemini CLI | `--agent gemini` | `gemini --yolo --skip-trust --prompt=<task>` | `GEMINI_SYSTEM_MD` file in run dir | — | `--output-format stream-json` | Excluded in `tools.exclude` | `GEMINI_CLI_SYSTEM_SETTINGS_PATH` file in run dir |
+| Antigravity | `--agent agy` | `agy -p <prompt+task> --dangerously-skip-permissions --print-timeout 0s` | Prepended to task text | `--effort low\|medium\|high\|xhigh\|max` | `--output-format stream-json` | Kept (no CLI flag to disable) | Workspace `.agents/mcp_config.json` |
+
+## The System Prompt
+
+Rio sends a minimal Plan 9-style [OAFS v1](oafs.md) system prompt telling the model how the runtime behaves without prescribing harness-specific rules or workflows:
+
+- Use the `python` tool from the `rio` MCP server.
+- Write code using only core Python 3 language features and builtins (no standard library imports).
+- The `python` tool description carries the rules: everything is a file as in Plan 9, reading a directory lists it, a write is one message whose reply is read back.
+- When external MCP servers are configured, their names are noted under `/mnt/mcp/`.
+- Reply without calling a tool to end the task.
+- Extensions may append sections or override the system prompt in `before_run`.
+
+## Desktop `PATH` Fallback
+
+When launched from GUI editors (macOS Finder/Dock) with a minimal `PATH`, `rio.agents.resolve_launch()` appends existing standard install directories after the caller's explicit `PATH` (never shadowing user-chosen binaries):
+
+1. `Path(sys.executable).parent`
+2. `~/.local/bin`, `~/.npm-global/bin`, `~/.bun/bin`, `~/.volta/bin`, `~/.cargo/bin`, latest `~/.nvm/versions/node/*/bin`
+3. `/opt/homebrew/bin`, `/opt/homebrew/sbin`, `/usr/local/bin`
+
+## Tool Timeouts
+
+Because Small Python codemode lets the model pick `timeout_s` per call (up to 86,400 seconds / one day), Rio raises each CLI's MCP transport timeout so the CLI does not cut off a call prematurely:
+
+- **Claude Code**: `MCP_TOOL_TIMEOUT=86400000`
+- **Codex CLI**: `-c mcp_servers.rio.tool_timeout_sec=86400`
+- **Gemini CLI**: `"timeout": 86400000` in the generated MCP server entry
+- **Antigravity**: `--print-timeout 0s`
+
+## Launch File Restoration
+
+Some CLIs require configuration files on disk before startup (`gemini-settings.json` and `system.md` in the run directory for Gemini; `.agents/mcp_config.json` in the workspace for Antigravity). `rio.cli.launch` snapshots every target path before writing and restores the previous bytes — or removes newly created files and empty parent directories — in a `finally` block on normal exit, nonzero exit, or `KeyboardInterrupt`.
+
+This invariant is model-checked in `specs/agent_run.py` (`file_restored` and `rio_file_only_while_working`).
+
+---
+
+<!-- source: docs/mcp.md -->
+
+# MCP Extensions
+
+In addition to core stdio MCP (`initialize`, `ping`, `tools/list`, `tools/call`), Rio implements parts of three official Model Context Protocol extensions.
+
+## Protocol Version
+
+Rio speaks MCP `2025-06-18` as server (`rio mcp`) and client (`McpClient`); it also accepts `2025-03-26` and `2024-11-05` from clients. It does not implement the `2026-06-30` base protocol. The extension shapes below (`server/discover`, `resultType`, `ttlMs`, per-request `clientCapabilities`) come from the extension drafts and are used on top of `2025-06-18`.
+
+## Capability Advertisement
+
+`rio mcp` advertises its supported extensions in `initialize` and `server/discover` (an alias of `initialize`):
+
+```json
+{
+  "capabilities": {
+    "tools": {},
+    "resources": {},
+    "extensions": {
+      "io.modelcontextprotocol/skills": {
+        "directoryRead": true
+      }
+    }
+  }
+}
+```
+
+## OAuth Client Credentials (`ext-auth`)
+
+**Extension ID**: `io.modelcontextprotocol/oauth-client-credentials` (`src/rio/mcp_oauth.py`, `src/rio/mcp_client.py`)
+
+Allows Streamable HTTP MCP servers to authenticate headless without browser interaction:
+
+1. On HTTP `401` with `oauth` configured, Rio parses the `WWW-Authenticate: Bearer ...` challenge.
+2. Fetches **RFC 9728** Protected Resource Metadata (`resource_metadata` hint, path-scoped well-known URI, or root `/.well-known/oauth-protected-resource`) and verifies that `resource` matches the server URL.
+3. Fetches **RFC 8414** or **OpenID Connect** Authorization Server Metadata and verifies that `issuer` matches.
+4. Enforces `https://` for all discovery and token URLs. Plain `http://` loopback is allowed only when the MCP server itself is on loopback (local testing); a remote server can never point discovery or token URLs at loopback or unspecified hosts (`127.0.0.0/8`, `::1`, `0.0.0.0`, `*.localhost`, IPv4-mapped and integer forms).
+5. Requests a token with `grant_type=client_credentials` and RFC 8707 `resource`, authenticating via:
+   - **`private_key_jwt`** (RFC 7523): signed JWT assertion using RSA (`RS256`) or ECDSA (`ES256`, `ES384`, `ES512`) from `privateKeyFile`, optional `kid` from `keyId`.
+   - **`client_secret_basic`**: HTTP Basic authentication header (preferred, RFC 6749 2.3.1).
+   - **`client_secret_post`**: `client_id` and `client_secret` in form body, only when Basic is not offered.
+6. Retries the original MCP request **at most once** with `Authorization: Bearer <token>`. A second `401` for the same request fails closed rather than looping (`specs/mcp_oauth.py`). A later `401` (for example after the token expires) fetches a fresh token the same way.
+
+A stdio server that exits or breaks the protocol is reconnected on the next call. Server-to-client `ping` gets `{}`; other server-to-client requests get `-32601`.
+
+## Tasks (`ext-tasks`)
+
+**Extension ID**: `io.modelcontextprotocol/tasks`, [2026-07-28 revision](https://github.com/modelcontextprotocol/ext-tasks/blob/main/specification/2026-07-28/tasks.md) (`src/rio/mcp_client.py`). Client side only.
+
+- **Server**: `rio mcp` does not advertise the extension, never returns `CreateTaskResult`, and answers `tasks/*` with `-32601`. The extension is not defined under `2025-06-18`, and over stdio a long `tools/call` already runs while `ping` and `notifications/cancelled` are read.
+- **Client**: `McpClient` declares the extension in `initialize` capabilities and in each `tools/call`'s `params._meta["io.modelcontextprotocol/clientCapabilities"]`. Servers that follow the extension strictly will not create tasks for a `2025-06-18` session; for servers that do, `/mnt/mcp/<server>/<tool>` polls `tasks/get` (honouring `pollIntervalMs`) until `completed`, `failed`, or `cancelled`.
+- **Giving up**: polling ends at the codemode call's `timeout_s` (300 s outside codemode) or on cancel. `input_required` fails at once, because rio does not answer server requests (`tasks/update` is never sent). In each case rio sends `tasks/cancel`.
+- **HTTP headers**: over Streamable HTTP every message carries `Mcp-Method`; `tools/call`, `resources/read`, and `tasks/get` / `tasks/update` / `tasks/cancel` also carry `Mcp-Name` (tool name, URI, or `taskId`).
+- **Not implemented**: `tasks/update`, `inputRequests`, `notifications/tasks`, and the `-32021` missing-capability error.
+
+## Request Timeouts
+
+A `tools/call` from codemode waits until the call's `timeout_s` or cancel; other requests wait 60 s. When rio stops waiting for a reply it sends `notifications/cancelled` with the `requestId`, and the codemode write raises `OSError`.
+
+## Skills (`ext-skills`)
+
+**Extension ID**: `io.modelcontextprotocol/skills` (`src/rio/mcp_skills.py`, `src/rio/mcp.py`, `src/rio/mcp_client.py`)
+
+Publishes local [Agent Skills](https://agentskills.io/) directories over MCP Resources (`skill://` URIs) and consumes remote MCP skill catalogs with SHA-256 verification:
+
+- **Server discovery**: `rio mcp` scans `<cwd>/.agents/skills/` and `<cwd>/.claude/skills/` for `SKILL.md` files, serves frontmatter verbatim, rejects symlinks escaping the skill root, and computes `sha256:<hex>` digests and byte sizes for every file in each skill directory. A skill is served whole or not at all (see [Skills](skills.md)).
+- **Server methods**:
+  - `skills/list`: paginated list of `Skill` entries (`uri`, `frontmatter`, `resources` manifest) with `resultType: "complete"`, `ttlMs`, and `cacheScope`.
+  - `skills/get`: returns one `Skill` entry by `SKILL.md` URI, or `-32602` if unknown.
+  - `resources/list` and `resources/read`: serves skill files as UTF-8 `text` or base64 `blob`.
+  - `resources/directory/read`: returns direct children (`inode/directory` for subdirectories), gated by `directoryRead: true`.
+- **Client integrity**: `McpClient` only calls `skills/list` / `skills/get` when the server advertises `io.modelcontextprotocol/skills`, and only calls `resources/directory/read` when `directoryRead: true`. Reading `/mnt/skills/<server>/<path>` verifies every read against the held byte size and SHA-256 digest and raises an error on mismatch (`specs/mcp_skills.py`).
+
+## Live MCP Event Client & Steering Notifications
+
+`McpClient` (`src/rio/mcp_client.py`) acts as a live MCP event client for both stdio and Streamable HTTP servers:
+
+- **Stdio background reader**: each connected stdio server runs a dedicated reader thread that demultiplexes JSON-RPC responses by `id` while forwarding every server-initiated notification (messages with `"method"` and no `"id"`) immediately to `EventInbox`.
+- **Streamable HTTP SSE**: server-initiated notifications interleaved inside `text/event-stream` responses are dispatched identically.
+- **Notification mapping**:
+  - `notifications/message` -> `source="mcp"`, `kind="mcp_notification"` (`priority="high"` for `warning`/`error`/`critical`).
+  - `notifications/resources/updated`, `notifications/tools/list_changed`, `notifications/progress`, and custom `notifications/*` -> `source="mcp"`, `kind="mcp_notification"`.
+  - `notifications/rio/steer` -> `source="agent"`, `kind="steer"` (using `params.body` or `params.message`).
+- **Inbound steering on `rio mcp`**: `rio mcp` also accepts the request `rio/steer` (returning `{"ok": true, "id": "..."}`) directly on stdin.
+
+---
+
+<!-- source: docs/acp.md -->
+
+# ACP v1 (Editors)
+
+`rio acp` exposes Rio over the [Agent Client Protocol v1](https://agentclientprotocol.com/) using newline-delimited JSON-RPC 2.0 on stdin and stdout. Editors spawn `rio acp` as a local child process; stdout is reserved strictly for protocol frames and diagnostics go to stderr.
+
+## Editor Setup
+
+First install Rio, make sure your chosen agent CLI is installed and logged in on the host, and find Rio's absolute path:
+
+```bash
+uv tool install rio
+command -v rio
+```
+
+### Zed
+
+Add a custom external agent in Zed's settings (`Agent Settings -> External Agents -> Add Custom Agent`):
+
+```json
+{
+  "agent_servers": {
+    "Rio": {
+      "type": "custom",
+      "command": "/absolute/path/to/rio",
+      "args": ["acp", "--agent", "claude"],
+      "env": {}
+    }
+  }
+}
+```
+
+### JetBrains AI Assistant
+
+Add Rio to `acp.json`:
+
+```json
+{
+  "agent_servers": {
+    "Rio": {
+      "command": "/absolute/path/to/rio",
+      "args": ["acp", "--agent", "codex"],
+      "env": {}
+    }
+  }
+}
+```
+
+Pass `-m MODEL` in `args` to select a specific model for the underlying agent CLI.
+
+## Protocol Methods
+
+| Method | Kind | Behavior |
+| --- | --- | --- |
+| `initialize` | Request | Negotiates `protocolVersion: 1`, returns `agentCapabilities` (`mcpCapabilities: {"http": true, "sse": false}`, `promptCapabilities: {"embeddedContext": true}`) and `agentInfo`. Duplicate `initialize` returns `-32600`. |
+| `session/new` | Request | Requires `initialize` first (`-32002` otherwise). Validates `cwd` (existing absolute directory), optional `mcpServers`, and optional initial `configOptions`. Creates `~/.local/state/rio/runs/<sessionId>/` and returns `{"sessionId": "...", "configOptions": [...], "modes": {...}}`. |
+| `session/set_config_option` | Request | Updates `agent`, `model`, `thought_level`, `snapshots`, or `ext:<flag>` on an open session (`-32602` on invalid `configId` or unsupported value), emits `config_option_update` (and `current_mode_update` when switching `agent`), and returns `{"configOptions": [...]}`. |
+| `session/set_mode` | Request | Switches the active agent CLI (`claude`, `codex`, `gemini`, `agy`), cascades incompatible model/thinking values to `default`, and emits `current_mode_update` + `config_option_update`. |
+| `session/prompt` | Request | Validates `sessionId` and content blocks (`text`, `resource_link`, text `resource`). Rejects concurrent prompts on the same session (`-32000`). Runs the agent CLI with `rio mcp`, streams `session/update` notifications (`tool_call`, `tool_call_update`, and `agent_message_chunk`), and returns `{"stopReason": "end_turn"}` or `{"stopReason": "cancelled"}`. |
+| `session/cancel` | Notification | Cancels the active prompt: sends `SIGTERM` to its subprocess group so `rio mcp` can stop `/cmd/` jobs, sockets, and external MCP servers, then `SIGKILL` after 5 seconds. |
+| `session/close` | Request | Cancels any running prompt and releases the session (broker socket, threads). Idempotent: unknown sessions also return `{}`. Advertised as `agentCapabilities.sessionCapabilities.close`. |
+| `_rio/steer` | Request or Notification | Appends a human steering message (`sessionId`, `body`/`message`, optional `sender`/`source`/`priority`) to the session's `inbox/` Maildir so the running agent picks it up on its next tool result or `/mnt/inbox` read without cancelling the turn. |
+
+## Session Config Options (`agent`, `model`, `thought_level`, `snapshots`, `ext:*`)
+
+`session/new` returns ACP v1 `configOptions` and `modes` (`SessionModeState`) so editors render native dropdowns and toggles:
+
+| `configId` | Type | Category | Values & Behavior |
+| --- | --- | --- | --- |
+| `agent` | `select` | `mode` | `claude`, `codex`, `gemini`, `agy` (also exposed via `modes` / `session/set_mode`; descriptions note whether each binary is found via `PATH` fallback). Switching `agent` refreshes `model` and `thought_level` options and resets incompatible values to `default`. |
+| `model` | `select` | `model` | `default` plus per-agent model list (overridable via `~/.config/rio/config.json` `"models"`). Also accepts any valid non-whitespace custom model identifier (`<= 128` chars). |
+| `thought_level` | `select` | `thought_level` | Shown for CLIs supporting reasoning effort: `claude` & `agy` (`default`, `low`, `medium`, `high`, `xhigh`, `max` via `--effort`); `codex` (`default`, `low`, `medium`, `high`, `xhigh` via `-c model_reasoning_effort=...`). Omitted (and rejected with `-32602`) for `gemini`. |
+| `snapshots` | `boolean` | `model_config` | Toggle per-turn git-safe workspace snapshots live in the session. |
+| `ext:<flag>` | `boolean` | `model_config` | Automatically exposed for every boolean flag registered by loaded Rio extensions (`rio.register_flag(..., flag_type="bool")`). |
+
+## Live Tool Updates, Extensions & Desktop `PATH` Fallback
+
+Every ACP session owns a private `0600` Unix domain socket inside a `0700` temporary directory (`--mcp-socket`), authenticated with a 32-byte random hex bearer token passed via `RIO_MCP_SOCKET_TOKEN` (verified with `hmac.compare_digest` and stripped from `/cmd/` by `rio.shellenv`). Requests are capped at 256 KiB and support two actions:
+
+- `{"token": "...", "action": "get_servers"}` — returns the session's literal `mcpServers` map in memory (never written to disk).
+- `{"token": "...", "action": "event", "event": {...}}` — accepts whitelisted ACP `tool_call` (`ToolCallStart`) and `tool_call_update` (`ToolCallProgress`) payloads from `rio mcp` (for `python` calls, `direct` extension tools, and `/cmd/` jobs) and forwards them as `session/update` notifications **only while a prompt is active**.
+
+```json
+{
+  "jsonrpc": "2.0",
+  "method": "session/update",
+  "params": {
+    "sessionId": "<sessionId>",
+    "update": {
+      "sessionUpdate": "tool_call",
+      "toolCallId": "rio-py-a1b2c3d4-0001",
+      "title": "python: print(2 + 2)",
+      "kind": "execute",
+      "status": "in_progress",
+      "rawInput": {"code": "print(2 + 2)"}
+    }
+  }
+}
+```
+
+- **Extensions & snapshots**: `rio acp` loads extensions from `~/.config/rio/extensions/`, `~/.config/rio/config.json`, and `-e` / `--extension` flags, honoring `before_run`, `run_start`, and bounded `run_end` continuations, and automatically creates/finalizes workspace snapshots per turn when `"snapshots": true` is set in `~/.config/rio/config.json`.
+- **Desktop `PATH` fallback**: GUI editors launched from macOS Finder or Dock often pass a minimal `PATH` (`/usr/bin:/bin`). Before spawning `claude`, `codex`, `gemini`, or `agy`, Rio appends `Path(sys.executable).parent`, `~/.local/bin`, `~/.npm-global/bin`, `~/.bun/bin`, `~/.volta/bin`, `~/.cargo/bin`, latest `~/.nvm/versions/node/*/bin`, `/opt/homebrew/bin`, `/opt/homebrew/sbin`, and `/usr/local/bin` without shadowing explicit `PATH` entries.
+
+## Live Steering (`_rio/steer`)
+
+ACP reserves un-prefixed method names, so Rio's extension method starts with `_`. Clients may send `_rio/steer` as either a JSON-RPC request (receiving `{"ok": true, "sessionId": "..."}`) or a notification (no reply):
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 9,
+  "method": "_rio/steer",
+  "params": {
+    "sessionId": "<sessionId>",
+    "body": "Focus on parser tests first.",
+    "sender": "human",
+    "source": "human",
+    "kind": "steer",
+    "priority": "high"
+  }
+}
+```
+
+`body` (or alias `message`) must be a nonempty string without NUL bytes; `source` ∈ `{"human", "agent", "system"}`, `kind` ∈ `{"steer", "notify"}`, `priority` ∈ `{"normal", "high", "interrupt"}`. Invalid parameters or unknown `sessionId` return `-32602`. Valid messages are delivered to the `~/.local/state/rio/runs/<sessionId>/inbox/` Maildir; a message over 128 KiB returns `-32602`.
+
+## Session MCP Servers
+
+Clients may pass `mcpServers` in `session/new` using either **stdio** (`name`, `command`, `args`, `env`) or **Streamable HTTP** (`type: "http"`, `name`, `url`, `headers`), where `env` and `headers` are arrays of `{"name": "...", "value": "..."}` pairs.
+
+- Duplicate names or collisions with `~/.config/rio/mcp.json` are rejected with `-32602` (`<cwd>/.mcp.json` is never loaded).
+- Duplicate `env` or `headers` keys, invalid RFC 7230 HTTP header names, `\r`/`\n`/NUL control bytes, and URLs with userinfo, fragments, or port `0` are rejected with `-32602`.
+- Values stay literal (never expanded from host environment variables).
+- Session server definitions stay in memory and are delivered to `rio mcp` over a private `0600` Unix domain socket authenticated by `RIO_MCP_SOCKET_TOKEN` (which `/cmd/` strips by default); the socket is removed when `rio acp` closes.
+
+## Limits & Wire Hygiene
+
+- **Max frame size**: 16 MiB per incoming JSON-RPC line (`-32600` if exceeded).
+- **Max open sessions**: 64 per `rio acp` process; at the limit, `session/new` closes the least recently used idle session (and fails only if all 64 are running a prompt).
+- **Boolean options**: sent as `boolean` only when the client advertises `clientCapabilities.session.configOptions.boolean`; otherwise as an `on`/`off` `select`.
+- **Max client MCP servers**: 64 per session.
+- **Duplicate request IDs**: a second request reusing an active outstanding `id` is rejected with `-32600`.
+- **Backpressured stdout writer**: a slow client makes output wait (at most 1024 queued messages) instead of ending the server; only a closed pipe stops it.
+- **Sanitized errors**: unexpected exceptions return generic JSON-RPC errors without leaking headers, URLs, or environment variables.
+
+The `initialize`-first, single-active-prompt, cancellation, and cleanup invariants are model-checked in `specs/acp_server.py`.
+
+---
+
+<!-- source: docs/architecture.md -->
+
+# Architecture
+
+Rio gives a frontier model a lean runtime description and one Small Python tool
+(`python`), and leaves the decisions to it. Rio does not call models itself. Each
+agent CLI keeps its own harness, login and model client; Rio only shapes what the
+model sees and provides the tool.
+
+```mermaid
+flowchart LR
+    E[Editor / ACP Client] -->|ACP v1 JSON-RPC| P[rio acp]
+    P --> A[Agent CLI]
+    R[rio run / rio ext] -->|headless argv, prompt, extensions| A
+    A -->|tools/call python| M[rio mcp]
+    M -->|std=False, cwd + /tmp + /| S[Small Python]
+    S -->|open /mnt/mcp & /mnt/skills| X[External MCP servers]
+    X -.->|live notifications| I[inbox/ Maildir / EventInbox]
+    H[rio steer / Peer Agent] -->|NDJSON| I
+    I -->|piggyback + /mnt/inbox| M
+    M -->|full output & entries| O[run dir]
+```
+
+## Modules
+
+| Module | Job |
+| --- | --- |
+| `rio.tools` | Run one Small Python codemode call: `std=False` (builtins only), closure-wrapped `open()`, model-chosen timeout, bounded output. |
+| `rio.cmd` | Run asynchronous `/cmd/<id>` background command jobs in isolated process groups with filtered environments and timeout/cancel cleanup. |
+| `rio.shellenv` | Filter host secrets (`*KEY*`, `*SECRET*`, `*TOKEN*`) out of `/cmd/` subprocess environments using `~/.config/rio/config.json`. |
+| `rio.hooks` | Install user-only `pre_cmd` / `post_cmd` / `pre_mcp` / `post_mcp` shell hooks from `~/.config/rio/config.json` as the built-in `shell_hooks` extension. |
+| `rio.snapshots` | Out-of-repo bare-git workspace snapshots under `~/.local/state/rio/snapshots/` with conflict-checked rollback. |
+| `rio.inbox` | Human steering (`rio steer`, ACP `_rio/steer`) and live MCP event inbox (`/mnt/inbox`). |
+| `rio.extensions` | Stable Python Extension API (v1): typed lifecycle guards/transforms, custom `/mnt/<ns>/` VFS mounts, `codemode`/`direct` tools, dynamic MCP servers, workflow commands, and CLI flags. |
+| `rio.vfs` | Plan 9-style [OAFS v1](oafs.md) virtual `/` filesystem (`/dev/`, `/env/`, `/cmd/`, `/net/`, `/mnt/`) and directory reads. |
+| `rio.meter` | Track context size, tokens, cost, and elapsed time from agent CLI events in `meter.json`; format the `[meter: ...]` line. |
+| `rio.watchdog` | Stop an agent CLI after `watchdog_idle_s` without stdout or tool-call progress; `rio mcp` marks running calls in `busy/`. |
+| `rio.verify` | Completion gate: run the `--verify` command after the agent exits 0 and send failures back to the same session, up to 3 times. |
+| `rio.mcp` | Serve `python` and `io.modelcontextprotocol/skills` over stdio MCP. |
+| `rio.mcp_client` | Connect external stdio and Streamable HTTP MCP servers behind `/mnt/mcp/` and `/mnt/skills/`; poll `io.modelcontextprotocol/tasks` results. |
+| `rio.mcp_oauth` | MCP OAuth Client Credentials (`client_secret_basic`, `client_secret_post`, `private_key_jwt`). |
+| `rio.mcp_skills` | Local skill catalog (`skills/list`, `skills/get`, `resources/read`, `resources/directory/read`) and SHA-256 verification. |
+| `rio.acp` | Expose Rio over Agent Client Protocol v1 (`initialize`, `session/new`, `session/prompt`, `session/cancel`, streaming `tool_call` / `tool_call_update` and `agent_message_chunk`, per-session `mcpServers`). |
+| `rio.agents` | Build the headless command, lean system prompt, environment, desktop `PATH` fallback, and config files for each CLI. |
+| `rio.api` | Stable high-level Python library API (`run`, `Session`, `exec_code`, `RunResult`, `steer`, `list_runs`). |
+| `rio.cli` | `rio run`, `rio mcp`, `rio acp`, `rio ext`, `rio snapshot`, `rio steer`, `rio version` (`--format compact\|json`). |
+
+## Per agent
+
+| Agent | Headless | Prompt | Built-in tools | Rio's tool |
+| --- | --- | --- | --- | --- |
+| `claude` | `-p` | `--system-prompt` | off (`--tools ""`) | `--mcp-config`, `--strict-mcp-config`, `--allowedTools mcp__rio__python` |
+| `codex` | `exec`, approvals and sandbox bypassed | `developer_instructions` | shell off (`features.shell_tool`, `features.unified_exec`) | `-c mcp_servers.rio.*` |
+| `gemini` | `--prompt`, `--yolo`, `--skip-trust` | `GEMINI_SYSTEM_MD` | excluded in settings | settings file via `GEMINI_CLI_SYSTEM_SETTINGS_PATH` |
+| `agy` | `-p`, `--dangerously-skip-permissions` | prepended to the task | kept | `.agents/mcp_config.json` in the workspace |
+
+For `claude`, `codex`, and `gemini`, Rio raises the CLI's MCP tool timeout to one
+day so the model's `timeout_s` decides; `agy` runs with `--print-timeout 0s`.
+
+For `agy`, Rio writes `.agents/mcp_config.json` for the run and restores the
+previous file with its permissions (or removes its own) when the CLI exits, including on
+`SIGTERM`/`SIGHUP`. A second concurrent `agy` run in the same workspace fails instead of
+overwriting the first run's file. Gemini's system settings
+file replaces any admin system settings for that run.
+
+## External MCP servers and extensions
+
+External MCP servers are configured strictly in user-owned `~/.config/rio/mcp.json` using
+the standard `mcpServers` object (`${VAR}` expands from the host environment; repository
+`<cwd>/.mcp.json` files are never auto-loaded). HTTP servers may include an `oauth` object
+(`clientId` plus `clientSecret` or `privateKeyFile`) for the MCP OAuth Client
+Credentials extension. Over `rio acp`, clients may also supply per-session stdio
+or Streamable HTTP servers in `session/new` (`mcpServers`); their environment values
+and HTTP headers stay literal, pass RFC 7230 / URL validation, cannot collide with
+`~/.config/rio/mcp.json`, and are delivered over an in-memory `0600` Unix domain socket
+authenticated by `RIO_MCP_SOCKET_TOKEN` rather than written to disk.
+Connections open lazily on first use; stdio servers run in their own process group
+and are terminated cleanly when `rio mcp` exits.
+
+Rio implements three official MCP extensions on both server and client where
+applicable:
+
+- **`io.modelcontextprotocol/oauth-client-credentials` (`ext-auth`)**: RFC 9728 /
+  RFC 8414 / OIDC discovery with `client_secret_basic`, `client_secret_post`, and
+  RFC 7523 `private_key_jwt` (RSA / ECDSA) on HTTP 401.
+- **`io.modelcontextprotocol/tasks` (`ext-tasks`)**: client side only. When an
+  external server answers `tools/call` with a task, `rio.mcp_client` polls `tasks/get`
+  and sends `tasks/cancel` when it gives up. `rio mcp` never creates tasks.
+- **`io.modelcontextprotocol/skills` (`ext-skills`)**: serves project skills under
+  `.agents/skills/` and `.claude/skills/` via `skills/list`, `skills/get`,
+  `resources/read`, and `resources/directory/read` (`directoryRead: true`), with
+  SHA-256 digest verification on client reads.
+
+## Runs
+
+Each run or ACP session gets `~/.local/state/rio/runs/RUN_ID/`. `out/` holds the full output of
+each codemode call (`0001.txt`, ...) and `/cmd` job (`cmd-0001.txt`, ...); generated
+settings and prompt files sit beside it, along with the `inbox/` Maildir (steering and
+MCP events), `0600` `run.json` (active run registration, removed on close) with `run.lock` (held by a live run via `flock`, so liveness survives PID reuse), and `0600`
+`entries.jsonl` (durable extension entries), and `0600` `meter.json` (the run meter `rio mcp` shows after each call). ACP session MCP credentials stay in memory
+behind a `0600` Unix socket that is removed when the ACP server closes. Optional
+out-of-repo snapshots live under `~/.local/state/rio/snapshots/<workspace-hash>/`. Conversation
+history and usage belong to the agent CLI. Rio records the CLI's session ID in `run.json`
+(`agent_session_id`; Rio assigns Claude Code's with `--session-id`, Codex reports its own),
+so `rio run --resume RUN` continues that session (`claude --resume`, `codex exec resume`) in
+the same run dir. A new `rio mcp` numbers output files after the highest one already there.
+
+## Safety
+
+Small Python runs each call in its own worker process with `std=False` and mounts
+only `cwd`, a fresh per-call `/tmp`, and `/` (no shell/bash tool). Untrusted
+repository files (`<cwd>/.mcp.json`, `<cwd>/.rio/extensions/`, `<cwd>/.git/config`)
+are never auto-loaded or executed by Rio's loader or snapshot store; `/cmd/`
+subprocesses drop `*KEY*`, `*SECRET*`, and `*TOKEN*` environment variables by default
+(configurable only via `~/.config/rio/config.json`); and extension `before_*` guards fail
+closed on block or error. However, approvals are turned off on the agent CLI,
+codemode can write files inside `cwd` and submit commands via `/cmd`, and
+user-configured external stdio MCP servers and extensions run with your user
+permissions. Use a container or VM for untrusted repositories or untrusted MCP servers.
+
+---
+
+<!-- source: docs/verification.md -->
+
+# Formal Verification
+
+Rio validates its runtime contracts, protocol state machines, and grading invariants with two complementary formal layers: **Temporal Typing** (checked statically by [Tanny](https://tanny.julin.ai/)) and **Lean 4** behavior models.
+
+## Temporal Typing (`specs/` + `src/rio/tools.py`)
+
+[Temporal Typing](https://temporal-typing.julin.ai/) declares TLA+ state machines and function contracts directly in Python type annotations. Run Tanny from the repository root:
+
+```bash
+uv run tanny check src/rio/tools.py specs
+```
+
+Tanny explores every reachable state of all models without executing user code:
+
+| Model | Target | Checked invariants & liveness properties |
+| --- | --- | --- |
+| `src/rio/tools.py::timeout_model` | `timeout_ok` | `1 <= timeout <= 86400` across all boundary integers |
+| `src/rio/tools.py::window_model` | `window` | Middle truncation slice bounds (`0 <= head <= tail <= size`, shown bytes `<= limit`, full file when `size <= limit`) |
+| `specs/codemode_call.py::codemode_call_model` | `rio.tools.run_code` | `std=False` always; mounts happen before exec; elapsed bounded by timeout; worker closed and `/tmp` removed on exit, kill, or crash; every call terminates |
+| `specs/rio_vfs.py::rio_vfs_model` | `rio.vfs.RioVfs` | Reading `/` or `/mnt/mcp/` never connects eagerly; only message files (`/cmd/clone`, `ctl`, `/net` control files, MCP and extension tools) are writable; a written message runs once |
+| `specs/cmd_jobs.py::cmd_jobs_model` | `rio.cmd.CmdManager` | Inferno `cmd(3)` commands bound elapsed by timeout, kill process groups on timeout, `kill`, or close, leave zero orphans, and always terminate |
+| `specs/security_hardening.py::security_hardening_model` | `rio.mcp_client`, `rio.shellenv`, `rio.acp` | Repo `.mcp.json` is never auto-loaded; ACP session secrets never touch disk; `/cmd/` subprocesses never observe filtered secrets; token-gated Unix socket closes cleanly |
+| `specs/hooks_snapshots.py::hook_gate_model`, `snapshot_rollback_model`, `snapshot_refs_model` | `rio.hooks`, `rio.snapshots` | Repo hooks are never loaded and failing `pre_*` hooks block execution; snapshot rollback never overwrites unforced post-run conflicts or deletes ignored files; concurrent snapshot refs lose no records or finalizes and pruning keeps the newest N |
+| `specs/inbox_events.py::inbox_events_model` | `rio.inbox`, `rio.mcp_client`, `rio.mcp` | Queued human/MCP events are piggybacked at most once, eventually delivered under fairness, and closing unregisters `run.json` |
+| `specs/extensions.py::extension_lifecycle_model` | `rio.extensions` | Repo extensions are never auto-loaded, reserved `/` VFS namespaces are protected, `before_*` guards fail closed, continuations stay bounded, and shutdown is idempotent |
+| `specs/agent_run.py::no_prior_file_model`, `prior_file_model` | `rio.cli._run`, `launch` | Launch files written only while working and always restored on exit or interrupt; OSC 7501 reports exact 2-state lifecycle; every pending tool call is answered or run ends |
+| `specs/meter.py::meter_model` | `rio.meter.Meter` | A message repeated across stream events is counted once; the token total never double-counts and every event is read |
+| `specs/watchdog.py::watchdog_model` | `rio.watchdog`, `rio.api.run`, `rio.acp` | The watchdog never stops a running call, stops only after the idle limit, and eventually stops a CLI that makes no more calls |
+| `specs/resume.py::resume_model` | `rio.api.run(resume=...)`, `rio.mcp.Server` | A resumed run keeps one agent session and run dir, only a run that isn't running is resumed, output files are never overwritten, and every launch finishes |
+| `specs/verify.py::verify_model` | `rio.api.run(verify=...)` | A run ends `done` only when the last check passed, fails only after every fix, and always ends |
+| `specs/cmd_notify.py::cmd_notify_model` | `rio.cmd.CmdManager` (`ctl notify`) | Output is flushed before one `end` event, `end` follows the exit, no output follows `end`, and an exiting command is always reported |
+| `packages/rio-sandbox/specs/proxy_grants.py::proxy_grants_model` | `rio_sandbox.proxy`, `Policy.for_workspace` (plugin) | With a host list, commands connect only through the proxy and only to hosts the user listed or granted; a repository's request grants nothing until the user approves it |
+| `packages/rio-web/src/rio_web/policy.py::{serves,may_post,route}_model` | `rio_web.policy` (plugin, inline contracts) | A read needs a loopback `Host` and the token; a send or stop also needs the token header and the page's `Origin`; a running session gets a steer, a claimed one is busy, only an idle one starts a turn |
+| `packages/rio-review/src/rio_review/rules.py::{streak,unchanged_reads}_model` | `rio_review.rules` (plugin, inline contracts) | A failed call adds one to the errors in a row and a passing one ends them; a write to a file resets its read count, which otherwise grows by one per read |
+| `packages/rio-web/specs/web.py::access_model`, `turns_model` | `rio_web.WebServer` through `policy` (plugin) | No foreign or DNS-rebinding page reads a session or sends, steers, or stops a run; with two tabs sending in any order while the agent starts and ends, at most one turn runs per session, no message goes to an agent not yet reading, and (liveness) every claim is released
+| `packages/rio-memory/specs/memory.py::memory_model` | `rio_memory.write_note` (plugin) | A write replaces or (empty) deletes a note; a new note is refused at `MAX_NOTES`, so the count never exceeds it |
+| `packages/rio-subagents/src/rio_subagents/lifecycle.py::{may,ended,may_start}_model` | `rio_subagents.lifecycle` (plugin, inline contracts) | Settings and `run` only before the start, `steer` only while running, a result only after the end, nothing once dropped; a cancelled run ends `killed`; a start keeps the running and nesting limits |
+| `packages/rio-subagents/specs/subagents.py::subagent_model` | `rio_subagents.Pool` through `lifecycle` (plugin) | Over every order of settings, run, steer, kill, shutdown, runner return, result read, and drop: settings frozen after `run`, steers reach only running subagents, a cancel before the end ends `killed`, the ending is announced exactly once after the end; and (liveness) a killed subagent ends and every ending is announced
+| `packages/rio-sandbox/specs/secrets.py::secrets_model` | `rio_sandbox.proxy`, `command_env` (plugin) | A command's environment holds only a secret's placeholder; the real value goes only into intercepted HTTPS requests to the secret's hosts |
+| `packages/rio-sandbox/specs/sandbox.py::sandbox_model` | `rio_sandbox` (plugin) | A command starts only inside an OS sandbox (fail closed); writes stay in allowed paths, denied paths are never read, and `"net": "deny"` opens no connection |
+| `specs/mcp_server.py::mcp_server_model` | `rio.mcp.serve` | One reply per request in arrival order; notifications get no reply; every request is answered |
+| `specs/mcp_client.py::mcp_client_model` | `rio.mcp_client.McpClient` | Only configured servers connect; lazy connect until called; `close()` disconnects all servers and stays closed |
+| `specs/mcp_oauth.py::mcp_oauth_model` | `rio.mcp_oauth`, `rio.mcp_client` | At most one token fetch per HTTP 401 challenge (no retry loops); retry requires token; challenge resolves |
+| `specs/mcp_tasks.py::mcp_tasks_model` | `rio.mcp_client._Connection._await_task` | A task call returns a result only when the remote task `completed`; `input_required` fails fast; an abandoned non-terminal task gets `tasks/cancel`; every call ends |
+| `specs/mcp_skills.py::mcp_skills_full_model`, `mcp_skills_no_dir_model` | `rio.mcp_skills`, `rio.mcp_client` | `skills/list` requires extension capability; `resources/directory/read` requires `directoryRead: true`; skill read accepted only when byte size and SHA-256 digest match |
+| `specs/acp_server.py::acp_server_model` | `rio.acp.Server` | `initialize` before sessions; single active prompt per session; `tool_call` / `tool_call_update` emitted only during an active turn; cancellation returns to `idle`; `close()` cleans sessions and closes the in-memory broker Unix socket |
+
+## Lean 4 Behavior Models (`tests/lean/`)
+
+Install [elan](https://github.com/leanprover/elan) and build the pinned Lean 4 toolchain:
+
+```bash
+cd tests/lean && lake build
+```
+
+| Module | Theorems |
+| --- | --- |
+| `RioAgent.lean` | MCP notifications get no reply, known methods (`initialize`, `server/discover`, `tools/*`, `skills/*`, `resources/*`, `rio/steer`) are answered and `tasks/*` is not found; only `python` is listed (`bash` and unknown tools are errors); distinct output files per call; only `/dev/null`, `/cmd/clone`, `/cmd/<n>/ctl`, `/net/{cs,dns,<proto>/clone,<proto>/<n>/{ctl,data}}`, `/mnt/mcp/<server>/<tool>`, and `/mnt/ext/<tool>` are writable in `/`; directory reads and `cmd(3)` `dir` stay inside their root; unread inbox events piggyback once; the `rio-sandbox` plugin denies a write unless the path is allowed and not denied, a repo grant keeps every host the base `net` permits and adds the granted ones, a secret is written only into an intercepted request to its hosts, a `rio-subagents` subagent starts only below the running and nesting limits, a `rio-memory` note name never contains `/`, and `rio-web` serves nothing without the token and loopback `Host`, posts nothing without the token header and its own origin, and never starts a second turn on a claimed session or steers an agent that is not running, and `rio-review` resets a file's read count on a write and never counts it past the calls; module-name extensions are never resolved from the current directory; `ctl` accepts `notify` and a notify batch shows at most 50 lines; a reused run dir numbers the next call after every existing file; the watchdog never stops during a call and is off at limit 0; the meter line is last and leaves the result unchanged outside a run; repo `.mcp.json` and repo extensions are never auto-loaded, default `env_policy` drops secrets, CRLF HTTP headers are rejected; failing `pre_*` hooks and crashing extension guards fail closed, reserved `/` namespaces are protected, extension continuations stay bounded, and snapshot conflicts block restore without `--force`; skill reads with a mismatched size or digest and ungated directory reads are rejected; session MCP name collisions rejected; ACP rejects sessions before `initialize` and gates tool updates on an active prompt and valid token; desktop CLI `PATH` fallback preserves user `PATH` priority; every agent CLI receives the `rio` MCP server |
+| `RioCli.lean` | Bare `rio` exits 2; known `--agent` validation; OSC 7501 environment override beats TTY detection; 2-state lifecycle (`working` -> `done`/`error`/`idle`); exit codes (`0`, agent code, `1` missing CLI or a `--verify` check still failing, `130` interrupt); release checks run before publishing |
+| `RioEvals.lean` | Timeouts, skipped tests, missing required tests, and zero exits without tests never pass grading; changed inputs or dropped trials block comparison; Git index staging/committing cannot hide file diffs; failed attempts contribute to cost and unknown usage is never treated as free |
+
+## Scope and Limits
+
+Temporal Typing and Lean models are independent behavioral specifications, not proofs extracted from CPython bytecode or OS syscalls. They verify protocol state machines, gating rules, and invariants; Python unit tests (`uv run pytest`) and isolated Docker evaluations cover real subprocess execution, network I/O, and failure paths.

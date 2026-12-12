@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Formal Verification — Rio</title>
+<meta name="description" content="21 Temporal Typing models checked by Tanny and 3 Lean 4 behavior models.">
+<link rel="canonical" href="https://soasme.github.io/rio/verification/formal/">
+<link rel="icon" type="image/svg+xml" href="../../assets/logo.svg">
+<link rel="apple-touch-icon" sizes="180x180" href="../../assets/apple-touch-icon.png">
+<link rel="manifest" href="../../manifest.webmanifest">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#141413" media="(prefers-color-scheme: dark)">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Rio">
+<meta property="og:title" content="Formal Verification — Rio">
+<meta property="og:description" content="21 Temporal Typing models checked by Tanny and 3 Lean 4 behavior models.">
+<meta property="og:url" content="https://soasme.github.io/rio/verification/formal/">
+<meta property="og:image" content="https://soasme.github.io/rio/assets/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Rio: Run coding agent CLIs headless with Small Python codemode over MCP, MCP extensions, and ACP v1.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Formal Verification — Rio">
+<meta name="twitter:description" content="21 Temporal Typing models checked by Tanny and 3 Lean 4 behavior models.">
+<meta name="twitter:image" content="https://soasme.github.io/rio/assets/og.png">
+<script type="application/ld+json">{"@context": "https://schema.org", "@graph": [{"@type": "TechArticle", "headline": "Formal Verification", "description": "21 Temporal Typing models checked by Tanny and 3 Lean 4 behavior models.", "url": "https://soasme.github.io/rio/verification/formal/", "image": "https://soasme.github.io/rio/assets/og.png", "author": {"@type": "Person", "name": "Ju Lin"}, "publisher": {"@type": "Organization", "name": "Rio", "url": "https://soasme.github.io/rio/"}}, {"@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "Home", "item": "https://soasme.github.io/rio/"}, {"@type": "ListItem", "position": 2, "name": "Verification"}, {"@type": "ListItem", "position": 3, "name": "Formal Verification", "item": "https://soasme.github.io/rio/verification/formal/"}]}]}</script>
+<script>(function(){try{var t=localStorage.getItem("docs-theme");if(t)document.documentElement.setAttribute("data-theme",t);}catch(_){}})();</script>
+<link rel="stylesheet" href="../../assets/docs.css">
+</head>
+<body data-root="../../">
+<header class="site-header">
+  <div class="header-inner">
+    <div class="header-left">
+      <button class="menu-toggle" id="menu-toggle" type="button" aria-label="Menu">&#9776;</button>
+      <a class="brand" href="../../index.html"><svg class="brand-mark" viewBox="0 0 24 24" width="18" height="18" fill="none" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2" stroke="currentColor" stroke-width="2"/><path d="M8 8.5L12 12L8 15.5M13 15.5H16.5" stroke="var(--accent)" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Rio</span><span class="version-tag">0.19.0</span></a>
+      <nav class="top-nav" aria-label="Primary navigation">
+        <a href="../../index.html">Get Started</a><a href="../../manual/cli/index.html">Guides</a><a href="../../protocols/oafs/index.html">Protocols</a><a href="../../verification/formal/index.html" class="active">Verification</a><span class="nav-sep" aria-hidden="true"></span><a class="eco-link" href="https://github.com/soasme/small-python">Small Python &nearr;</a><a class="eco-link" href="https://temporal-typing.julin.ai/">Temporal Typing &nearr;</a><a class="eco-link" href="https://tanny.julin.ai/">Tanny &nearr;</a>
+      </nav>
+    </div>
+    <div class="header-right">
+      <button class="search-trigger" id="search-trigger" type="button"><span>Search</span><kbd>&#8984;K</kbd></button>
+      <button class="icon-btn" id="theme-toggle" type="button" title="Toggle theme" aria-label="Toggle theme">&#9790;</button>
+      <a class="icon-btn" href="https://github.com/soasme/rio" target="_blank" rel="noopener" title="GitHub" aria-label="GitHub"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.57.1.78-.25.78-.55v-1.94c-3.2.7-3.87-1.54-3.87-1.54-.52-1.33-1.28-1.68-1.28-1.68-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.76 2.7 1.25 3.36.96.1-.75.4-1.25.73-1.54-2.55-.29-5.23-1.28-5.23-5.68 0-1.25.45-2.28 1.18-3.08-.12-.29-.51-1.46.11-3.04 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.78 0c2.2-1.49 3.17-1.18 3.17-1.18.62 1.58.23 2.75.11 3.04.74.8 1.18 1.83 1.18 3.08 0 4.41-2.69 5.38-5.25 5.67.41.36.78 1.06.78 2.14v3.17c0 .31.21.66.79.55A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/></svg></a>
+    </div>
+  </div>
+</header>
+
+<div class="sidebar-backdrop" id="sidebar-backdrop"></div>
+<div class="layout">
+  <nav class="sidebar" id="sidebar" aria-label="Documentation sidebar">
+    <div class="nav-group"><div class="nav-group-title">Get Started</div><ul class="nav-list"><li><a href="../../index.html">Rio</a></li><li><a href="../../get-started/why/index.html">Why Rio?</a></li><li><a href="../../get-started/quickstart/index.html">Quick Start</a></li></ul></div>
+<div class="nav-group"><div class="nav-group-title">Guides</div><ul class="nav-list"><li><a href="../../manual/cli/index.html">CLI Reference</a></li><li><a href="../../manual/settings/index.html">Settings</a></li><li><a href="../../manual/agents/index.html">Agent CLIs</a></li><li><a href="../../manual/skills/index.html">Skills</a></li><li><a href="../../manual/steering/index.html">Steering &amp; Event Inbox</a></li><li><a href="../../manual/sdk/index.html">Python SDK</a></li></ul></div>
+<div class="nav-group"><div class="nav-group-title">Protocols</div><ul class="nav-list"><li><a href="../../protocols/oafs/index.html">Open Agent File System (OAFS v1)</a></li><li><a href="../../protocols/codemode/index.html">Small Python Codemode</a></li><li><a href="../../protocols/extensions/index.html">Extensions API (v1)</a></li><li><a href="../../protocols/mcp/index.html">MCP &amp; Extensions</a></li><li><a href="../../protocols/acp/index.html">ACP v1 (Editors)</a></li></ul></div>
+<div class="nav-group"><div class="nav-group-title">Verification</div><ul class="nav-list"><li><a href="../../verification/architecture/index.html">Architecture</a></li><li><a href="../../verification/formal/index.html" class="active">Formal Verification</a></li><li><a href="../../verification/evals/index.html">Evaluations</a></li></ul></div>
+<div class="nav-group"><div class="nav-group-title">Reference</div><ul class="nav-list"><li><a href="../../changelog/index.html">Changelog</a></li></ul></div>
+<div class="nav-group"><div class="nav-group-title">Ecosystem</div><ul class="nav-list"><li><a href="../../index.html" class="active">Rio</a></li><li><a href="https://github.com/soasme/small-python">Small Python &nearr;</a></li><li><a href="https://temporal-typing.julin.ai/">Temporal Typing &nearr;</a></li><li><a href="https://tanny.julin.ai/">Tanny &nearr;</a></li></ul></div>
+  </nav>
+
+  <main class="content-col">
+    <article class="content-inner">
+      <div class="breadcrumbs">Verification</div>
+      <h1>Formal Verification</h1>
+      <p>Rio validates its runtime contracts, protocol state machines, and grading invariants with two complementary formal layers: <strong>Temporal Typing</strong> (checked statically by <a href="https://tanny.julin.ai/">Tanny</a>) and <strong>Lean 4</strong> behavior models.</p>
+<h2 id="temporal-typing-specs--srcriotoolspy">Temporal Typing (<code>specs/</code> + <code>src/rio/tools.py</code>)<a class="anchor" href="#temporal-typing-specs--srcriotoolspy" aria-label="Link to Temporal Typing (specs/ + src/rio/tools.py)">#</a></h2>
+<p><a href="https://temporal-typing.julin.ai/">Temporal Typing</a> declares TLA+ state machines and function contracts directly in Python type annotations. Run Tanny from the repository root:</p>
+<div class="code-wrap"><div class="code-head"><span class="code-label">bash</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code>uv run tanny check src/rio/tools.py specs
+</code></pre></div>
+<p>Tanny explores every reachable state of all models without executing user code:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Model</th>
+<th>Target</th>
+<th>Checked invariants &amp; liveness properties</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>src/rio/tools.py::timeout_model</code></td>
+<td><code>timeout_ok</code></td>
+<td><code>1 &lt;= timeout &lt;= 86400</code> across all boundary integers</td>
+</tr>
+<tr>
+<td><code>src/rio/tools.py::window_model</code></td>
+<td><code>window</code></td>
+<td>Middle truncation slice bounds (<code>0 &lt;= head &lt;= tail &lt;= size</code>, shown bytes <code>&lt;= limit</code>, full file when <code>size &lt;= limit</code>)</td>
+</tr>
+<tr>
+<td><code>specs/codemode_call.py::codemode_call_model</code></td>
+<td><code>rio.tools.run_code</code></td>
+<td><code>std=False</code> always; mounts happen before exec; elapsed bounded by timeout; worker closed and <code>/tmp</code> removed on exit, kill, or crash; every call terminates</td>
+</tr>
+<tr>
+<td><code>specs/rio_vfs.py::rio_vfs_model</code></td>
+<td><code>rio.vfs.RioVfs</code></td>
+<td>Reading <code>/</code> or <code>/mnt/mcp/</code> never connects eagerly; only message files (<code>/cmd/clone</code>, <code>ctl</code>, <code>/net</code> control files, MCP and extension tools) are writable; a written message runs once</td>
+</tr>
+<tr>
+<td><code>specs/cmd_jobs.py::cmd_jobs_model</code></td>
+<td><code>rio.cmd.CmdManager</code></td>
+<td>Inferno <code>cmd(3)</code> commands bound elapsed by timeout, kill process groups on timeout, <code>kill</code>, or close, leave zero orphans, and always terminate</td>
+</tr>
+<tr>
+<td><code>specs/security_hardening.py::security_hardening_model</code></td>
+<td><code>rio.mcp_client</code>, <code>rio.shellenv</code>, <code>rio.acp</code></td>
+<td>Repo <code>.mcp.json</code> is never auto-loaded; ACP session secrets never touch disk; <code>/cmd/</code> subprocesses never observe filtered secrets; token-gated Unix socket closes cleanly</td>
+</tr>
+<tr>
+<td><code>specs/hooks_snapshots.py::hook_gate_model</code>, <code>snapshot_rollback_model</code>, <code>snapshot_refs_model</code></td>
+<td><code>rio.hooks</code>, <code>rio.snapshots</code></td>
+<td>Repo hooks are never loaded and failing <code>pre_*</code> hooks block execution; snapshot rollback never overwrites unforced post-run conflicts or deletes ignored files; concurrent snapshot refs lose no records or finalizes and pruning keeps the newest N</td>
+</tr>
+<tr>
+<td><code>specs/inbox_events.py::inbox_events_model</code></td>
+<td><code>rio.inbox</code>, <code>rio.mcp_client</code>, <code>rio.mcp</code></td>
+<td>Queued human/MCP events are piggybacked at most once, eventually delivered under fairness, and closing unregisters <code>run.json</code></td>
+</tr>
+<tr>
+<td><code>specs/extensions.py::extension_lifecycle_model</code></td>
+<td><code>rio.extensions</code></td>
+<td>Repo extensions are never auto-loaded, reserved <code>/</code> VFS namespaces are protected, <code>before_*</code> guards fail closed, continuations stay bounded, and shutdown is idempotent</td>
+</tr>
+<tr>
+<td><code>specs/agent_run.py::no_prior_file_model</code>, <code>prior_file_model</code></td>
+<td><code>rio.cli._run</code>, <code>launch</code></td>
+<td>Launch files written only while working and always restored on exit or interrupt; OSC 7501 reports exact 2-state lifecycle; every pending tool call is answered or run ends</td>
+</tr>
+<tr>
+<td><code>specs/meter.py::meter_model</code></td>
+<td><code>rio.meter.Meter</code></td>
+<td>A message repeated across stream events is counted once; the token total never double-counts and every event is read</td>
+</tr>
+<tr>
+<td><code>specs/watchdog.py::watchdog_model</code></td>
+<td><code>rio.watchdog</code>, <code>rio.api.run</code>, <code>rio.acp</code></td>
+<td>The watchdog never stops a running call, stops only after the idle limit, and eventually stops a CLI that makes no more calls</td>
+</tr>
+<tr>
+<td><code>specs/resume.py::resume_model</code></td>
+<td><code>rio.api.run(resume=...)</code>, <code>rio.mcp.Server</code></td>
+<td>A resumed run keeps one agent session and run dir, only a run that isn't running is resumed, output files are never overwritten, and every launch finishes</td>
+</tr>
+<tr>
+<td><code>specs/verify.py::verify_model</code></td>
+<td><code>rio.api.run(verify=...)</code></td>
+<td>A run ends <code>done</code> only when the last check passed, fails only after every fix, and always ends</td>
+</tr>
+<tr>
+<td><code>specs/cmd_notify.py::cmd_notify_model</code></td>
+<td><code>rio.cmd.CmdManager</code> (<code>ctl notify</code>)</td>
+<td>Output is flushed before one <code>end</code> event, <code>end</code> follows the exit, no output follows <code>end</code>, and an exiting command is always reported</td>
+</tr>
+<tr>
+<td><code>packages/rio-sandbox/specs/proxy_grants.py::proxy_grants_model</code></td>
+<td><code>rio_sandbox.proxy</code>, <code>Policy.for_workspace</code> (plugin)</td>
+<td>With a host list, commands connect only through the proxy and only to hosts the user listed or granted; a repository's request grants nothing until the user approves it</td>
+</tr>
+<tr>
+<td><code>packages/rio-web/src/rio_web/policy.py::{serves,may_post,route}_model</code></td>
+<td><code>rio_web.policy</code> (plugin, inline contracts)</td>
+<td>A read needs a loopback <code>Host</code> and the token; a send or stop also needs the token header and the page's <code>Origin</code>; a running session gets a steer, a claimed one is busy, only an idle one starts a turn</td>
+</tr>
+<tr>
+<td><code>packages/rio-review/src/rio_review/rules.py::{streak,unchanged_reads}_model</code></td>
+<td><code>rio_review.rules</code> (plugin, inline contracts)</td>
+<td>A failed call adds one to the errors in a row and a passing one ends them; a write to a file resets its read count, which otherwise grows by one per read</td>
+</tr>
+<tr>
+<td><code>packages/rio-web/specs/web.py::access_model</code>, <code>turns_model</code></td>
+<td><code>rio_web.WebServer</code> through <code>policy</code> (plugin)</td>
+<td>No foreign or DNS-rebinding page reads a session or sends, steers, or stops a run; with two tabs sending in any order while the agent starts and ends, at most one turn runs per session, no message goes to an agent not yet reading, and (liveness) every claim is released</td>
+</tr>
+<tr>
+<td><code>packages/rio-memory/specs/memory.py::memory_model</code></td>
+<td><code>rio_memory.write_note</code> (plugin)</td>
+<td>A write replaces or (empty) deletes a note; a new note is refused at <code>MAX_NOTES</code>, so the count never exceeds it</td>
+</tr>
+<tr>
+<td><code>packages/rio-subagents/src/rio_subagents/lifecycle.py::{may,ended,may_start}_model</code></td>
+<td><code>rio_subagents.lifecycle</code> (plugin, inline contracts)</td>
+<td>Settings and <code>run</code> only before the start, <code>steer</code> only while running, a result only after the end, nothing once dropped; a cancelled run ends <code>killed</code>; a start keeps the running and nesting limits</td>
+</tr>
+<tr>
+<td><code>packages/rio-subagents/specs/subagents.py::subagent_model</code></td>
+<td><code>rio_subagents.Pool</code> through <code>lifecycle</code> (plugin)</td>
+<td>Over every order of settings, run, steer, kill, shutdown, runner return, result read, and drop: settings frozen after <code>run</code>, steers reach only running subagents, a cancel before the end ends <code>killed</code>, the ending is announced exactly once after the end; and (liveness) a killed subagent ends and every ending is announced</td>
+</tr>
+<tr>
+<td><code>packages/rio-sandbox/specs/secrets.py::secrets_model</code></td>
+<td><code>rio_sandbox.proxy</code>, <code>command_env</code> (plugin)</td>
+<td>A command's environment holds only a secret's placeholder; the real value goes only into intercepted HTTPS requests to the secret's hosts</td>
+</tr>
+<tr>
+<td><code>packages/rio-sandbox/specs/sandbox.py::sandbox_model</code></td>
+<td><code>rio_sandbox</code> (plugin)</td>
+<td>A command starts only inside an OS sandbox (fail closed); writes stay in allowed paths, denied paths are never read, and <code>"net": "deny"</code> opens no connection</td>
+</tr>
+<tr>
+<td><code>specs/mcp_server.py::mcp_server_model</code></td>
+<td><code>rio.mcp.serve</code></td>
+<td>One reply per request in arrival order; notifications get no reply; every request is answered</td>
+</tr>
+<tr>
+<td><code>specs/mcp_client.py::mcp_client_model</code></td>
+<td><code>rio.mcp_client.McpClient</code></td>
+<td>Only configured servers connect; lazy connect until called; <code>close()</code> disconnects all servers and stays closed</td>
+</tr>
+<tr>
+<td><code>specs/mcp_oauth.py::mcp_oauth_model</code></td>
+<td><code>rio.mcp_oauth</code>, <code>rio.mcp_client</code></td>
+<td>At most one token fetch per HTTP 401 challenge (no retry loops); retry requires token; challenge resolves</td>
+</tr>
+<tr>
+<td><code>specs/mcp_tasks.py::mcp_tasks_model</code></td>
+<td><code>rio.mcp_client._Connection._await_task</code></td>
+<td>A task call returns a result only when the remote task <code>completed</code>; <code>input_required</code> fails fast; an abandoned non-terminal task gets <code>tasks/cancel</code>; every call ends</td>
+</tr>
+<tr>
+<td><code>specs/mcp_skills.py::mcp_skills_full_model</code>, <code>mcp_skills_no_dir_model</code></td>
+<td><code>rio.mcp_skills</code>, <code>rio.mcp_client</code></td>
+<td><code>skills/list</code> requires extension capability; <code>resources/directory/read</code> requires <code>directoryRead: true</code>; skill read accepted only when byte size and SHA-256 digest match</td>
+</tr>
+<tr>
+<td><code>specs/acp_server.py::acp_server_model</code></td>
+<td><code>rio.acp.Server</code></td>
+<td><code>initialize</code> before sessions; single active prompt per session; <code>tool_call</code> / <code>tool_call_update</code> emitted only during an active turn; cancellation returns to <code>idle</code>; <code>close()</code> cleans sessions and closes the in-memory broker Unix socket</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="lean-4-behavior-models-testslean">Lean 4 Behavior Models (<code>tests/lean/</code>)<a class="anchor" href="#lean-4-behavior-models-testslean" aria-label="Link to Lean 4 Behavior Models (tests/lean/)">#</a></h2>
+<p>Install <a href="https://github.com/leanprover/elan">elan</a> and build the pinned Lean 4 toolchain:</p>
+<div class="code-wrap"><div class="code-head"><span class="code-label">bash</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code>cd tests/lean &amp;&amp; lake build
+</code></pre></div>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Module</th>
+<th>Theorems</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>RioAgent.lean</code></td>
+<td>MCP notifications get no reply, known methods (<code>initialize</code>, <code>server/discover</code>, <code>tools/*</code>, <code>skills/*</code>, <code>resources/*</code>, <code>rio/steer</code>) are answered and <code>tasks/*</code> is not found; only <code>python</code> is listed (<code>bash</code> and unknown tools are errors); distinct output files per call; only <code>/dev/null</code>, <code>/cmd/clone</code>, <code>/cmd/&lt;n&gt;/ctl</code>, <code>/net/{cs,dns,&lt;proto&gt;/clone,&lt;proto&gt;/&lt;n&gt;/{ctl,data}}</code>, <code>/mnt/mcp/&lt;server&gt;/&lt;tool&gt;</code>, and <code>/mnt/ext/&lt;tool&gt;</code> are writable in <code>/</code>; directory reads and <code>cmd(3)</code> <code>dir</code> stay inside their root; unread inbox events piggyback once; the <code>rio-sandbox</code> plugin denies a write unless the path is allowed and not denied, a repo grant keeps every host the base <code>net</code> permits and adds the granted ones, a secret is written only into an intercepted request to its hosts, a <code>rio-subagents</code> subagent starts only below the running and nesting limits, a <code>rio-memory</code> note name never contains <code>/</code>, and <code>rio-web</code> serves nothing without the token and loopback <code>Host</code>, posts nothing without the token header and its own origin, and never starts a second turn on a claimed session or steers an agent that is not running, and <code>rio-review</code> resets a file's read count on a write and never counts it past the calls; module-name extensions are never resolved from the current directory; <code>ctl</code> accepts <code>notify</code> and a notify batch shows at most 50 lines; a reused run dir numbers the next call after every existing file; the watchdog never stops during a call and is off at limit 0; the meter line is last and leaves the result unchanged outside a run; repo <code>.mcp.json</code> and repo extensions are never auto-loaded, default <code>env_policy</code> drops secrets, CRLF HTTP headers are rejected; failing <code>pre_*</code> hooks and crashing extension guards fail closed, reserved <code>/</code> namespaces are protected, extension continuations stay bounded, and snapshot conflicts block restore without <code>--force</code>; skill reads with a mismatched size or digest and ungated directory reads are rejected; session MCP name collisions rejected; ACP rejects sessions before <code>initialize</code> and gates tool updates on an active prompt and valid token; desktop CLI <code>PATH</code> fallback preserves user <code>PATH</code> priority; every agent CLI receives the <code>rio</code> MCP server</td>
+</tr>
+<tr>
+<td><code>RioCli.lean</code></td>
+<td>Bare <code>rio</code> exits 2; known <code>--agent</code> validation; OSC 7501 environment override beats TTY detection; 2-state lifecycle (<code>working</code> -&gt; <code>done</code>/<code>error</code>/<code>idle</code>); exit codes (<code>0</code>, agent code, <code>1</code> missing CLI or a <code>--verify</code> check still failing, <code>130</code> interrupt); release checks run before publishing</td>
+</tr>
+<tr>
+<td><code>RioEvals.lean</code></td>
+<td>Timeouts, skipped tests, missing required tests, and zero exits without tests never pass grading; changed inputs or dropped trials block comparison; Git index staging/committing cannot hide file diffs; failed attempts contribute to cost and unknown usage is never treated as free</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="scope-and-limits">Scope and Limits<a class="anchor" href="#scope-and-limits" aria-label="Link to Scope and Limits">#</a></h2>
+<p>Temporal Typing and Lean models are independent behavioral specifications, not proofs extracted from CPython bytecode or OS syscalls. They verify protocol state machines, gating rules, and invariants; Python unit tests (<code>uv run pytest</code>) and isolated Docker evaluations cover real subprocess execution, network I/O, and failure paths.</p>
+      <nav class="page-pager" aria-label="Page pagination">
+        <a class="pager-link" href="../../verification/architecture/index.html">&larr; Architecture</a>
+        <a class="pager-link" href="../../verification/evals/index.html">Evaluations &rarr;</a>
+      </nav>
+    </article>
+  </main>
+
+  <aside class="toc-col" aria-label="On this page"><div class="toc-title">On this page</div><ul class="toc-list"><li><a href="#temporal-typing-specs--srcriotoolspy">Temporal Typing (specs/ + src/rio/tools.py)</a></li><li><a href="#lean-4-behavior-models-testslean">Lean 4 Behavior Models (tests/lean/)</a></li><li><a href="#scope-and-limits">Scope and Limits</a></li></ul></aside>
+</div>
+
+<div class="search-backdrop" id="search-backdrop" role="dialog" aria-modal="true" aria-label="Search documentation">
+  <div class="search-modal">
+    <div class="search-input-wrap">
+      <input class="search-input" id="search-input" type="search" placeholder="Search CLI, codemode, MCP extensions, ACP..." autocomplete="off">
+    </div>
+    <div class="search-results" id="search-results"></div>
+  </div>
+</div>
+
+<script src="../../assets/docs.js"></script>
+</body>
+</html>

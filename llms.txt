@@ -1,0 +1,47 @@
+# Rio
+
+> Run coding agent CLIs headless with Small Python codemode over MCP, MCP extensions, and ACP v1.
+
+Full single-file reference: [https://soasme.github.io/rio/llms-full.txt](https://soasme.github.io/rio/llms-full.txt)
+
+## Documentation
+- [Rio](https://soasme.github.io/rio/): Run coding agent CLIs headless with Small Python codemode over MCP, official MCP extensions, and ACP v1 for editors.
+- [Why Rio?](https://soasme.github.io/rio/get-started/why/): Why Small Python codemode over raw bash, why drive existing CLIs, and why model-check the agent harness.
+- [Quick Start](https://soasme.github.io/rio/get-started/quickstart/): Install Rio, run your first Small Python codemode task, add MCP servers, and wire ACP.
+- [CLI Reference](https://soasme.github.io/rio/manual/cli/): rio run, rio mcp, rio acp, rio ext, rio snapshot, rio steer, rio version.
+- [Settings](https://soasme.github.io/rio/manual/settings/): User-owned ~/.config/rio/config.json and mcp.json, env_policy, net_policy, hooks, snapshots, and OAuth.
+- [Agent CLIs](https://soasme.github.io/rio/manual/agents/): How Rio drives Claude Code, Codex, Gemini CLI, and Antigravity headless over MCP.
+- [Skills](https://soasme.github.io/rio/manual/skills/): Agent Skills (SKILL.md), local discovery, remote ext-skills SHA-256 verification, and /mnt/skills/.
+- [Steering & Event Inbox](https://soasme.github.io/rio/manual/steering/): Human steering (rio steer), live MCP notifications, and /mnt/inbox.
+- [Python SDK](https://soasme.github.io/rio/manual/sdk/): Embed Small Python codemode, OAFS v1, extensions, and MCP/ACP servers directly in Python.
+- [Open Agent File System (OAFS v1)](https://soasme.github.io/rio/protocols/oafs/): Plan 9-style Open Agent File System v1 specification at /: /dev, /env, /cmd, /net, /mnt.
+- [Small Python Codemode](https://soasme.github.io/rio/protocols/codemode/): The python MCP tool: Small Python std=False runtime, mounts, OAFS progressive disclosure, and limits.
+- [Extensions API (v1)](https://soasme.github.io/rio/protocols/extensions/): Build custom workflows, tools, /mnt/<ns>/ VFS mounts, and hooks around Rio's bare ADE loop.
+- [MCP & Extensions](https://soasme.github.io/rio/protocols/mcp/): OAuth Client Credentials (ext-auth), async Tasks (ext-tasks), Skills (ext-skills), and live notifications.
+- [ACP v1 (Editors)](https://soasme.github.io/rio/protocols/acp/): Run Rio from Zed, JetBrains, or any ACP v1 client over stdio JSON-RPC 2.0.
+- [Architecture](https://soasme.github.io/rio/verification/architecture/): Module boundaries, data flow, run directories, and Rio's safety model.
+- [Formal Verification](https://soasme.github.io/rio/verification/formal/): 21 Temporal Typing models checked by Tanny and 3 Lean 4 behavior models.
+- [Evaluations](https://soasme.github.io/rio/verification/evals/): Isolated Docker coding evaluations, grader calibration, and regression gating.
+- [Changelog](https://soasme.github.io/rio/changelog/): Release history for Rio.
+
+## Raw Markdown Reference
+- [README.md](https://soasme.github.io/rio/README.md)
+- [acp.md](https://soasme.github.io/rio/acp.md)
+- [agents.md](https://soasme.github.io/rio/agents.md)
+- [architecture.md](https://soasme.github.io/rio/architecture.md)
+- [cli.md](https://soasme.github.io/rio/cli.md)
+- [codemode.md](https://soasme.github.io/rio/codemode.md)
+- [extensions.md](https://soasme.github.io/rio/extensions.md)
+- [mcp.md](https://soasme.github.io/rio/mcp.md)
+- [oafs.md](https://soasme.github.io/rio/oafs.md)
+- [quickstart.md](https://soasme.github.io/rio/quickstart.md)
+- [sdk.md](https://soasme.github.io/rio/sdk.md)
+- [settings.md](https://soasme.github.io/rio/settings.md)
+- [skills.md](https://soasme.github.io/rio/skills.md)
+- [steering.md](https://soasme.github.io/rio/steering.md)
+- [verification.md](https://soasme.github.io/rio/verification.md)
+
+## Ecosystem
+- [Small Python](https://github.com/soasme/small-python): Embeddable Python runtime.
+- [Temporal Typing](https://temporal-typing.julin.ai/): Python specs in TLA+.
+- [Tanny](https://tanny.julin.ai/): Static model checker for Temporal Typing.

@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Quick Start — Rio</title>
+<meta name="description" content="Install Rio, run your first Small Python codemode task, add MCP servers, and wire ACP.">
+<link rel="canonical" href="https://soasme.github.io/rio/get-started/quickstart/">
+<link rel="icon" type="image/svg+xml" href="../../assets/logo.svg">
+<link rel="apple-touch-icon" sizes="180x180" href="../../assets/apple-touch-icon.png">
+<link rel="manifest" href="../../manifest.webmanifest">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#141413" media="(prefers-color-scheme: dark)">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Rio">
+<meta property="og:title" content="Quick Start — Rio">
+<meta property="og:description" content="Install Rio, run your first Small Python codemode task, add MCP servers, and wire ACP.">
+<meta property="og:url" content="https://soasme.github.io/rio/get-started/quickstart/">
+<meta property="og:image" content="https://soasme.github.io/rio/assets/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Rio: Run coding agent CLIs headless with Small Python codemode over MCP, MCP extensions, and ACP v1.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Quick Start — Rio">
+<meta name="twitter:description" content="Install Rio, run your first Small Python codemode task, add MCP servers, and wire ACP.">
+<meta name="twitter:image" content="https://soasme.github.io/rio/assets/og.png">
+<script type="application/ld+json">{"@context": "https://schema.org", "@graph": [{"@type": "TechArticle", "headline": "Quick Start", "description": "Install Rio, run your first Small Python codemode task, add MCP servers, and wire ACP.", "url": "https://soasme.github.io/rio/get-started/quickstart/", "image": "https://soasme.github.io/rio/assets/og.png", "author": {"@type": "Person", "name": "Ju Lin"}, "publisher": {"@type": "Organization", "name": "Rio", "url": "https://soasme.github.io/rio/"}}, {"@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "Home", "item": "https://soasme.github.io/rio/"}, {"@type": "ListItem", "position": 2, "name": "Get Started"}, {"@type": "ListItem", "position": 3, "name": "Quick Start", "item": "https://soasme.github.io/rio/get-started/quickstart/"}]}]}</script>
+<script>(function(){try{var t=localStorage.getItem("docs-theme");if(t)document.documentElement.setAttribute("data-theme",t);}catch(_){}})();</script>
+<link rel="stylesheet" href="../../assets/docs.css">
+</head>
+<body data-root="../../">
+<header class="site-header">
+  <div class="header-inner">
+    <div class="header-left">
+      <button class="menu-toggle" id="menu-toggle" type="button" aria-label="Menu">&#9776;</button>
+      <a class="brand" href="../../index.html"><svg class="brand-mark" viewBox="0 0 24 24" width="18" height="18" fill="none" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2" stroke="currentColor" stroke-width="2"/><path d="M8 8.5L12 12L8 15.5M13 15.5H16.5" stroke="var(--accent)" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Rio</span><span class="version-tag">0.19.0</span></a>
+      <nav class="top-nav" aria-label="Primary navigation">
+        <a href="../../index.html" class="active">Get Started</a><a href="../../manual/cli/index.html">Guides</a><a href="../../protocols/oafs/index.html">Protocols</a><a href="../../verification/formal/index.html">Verification</a><span class="nav-sep" aria-hidden="true"></span><a class="eco-link" href="https://github.com/soasme/small-python">Small Python &nearr;</a><a class="eco-link" href="https://temporal-typing.julin.ai/">Temporal Typing &nearr;</a><a class="eco-link" href="https://tanny.julin.ai/">Tanny &nearr;</a>
+      </nav>
+    </div>
+    <div class="header-right">
+      <button class="search-trigger" id="search-trigger" type="button"><span>Search</span><kbd>&#8984;K</kbd></button>
+      <button class="icon-btn" id="theme-toggle" type="button" title="Toggle theme" aria-label="Toggle theme">&#9790;</button>
+      <a class="icon-btn" href="https://github.com/soasme/rio" target="_blank" rel="noopener" title="GitHub" aria-label="GitHub"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.57.1.78-.25.78-.55v-1.94c-3.2.7-3.87-1.54-3.87-1.54-.52-1.33-1.28-1.68-1.28-1.68-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.76 2.7 1.25 3.36.96.1-.75.4-1.25.73-1.54-2.55-.29-5.23-1.28-5.23-5.68 0-1.25.45-2.28 1.18-3.08-.12-.29-.51-1.46.11-3.04 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.78 0c2.2-1.49 3.17-1.18 3.17-1.18.62 1.58.23 2.75.11 3.04.74.8 1.18 1.83 1.18 3.08 0 4.41-2.69 5.38-5.25 5.67.41.36.78 1.06.78 2.14v3.17c0 .31.21.66.79.55A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/></svg></a>
+    </div>
+  </div>
+</header>
+
+<div class="sidebar-backdrop" id="sidebar-backdrop"></div>
+<div class="layout">
+  <nav class="sidebar" id="sidebar" aria-label="Documentation sidebar">
+    <div class="nav-group"><div class="nav-group-title">Get Started</div><ul class="nav-list"><li><a href="../../index.html">Rio</a></li><li><a href="../../get-started/why/index.html">Why Rio?</a></li><li><a href="../../get-started/quickstart/index.html" class="active">Quick Start</a></li></ul></div>
+<div class="nav-group"><div class="nav-group-title">Guides</div><ul class="nav-list"><li><a href="../../manual/cli/index.html">CLI Reference</a></li><li><a href="../../manual/settings/index.html">Settings</a></li><li><a href="../../manual/agents/index.html">Agent CLIs</a></li><li><a href="../../manual/skills/index.html">Skills</a></li><li><a href="../../manual/steering/index.html">Steering &amp; Event Inbox</a></li><li><a href="../../manual/sdk/index.html">Python SDK</a></li></ul></div>
+<div class="nav-group"><div class="nav-group-title">Protocols</div><ul class="nav-list"><li><a href="../../protocols/oafs/index.html">Open Agent File System (OAFS v1)</a></li><li><a href="../../protocols/codemode/index.html">Small Python Codemode</a></li><li><a href="../../protocols/extensions/index.html">Extensions API (v1)</a></li><li><a href="../../protocols/mcp/index.html">MCP &amp; Extensions</a></li><li><a href="../../protocols/acp/index.html">ACP v1 (Editors)</a></li></ul></div>
+<div class="nav-group"><div class="nav-group-title">Verification</div><ul class="nav-list"><li><a href="../../verification/architecture/index.html">Architecture</a></li><li><a href="../../verification/formal/index.html">Formal Verification</a></li><li><a href="../../verification/evals/index.html">Evaluations</a></li></ul></div>
+<div class="nav-group"><div class="nav-group-title">Reference</div><ul class="nav-list"><li><a href="../../changelog/index.html">Changelog</a></li></ul></div>
+<div class="nav-group"><div class="nav-group-title">Ecosystem</div><ul class="nav-list"><li><a href="../../index.html" class="active">Rio</a></li><li><a href="https://github.com/soasme/small-python">Small Python &nearr;</a></li><li><a href="https://temporal-typing.julin.ai/">Temporal Typing &nearr;</a></li><li><a href="https://tanny.julin.ai/">Tanny &nearr;</a></li></ul></div>
+  </nav>
+
+  <main class="content-col">
+    <article class="content-inner">
+      <div class="breadcrumbs">Get Started</div>
+      <h1>Quick Start</h1>
+      <p>This tutorial walks through installing Rio, running a task with Small Python codemode, connecting an external MCP server, and wiring Rio into an ACP editor.</p>
+<h2 id="install-rio">Install Rio<a class="anchor" href="#install-rio" aria-label="Link to Install Rio">#</a></h2>
+<div class="code-wrap"><div class="code-head"><span class="code-label">bash</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code>uv tool install rio
+</code></pre></div>
+<h2 id="install-an-agent-cli">Install an agent CLI<a class="anchor" href="#install-an-agent-cli" aria-label="Link to Install an agent CLI">#</a></h2>
+<p>Rio runs an agent CLI you already use. Install one and log in with it, for example Claude Code or Codex:</p>
+<div class="code-wrap"><div class="code-head"><span class="code-label">bash</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code>npm install -g @anthropic-ai/claude-code
+claude
+</code></pre></div>
+<h2 id="run-a-task">Run a task<a class="anchor" href="#run-a-task" aria-label="Link to Run a task">#</a></h2>
+<p>Change to the project Rio should work in and describe the outcome:</p>
+<div class="code-wrap"><div class="code-head"><span class="code-label">bash</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code>cd my-project
+rio run <span class="tok-str">&quot;Fix the rounding bug in calculator.py.&quot;</span>
+</code></pre></div>
+<p>The agent CLI prints its progress while calling Rio's <code>python</code> codemode tool (<code>small-python</code>, core Python 3 + builtins only). When it finishes, Rio prints the run directory (<code>~/.local/state/rio/runs/&lt;RUN_ID&gt;/</code>), which keeps the full output of every codemode call.</p>
+<p>Pick another agent CLI with <code>--agent codex</code>, <code>--agent gemini</code>, or <code>--agent agy</code>, and optionally pass <code>-m MODEL</code>.</p>
+<h2 id="run-a-task-from-a-markdown-file">Run a task from a Markdown file<a class="anchor" href="#run-a-task-from-a-markdown-file" aria-label="Link to Run a task from a Markdown file">#</a></h2>
+<p>For a longer request, write the instructions in a Markdown file:</p>
+<div class="code-wrap"><div class="code-head"><span class="code-label">text</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code># Task
+
+Fix calculator.divide so it returns the exact quotient.
+Only modify calculator.py.
+</code></pre></div>
+<p>Then pass the file directly to <code>rio run</code>:</p>
+<div class="code-wrap"><div class="code-head"><span class="code-label">bash</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code>rio run task.md
+</code></pre></div>
+<p>When given a single existing <code>.md</code> file path, Rio reads its contents as the task text. If you pass additional words (for example <code>rio run "Follow task.md and double-check edge cases."</code>), Rio sends the joined arguments as the task text.</p>
+<h2 id="connect-an-external-mcp-server">Connect an external MCP server<a class="anchor" href="#connect-an-external-mcp-server" aria-label="Link to Connect an external MCP server">#</a></h2>
+<p>To expose external tools or skills inside Small Python codemode, add <code>~/.config/rio/mcp.json</code> (repository <code>.mcp.json</code> files are never auto-loaded):</p>
+<div class="code-wrap"><div class="code-head"><span class="code-label">json</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code>{
+  <span class="tok-tt">&quot;mcpServers&quot;</span>: {
+    <span class="tok-tt">&quot;docs&quot;</span>: {
+      <span class="tok-tt">&quot;url&quot;</span>: <span class="tok-str">&quot;https://mcp.example.com/mcp&quot;</span>,
+      <span class="tok-tt">&quot;headers&quot;</span>: {
+        <span class="tok-tt">&quot;Authorization&quot;</span>: <span class="tok-str">&quot;Bearer ${DOCS_TOKEN}&quot;</span>
+      }
+    }
+  }
+}
+</code></pre></div>
+<p>Rio notes the configured server names under <code>/mnt/mcp/</code> in its system prompt; codemode can then discover tools lazily via <code>open("/mnt/mcp/docs/").read()</code>, inspect a tool schema with <code>open("/mnt/mcp/docs/search").read()</code>, call it via <code>open("/mnt/mcp/docs/search", "r+")</code>, and read skills from <code>open("/mnt/skills/").read()</code>.</p>
+<h2 id="use-rio-from-zed-or-jetbrains-acp">Use Rio from Zed or JetBrains (ACP)<a class="anchor" href="#use-rio-from-zed-or-jetbrains-acp" aria-label="Link to Use Rio from Zed or JetBrains (ACP)">#</a></h2>
+<p>Point your editor's ACP external agent configuration at <code>rio acp</code>:</p>
+<div class="code-wrap"><div class="code-head"><span class="code-label">json</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code>{
+  <span class="tok-tt">&quot;agent_servers&quot;</span>: {
+    <span class="tok-tt">&quot;Rio&quot;</span>: {
+      <span class="tok-tt">&quot;command&quot;</span>: <span class="tok-str">&quot;/absolute/path/to/rio&quot;</span>,
+      <span class="tok-tt">&quot;args&quot;</span>: [<span class="tok-str">&quot;acp&quot;</span>, <span class="tok-str">&quot;--agent&quot;</span>, <span class="tok-str">&quot;claude&quot;</span>]
+    }
+  }
+}
+</code></pre></div>
+<p>See <a href="../../protocols/acp/">ACP v1 (Editors)</a> for full editor configuration and per-session MCP server support.</p>
+      <nav class="page-pager" aria-label="Page pagination">
+        <a class="pager-link" href="../../get-started/why/index.html">&larr; Why Rio?</a>
+        <a class="pager-link" href="../../manual/cli/index.html">CLI Reference &rarr;</a>
+      </nav>
+    </article>
+  </main>
+
+  <aside class="toc-col" aria-label="On this page"><div class="toc-title">On this page</div><ul class="toc-list"><li><a href="#install-rio">Install Rio</a></li><li><a href="#install-an-agent-cli">Install an agent CLI</a></li><li><a href="#run-a-task">Run a task</a></li><li><a href="#run-a-task-from-a-markdown-file">Run a task from a Markdown file</a></li><li><a href="#connect-an-external-mcp-server">Connect an external MCP server</a></li><li><a href="#use-rio-from-zed-or-jetbrains-acp">Use Rio from Zed or JetBrains (ACP)</a></li></ul></aside>
+</div>
+
+<div class="search-backdrop" id="search-backdrop" role="dialog" aria-modal="true" aria-label="Search documentation">
+  <div class="search-modal">
+    <div class="search-input-wrap">
+      <input class="search-input" id="search-input" type="search" placeholder="Search CLI, codemode, MCP extensions, ACP..." autocomplete="off">
+    </div>
+    <div class="search-results" id="search-results"></div>
+  </div>
+</div>
+
+<script src="../../assets/docs.js"></script>
+</body>
+</html>
