@@ -448,7 +448,7 @@ dev = [
     { name = "rio-subagents", editable = "packages/rio-subagents" },
     { name = "rio-web", editable = "packages/rio-web" },
     { name = "ruff", specifier = ">=0.5" },
-    { name = "tanny", specifier = ">=0.5.0" },
+    { name = "tanny", specifier = ">=0.12.0" },
     { name = "temporal-typing", specifier = ">=0.8.1" },
     { name = "ty", specifier = ">=1.3.0" },
     { name = "types-markdown", specifier = ">=3.7" },
@@ -570,27 +570,27 @@ wheels = [
 
 [[package]]
 name = "tanny"
-version = "0.5.0"
+version = "0.12.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "temporal-typing" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/a7/cc/56ba07a06bd9d5713b4a3222e87d4109ca6cc4653c0f2bf9f0b6c46608d6/tanny-0.5.0.tar.gz", hash = "sha256:6dece71057b44f9a1863b314b1bc29887c03aae38b7652d6213948c31cd53da7", size = 135136, upload-time = "2026-12-05T23:34:12.301Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/77/9d/bf69856c83e3a2af86ba474299026183da08048fd26baa376cadbf9f350c/tanny-0.12.0.tar.gz", hash = "sha256:7aca953e69abed13394e0af94111e9b8e254f3cbaa75c3ed74aeb3dfa4e0f18f", size = 213099, upload-time = "2026-12-12T09:00:22.073Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/a0/c2/e2c72f00aba7d4fde5efb729808077420fc94f47a43033dd4532d1a97a62/tanny-0.5.0-py3-none-macosx_11_0_arm64.whl", hash = "sha256:634d5f50ef5bdc7e05f1aaeac2b365c6a46614f0bd702263e3d9a79f2233ddad", size = 2481264, upload-time = "2026-12-05T23:34:03.825Z" },
-    { url = "https://files.pythonhosted.org/packages/43/d9/45b78effff8e9d6ad7a8bd5e4b95c7b65f07aca9a7e471bbcfe1ab9cde84/tanny-0.5.0-py3-none-macosx_11_0_x86_64.whl", hash = "sha256:0bcc1d70b224e979506040058df65afe13f45aa488757420852031c7587483c7", size = 2626325, upload-time = "2026-12-05T23:34:05.753Z" },
-    { url = "https://files.pythonhosted.org/packages/4a/80/cb16f924bd4ea2d4ec484064b9b07dbbf784f3dd4a46234f0d3a951e04c8/tanny-0.5.0-py3-none-manylinux_2_28_aarch64.whl", hash = "sha256:95f6a5d6c0bca87868508bd9958a25cae8af3454b38fe8b140f1266170dc652b", size = 2491722, upload-time = "2026-12-05T23:34:07.536Z" },
-    { url = "https://files.pythonhosted.org/packages/a9/a8/e592199b6e69fb545a02420d971465e7dfafdbb6ae4d53ae2289161a772e/tanny-0.5.0-py3-none-manylinux_2_28_x86_64.whl", hash = "sha256:01e5612d343234abc43795a986c5cda343884a6d23e5d0ac9542c681a481c2b5", size = 2623237, upload-time = "2026-12-05T23:34:09.312Z" },
-    { url = "https://files.pythonhosted.org/packages/35/7e/749dca068680760082931faf05441d9308488e44508276e06730730383dd/tanny-0.5.0-py3-none-win_amd64.whl", hash = "sha256:9122312b39860b4be8e7a34ba4319918a3809072862739e2e204ab37e745a057", size = 2631370, upload-time = "2026-12-05T23:34:10.804Z" },
+    { url = "https://files.pythonhosted.org/packages/4b/25/198e9a1c08a4b52e03ab14ff11551094359796dd31f1dc53371c749e68d8/tanny-0.12.0-py3-none-macosx_11_0_arm64.whl", hash = "sha256:da92167c6f53defa02fccbdfde4d1298e1042b8726c272eb7583d195fb1a458f", size = 3040363, upload-time = "2026-12-12T09:00:12.971Z" },
+    { url = "https://files.pythonhosted.org/packages/57/69/643bb8e6fdf3bdf0fd14c7524c47cef38dbd3c39be3b4b7af608f29a2c8a/tanny-0.12.0-py3-none-macosx_11_0_x86_64.whl", hash = "sha256:a22328a02dbaac67a697ee86c8d4a61174b6cfb8a5442daf2cd831f5a9c5144d", size = 3232198, upload-time = "2026-12-12T09:00:14.981Z" },
+    { url = "https://files.pythonhosted.org/packages/a7/80/6853e3ac15800d0ccca3eb1c6a3026f00c3c6d6b330c5b0b105d1fb2240f/tanny-0.12.0-py3-none-manylinux_2_28_aarch64.whl", hash = "sha256:350c3ea86cc89095f50eed152ba175def2eac11c5150638651ba3413bfabb895", size = 3052566, upload-time = "2026-12-12T09:00:16.463Z" },
+    { url = "https://files.pythonhosted.org/packages/f8/8f/981de7ba85aac483edbe1f555a48c814f235e5fd8b78979dbe3563edc042/tanny-0.12.0-py3-none-manylinux_2_28_x86_64.whl", hash = "sha256:fe31186f4e91683132c676a9a3e90f29e4b0461efc433c2b3112ca2daca4c1be", size = 3226121, upload-time = "2026-12-12T09:00:17.981Z" },
+    { url = "https://files.pythonhosted.org/packages/02/8d/e58ee485cf8026e519bd568d918fe9cc446c80b6ca25aee9062afe6b83eb/tanny-0.12.0-py3-none-win_amd64.whl", hash = "sha256:90e426ecb44cfa7da5fb5bfb7a2371bfe3857c1982b7799a1bdfaf2c26994d89", size = 3217095, upload-time = "2026-12-12T09:00:20.091Z" },
 ]
 
 [[package]]
 name = "temporal-typing"
-version = "0.8.1"
+version = "0.12.1"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/eb/9c/b61ee7ab0dbe6e8b975d961390101b176e5b45f0700b07de0602477bd38e/temporal_typing-0.8.1.tar.gz", hash = "sha256:cdb51168d49f9ded8cbb9224c957b2a582e3086e9aa9dad2620eeb17ca7f62cd", size = 56254, upload-time = "2026-12-04T14:53:17.39Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/38/d7/e24d0610b3e127ba9bdc17957d9726a5e3973f328c67313ccfd889bb779b/temporal_typing-0.12.1.tar.gz", hash = "sha256:1ffe8a2b481a63e68c3a46a4b0d36daf071056f42ab3b10a1e8e22e9f4e20851", size = 80820, upload-time = "2026-12-11T08:28:25.339Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/0a/60/78c8a9b9474ee9d758298251c24fc5654454e86bee5308138b930d536dc9/temporal_typing-0.8.1-py3-none-any.whl", hash = "sha256:d76966f0a87f1baacfc7a737b023b12d3d0ec3d6d0f19d0a98c5c5bc6490500f", size = 64913, upload-time = "2026-12-04T14:53:16.265Z" },
+    { url = "https://files.pythonhosted.org/packages/6f/df/dc41aad57cdec8a5b6919726075f553ade05de39000005d3f96e7e09b5a8/temporal_typing-0.12.1-py3-none-any.whl", hash = "sha256:b11d4ebb5108c8eadb73a42a1ce4dc19ae467084557d4767ce76460fc21bf727", size = 92345, upload-time = "2026-12-11T08:28:23.883Z" },
 ]
 
 [[package]]
