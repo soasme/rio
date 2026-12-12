@@ -419,3 +419,23 @@ def test_config_relative_extension_resolves_against_rio_home(
 
     paths = discover_extension_paths(home=rio_home)
     assert paths == [(rio_home / "my_ext.py").resolve()]
+
+
+def test_broker_reply_is_read_when_the_half_close_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import errno
+    import socket
+
+    def refused(self: socket.socket, how: int) -> None:
+        # macOS, once the broker has answered and closed first
+        raise OSError(errno.ENOTCONN, "Socket is not connected")
+
+    broker = McpSocketBroker({})
+    try:
+        monkeypatch.setattr(socket.socket, "shutdown", refused)
+        with pytest.raises(ValueError, match="unauthorized"):
+            fetch_session_servers(broker.path, "wrong-token")
+        assert fetch_session_servers(broker.path, broker.token) == {}
+    finally:
+        broker.close()
