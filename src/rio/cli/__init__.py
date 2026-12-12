@@ -307,6 +307,12 @@ def build_parser(
     _add_format_arg(snap_list)
     snap_list.set_defaults(handler=_snapshot_list)
 
+    snap_diff = snap_sub.add_parser("diff", help="show what changed since a snapshot")
+    snap_diff.add_argument("snapshot_id", metavar="SNAPSHOT_ID", help="Snapshot ID to compare.")
+    snap_diff.add_argument("--cwd", type=Path, help="Working directory.")
+    _add_format_arg(snap_diff)
+    snap_diff.set_defaults(handler=_snapshot_diff)
+
     snap_restore = snap_sub.add_parser("restore", help="restore a workspace snapshot")
     snap_restore.add_argument("snapshot_id", metavar="SNAPSHOT_ID", help="Snapshot ID to restore.")
     snap_restore.add_argument("--cwd", type=Path, help="Working directory.")
@@ -986,6 +992,19 @@ def _snapshot_list(args: argparse.Namespace) -> None:
     for record in records:
         suffix = f"\t{record.label}" if record.label else ""
         print(f"{record.snapshot_id}\t{record.created_at}{suffix}")
+
+
+def _snapshot_diff(args: argparse.Namespace) -> None:
+    fmt: OutputFormat = args.format
+    cwd = _resolve_cwd(args.cwd, output_format=fmt)
+    try:
+        diff = SnapshotStore(cwd).diff(args.snapshot_id)
+    except SnapshotError as exc:
+        _die(exc, output_format=fmt)
+    if fmt == "json":
+        _emit_json({"snapshot_id": args.snapshot_id, "diff": diff})
+        return
+    sys.stdout.write(diff)
 
 
 def _snapshot_restore(args: argparse.Namespace) -> None:

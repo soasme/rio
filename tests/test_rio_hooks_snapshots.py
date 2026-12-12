@@ -22,6 +22,7 @@ from rio.mcp_client import McpClient, McpServerConfig
 from rio.snapshots import (
     MAX_SNAPSHOT_FILE_BYTES,
     SnapshotConflictError,
+    SnapshotError,
     SnapshotStore,
     load_snapshots_enabled,
 )
@@ -410,6 +411,8 @@ def test_snapshot_cli_create_list_restore_and_acp_config(
     assert "manual" in listed
 
     (work / "note.txt").write_text("after\n", encoding="utf-8")
+    app(["snapshot", "diff", snap_id, "--cwd", str(work)])
+    assert "-before\n+after\n" in capsys.readouterr().out
     app(["snapshot", "restore", snap_id, "--cwd", str(work)])
     restored_msg = capsys.readouterr().out
     assert snap_id in restored_msg
@@ -490,3 +493,29 @@ def test_snapshot_restores_bytes_exactly_despite_gitattributes(tmp_path: Path) -
     store.finalize(rec.snapshot_id)
     store.restore(rec.snapshot_id)
     assert (work / "a.txt").read_bytes() == b"one\r\ntwo\r\n"
+
+
+def test_snapshot_diff_names_each_change_and_follows_finalize(tmp_path: Path) -> None:
+    work = tmp_path / "work"
+    work.mkdir()
+    (work / "app.py").write_text("x = 1\n")
+    (work / "old.txt").write_text("gone\n")
+    (work / "logo.bin").write_bytes(b"\x00\x01")
+    store = SnapshotStore(work, root=tmp_path / "snaps")
+    rec = store.create(label="run")
+    assert store.diff(rec.snapshot_id) == ""
+
+    (work / "app.py").write_text("x = 2\n")
+    (work / "old.txt").unlink()
+    (work / "new.txt").write_text("hi\n")
+    (work / "logo.bin").write_bytes(b"\x00\x02")
+    diff = store.diff(rec.snapshot_id)  # not finalized: to the workspace now
+    assert "-x = 1\n+x = 2\n" in diff
+    assert "deleted file mode" in diff and "+++ b/new.txt" in diff
+    assert "Binary files a/logo.bin and b/logo.bin differ" in diff
+
+    store.finalize(rec.snapshot_id)
+    (work / "app.py").write_text("x = 3\n")  # after the run: not the run's change
+    assert store.diff(rec.snapshot_id) == diff
+    with pytest.raises(SnapshotError):
+        store.diff("missing")

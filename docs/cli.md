@@ -126,8 +126,12 @@ newest 50 snapshots per workspace.
 ```text
 rio snapshot create [--cwd PATH] [--label TEXT] [--format compact|json]
 rio snapshot list [--cwd PATH] [--format compact|json]
+rio snapshot diff SNAPSHOT_ID [--cwd PATH] [--format compact|json]
 rio snapshot restore SNAPSHOT_ID [--cwd PATH] [--force] [--format compact|json]
 ```
+
+`diff` prints a unified diff of what changed since the snapshot: to the post-run tree once the run
+has finished, or to the workspace now while it runs. Binary files are named, not shown.
 
 `restore` checks for post-run local edits and refuses to overwrite conflicted files unless
 `--force` is passed.

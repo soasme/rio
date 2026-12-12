@@ -349,6 +349,28 @@ class SnapshotStore:
         """Look up one snapshot by ID."""
         return next((r for r in self.list() if r.snapshot_id == snapshot_id), None)
 
+    def diff(self, snapshot_id: str) -> str:
+        """A unified diff of what changed since ``snapshot_id``: to its post-run tree, or
+        to the workspace now while it is not finalized. Binary files are named only."""
+        record = self.get(snapshot_id)
+        if record is None:
+            raise SnapshotError(f"Unknown snapshot: {snapshot_id}")
+        after = record.post_tree or self._write_tree()
+        out = self._git(
+            [
+                "diff-tree",
+                "-r",
+                "-p",
+                "--no-color",
+                "--no-ext-diff",
+                "--no-textconv",
+                "--no-renames",
+                record.tree,
+                after,
+            ]
+        )
+        return out.decode("utf-8", errors="replace")
+
     def restore(self, snapshot_id: str, *, force: bool = False) -> RestoreResult:
         """Restore workspace files to ``snapshot_id`` with post-run conflict detection."""
         record = self.get(snapshot_id)
