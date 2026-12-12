@@ -180,7 +180,7 @@ def test_human_steer_cli_piggybacks_once_and_inbox_reads_new(
     work.mkdir()
     monkeypatch.setenv("HOME", str(home))
 
-    server = mcp.Server(work, runs_root / "run-human" / "out")
+    server = mcp.Server(work, runs_root / "run-human" / "out", inbox_key="k3y")
     try:
         # `rio steer --list` discovers the active run.
         app(["steer", "--list"])
@@ -204,7 +204,7 @@ def test_human_steer_cli_piggybacks_once_and_inbox_reads_new(
         assert first is not None
         text1 = first["result"]["content"][0]["text"]
         assert "step 1" in text1
-        assert "[rio inbox: 1 new event(s)]" in text1
+        assert "[rio inbox k3y: 1 new event(s)]" in text1  # the key the system prompt names
         assert "Stop editing auth.py; fix parser.py" in text1
         assert text1.splitlines()[-1].startswith("[exit 0,")
 

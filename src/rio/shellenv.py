@@ -47,7 +47,7 @@ DEFAULT_ENV_EXCLUDES = (
     "DATABASE_URL",
     "REDIS_URL",
 )
-_ALWAYS_STRIP_ENV = frozenset({"RIO_MCP_SOCKET_TOKEN"})
+_ALWAYS_STRIP_ENV = frozenset({"RIO_MCP_SOCKET_TOKEN", "RIO_INBOX_KEY"})
 # Names the default secret patterns match by accident (*AUTH*, *PWD*) but which hold no secret.
 NOT_SECRET_ENV = frozenset(
     {

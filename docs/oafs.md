@@ -64,7 +64,7 @@ Commands run with `bash -c` in their own process group with filtered environment
 f = open("/cmd/clone", "r+")
 f.write("notify\nexec pytest -q")
 n = f.read().strip()
-# ...other work; later results end with "[rio inbox: ...] ... from cmd/0]: exit 0 after 41.2s: pytest -q"
+# ...other work; later results end with "[rio inbox KEY: ...] ... from cmd/0]: exit 0 after 41.2s: pytest -q"
 ```
 
 ## `/net` (`ip(3)`, `ndb(8)`)

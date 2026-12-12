@@ -365,6 +365,7 @@ def test_shellenv_always_strips_broker_token_and_sensitive_vars() -> None:
     raw = {
         "PATH": "/usr/bin",
         "RIO_MCP_SOCKET_TOKEN": "tok-secret",
+        "RIO_INBOX_KEY": "k3y",
         "SSH_AUTH_SOCK": "/tmp/agent.sock",
         "DB_PASSWORD": "pw",
         "DATABASE_URL": "postgres://u:p@host/db",
@@ -375,7 +376,7 @@ def test_shellenv_always_strips_broker_token_and_sensitive_vars() -> None:
     assert filtered == {"PATH": "/usr/bin", "SAFE_VAR": "1"}
     # RIO_MCP_SOCKET_TOKEN is stripped even when drop_secrets=False.
     no_drop = filter_env(raw, EnvPolicy(drop_secrets=False))
-    assert "RIO_MCP_SOCKET_TOKEN" not in no_drop
+    assert "RIO_MCP_SOCKET_TOKEN" not in no_drop and "RIO_INBOX_KEY" not in no_drop
     assert no_drop["SAFE_VAR"] == "1"
 
 
