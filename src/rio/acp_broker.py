@@ -189,7 +189,10 @@ def _broker_request(sock_path: Path, payload: dict[str, Any], *, timeout_s: floa
         conn.settimeout(timeout_s)
         conn.connect(str(sock_path))
         conn.sendall(raw_req)
-        conn.shutdown(socket.SHUT_WR)
+        # The broker may answer and close as soon as it reads the newline; macOS then
+        # refuses the half-close (ENOTCONN) though the reply is already waiting.
+        with contextlib.suppress(OSError):
+            conn.shutdown(socket.SHUT_WR)
         chunks: list[bytes] = []
         total = 0
         while chunk := conn.recv(65536):
