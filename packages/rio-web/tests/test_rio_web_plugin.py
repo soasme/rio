@@ -16,6 +16,7 @@ import rio_web
 from rio.api import RunResult
 from rio.inbox import ActiveRun
 from rio.sessions import SESSION_EVENTS_FILE, SessionRecord, write_session_meta
+from rio.snapshots import SnapshotStore
 from rio_web import WebServer
 from rio_web.chat import conversation, items, log_turn, title
 
@@ -59,6 +60,7 @@ def root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     runs = tmp_path / "runs"
     _record(runs, "done1", "tidy <b>up</b>", 0, "2026-12-10T10:00:00+00:00")
     _record(runs, "fail1", "migrate db", 2, "2026-12-10T09:00:00+00:00")
+    _record(runs, "stop1", "rename module", 143, "2026-12-10T07:00:00+00:00")
     _record(runs, "live1", "write docs", None, "2026-12-10T11:00:00+00:00")
     stuck = _record(runs, "stuck1", "long e2e", None, "2026-12-10T08:00:00+00:00")
     old = time.time() - rio_web.QUIET_S - 60
@@ -189,6 +191,7 @@ def test_sessions_attention_first(server: WebServer) -> None:
         ("fail1", "failed", True),
         ("live1", "running", False),
         ("done1", "done", False),
+        ("stop1", "stopped", False),  # stopped by a person: no attention, not failed
     ]
     assert data["sessions"][3]["title"] == "tidy <b>up</b>"  # the page sets textContent
     assert data["agents"][0] == "claude"
@@ -253,7 +256,7 @@ def test_new_chat_runs_in_cwd_and_streams(
     _until(lambda: runner.calls)
     task, kw = runner.calls[0]
     assert task == "hello" and kw["agent"] == "codex" and kw["cwd"] == tmp_path.resolve()
-    assert kw["run_id"] == run_id and kw["output_format"] == "json"
+    assert kw["run_id"] == run_id and kw["output_format"] == "json" and kw["snapshot"]
     assert not (root / run_id / "run.json").exists()  # the page opens its stream right away
 
     conn = http.client.HTTPConnection("127.0.0.1", server.port, timeout=5)
@@ -297,6 +300,7 @@ def test_reply_resumes_and_two_tabs_cannot_both_start(
     assert code == 409 and "starting" in json.loads(body)["error"]
     _until(lambda: runner.calls)
     assert runner.calls[0][1]["resume"] == "done1" and len(runner.calls) == 1
+    assert runner.calls[0][1]["snapshot"]
     assert _req(server, "POST", "/api/stop", {"run_id": "done1"})[0] == 200
     runner.release.set()
     _until(lambda: not server.claimed())
@@ -336,3 +340,31 @@ def test_bad_requests(server: WebServer) -> None:
     assert _req(server, "POST", "/api/send", {"text": "x", "run_id": "missing"})[0] == 404
     assert _req(server, "GET", "/api/s/missing/stream")[0] == 404
     assert _req(server, "GET", "/api/s/..%2Fx/stream")[0] == 404
+
+
+def test_changes_show_what_the_turn_changed(
+    server: WebServer, root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    work = tmp_path / "work"
+    work.mkdir()
+    (work / "app.py").write_text("x = 1\n")
+    snap = SnapshotStore(work).create(label="run").snapshot_id
+    run_dir = root / "edit1"
+    run_dir.mkdir()
+    write_session_meta(
+        run_dir, SessionRecord(run_id="edit1", run_dir=run_dir, cwd=str(work), snapshot_id=snap)
+    )
+    (work / "app.py").write_text("x = 2\n")
+    (work / "new.py").write_text("y = 1\n")
+
+    code, _, body = _req(server, "GET", "/api/s/edit1/diff")  # running: to the workspace now
+    data = json.loads(body)
+    assert code == 200 and data["snapshot_id"] == snap and not data["truncated"]
+    assert "-x = 1\n+x = 2" in data["diff"] and "+++ b/new.py" in data["diff"]
+
+    no_snap = json.loads(_req(server, "GET", "/api/s/done1/diff")[2])
+    assert no_snap == {"snapshot_id": None, "diff": "", "truncated": False}
+    assert _req(server, "GET", "/api/s/nope1/diff")[0] == 404
+    assert _req(server, "GET", "/api/s/..%2Fx/diff")[0] == 404
+    assert _req(server, "GET", "/api/s/edit1/diff", cookie=False)[0] == 403

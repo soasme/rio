@@ -5,7 +5,9 @@ prints a link with a one-time token. The page lists sessions in a sidebar (those
 that need attention first: failed, or running but quiet for 10 minutes), shows
 each one as a chat that streams as the agent works, starts new runs in the
 directory the command ran in, replies to finished ones (``resume``), steers
-running ones, and stops the runs it started. It works on a phone screen.
+running ones, and stops the runs it started. Each turn it starts takes a
+workspace snapshot, so the page can show the files the turn changed. It works
+on a phone screen.
 
 Only loopback is served. Every request needs the token (from the link, then an
 ``HttpOnly`` cookie) and the loopback ``Host`` (against DNS rebinding); every
@@ -35,7 +37,8 @@ from rio.agents import AGENT_SPECS
 from rio.api import RunResult, runs_dir
 from rio.extensions import ExtensionAPI, ExtensionContext
 from rio.inbox import list_active_runs
-from rio.sessions import SESSION_EVENTS_FILE, SessionRecord, list_sessions
+from rio.sessions import SESSION_EVENTS_FILE, SESSION_META_FILE, SessionRecord, list_sessions
+from rio.snapshots import SnapshotError, SnapshotStore
 from rio_web.chat import conversation, log_turn, title
 from rio_web.policy import may_post, route, serves
 
@@ -46,6 +49,8 @@ QUIET_S = 600
 SESSIONS_SHOWN = 200
 MAX_BODY_BYTES = 64 * 1024
 STREAM_TICK_S = 0.5
+MAX_DIFF_BYTES = 1_000_000
+STOPPED = (130, 143, -2, -15)  # SIGINT or SIGTERM: stopped by a person, not failed
 COOKIE = "rio_web"
 _LOOPBACK = ("127.0.0.1", "localhost")
 _PAGE = files("rio_web").joinpath("app.html").read_text(encoding="utf-8")
@@ -65,6 +70,8 @@ class Row:
     def state(self) -> str:
         if self.running:
             return "quiet" if self.quiet_s >= QUIET_S else "running"
+        if self.record.returncode in STOPPED:
+            return "stopped"
         if self.record.returncode not in (0, None):
             return "failed"
         return "done"
@@ -94,8 +101,32 @@ def rows(root: Path, now: float, claimed: set[str] | frozenset[str] = frozenset(
         except OSError:
             last = record.run_dir.stat().st_mtime if record.run_dir.exists() else now
         out.append(Row(record, record.run_id in active, max(0.0, now - last)))
-    rank = {"quiet": 0, "failed": 1, "running": 2, "done": 3}
+    rank = {"quiet": 0, "failed": 1, "running": 2, "stopped": 3, "done": 3}
     return sorted(out, key=lambda r: rank[r.state])  # stable: newest first within a group
+
+
+def changes(run_dir: Path) -> dict[str, Any]:
+    """What the session's last snapshotted turn changed, as a unified diff: to the
+    workspace now while the turn runs."""
+    try:
+        record = SessionRecord.from_dict(
+            json.loads((run_dir / SESSION_META_FILE).read_text()), run_dir
+        )
+    except (OSError, ValueError, TypeError, AttributeError):
+        record = SessionRecord(run_id=run_dir.name, run_dir=run_dir)
+    if not record.snapshot_id or not record.cwd:
+        return {"snapshot_id": None, "diff": "", "truncated": False}
+    try:
+        diff = SnapshotStore(Path(record.cwd)).diff(record.snapshot_id)
+    except SnapshotError as exc:
+        return {
+            "snapshot_id": record.snapshot_id,
+            "diff": "",
+            "truncated": False,
+            "error": str(exc),
+        }
+    cut = diff[:MAX_DIFF_BYTES]
+    return {"snapshot_id": record.snapshot_id, "diff": cut, "truncated": len(cut) < len(diff)}
 
 
 def _is_run_id(value: object) -> bool:
@@ -180,13 +211,19 @@ class WebServer(http.server.ThreadingHTTPServer):
                     model=model,
                     cwd=self.cwd,
                     output_format="json",
+                    snapshot=True,
                     run_id=run_id,
                     runs_root=root,
                     cancel=cancel,
                 )
             else:
                 self.runner(
-                    text, resume=run_id, output_format="json", runs_root=root, cancel=cancel
+                    text,
+                    resume=run_id,
+                    output_format="json",
+                    snapshot=True,
+                    runs_root=root,
+                    cancel=cancel,
                 )
         except Exception as exc:  # show every failure in the chat
             log_turn(root / run_id, "error", f"rio-web: {exc}")
@@ -287,6 +324,11 @@ def make_handler(server: WebServer) -> type[http.server.BaseHTTPRequestHandler]:
                 # the run dir, not run.json: a new chat's stream opens before rio.run writes it
                 if _is_run_id(parts[2]) and (server.root() / parts[2]).is_dir():
                     self._stream(parts[2])
+                else:
+                    self._json(404, {"error": "No such session"})
+            elif len(parts) == 4 and parts[:2] == ["api", "s"] and parts[3] == "diff":
+                if _is_run_id(parts[2]) and (server.root() / parts[2]).is_dir():
+                    self._json(200, changes(server.root() / parts[2]))
                 else:
                     self._json(404, {"error": "No such session"})
             else:

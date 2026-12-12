@@ -17,7 +17,7 @@ rio ext run web            # or: rio ext run web 9000
 
 ## The page
 
-- **Sidebar:** every session, newest first. The groups are **Needs attention** (running but no event for 10 minutes), **Failed**, **Running**, then by age. The tab title counts those that need attention.
+- **Sidebar:** every session, newest first. The groups are **Needs attention** (running but no event for 10 minutes), **Failed**, **Running**, then by age. A run stopped with Ctrl-C or **Stop** is marked stopped, not failed. The tab title counts those that need attention.
 - **Chat:** a session's messages, replies, thinking, and each tool call with its code and output (collapsed). It streams over server-sent events while the agent works.
 - **Composer:** what a message does depends on the session's state.
 
@@ -28,6 +28,7 @@ rio ext run web            # or: rio ext run web 9000
   | Running | steers it (`rio steer`) |
 
   **Stop** cancels a run this page started. Enter sends; Shift+Enter adds a line.
+- **Changes:** each turn this page starts takes a workspace snapshot (`rio run --snapshot`), so the header shows how many files the latest turn changed. Click it for the diff, per file, live while the turn runs. `rio snapshot restore` undoes a turn.
 
 The page logs each message it sends in the run directory (`web.jsonl`), because agent CLIs do not echo the user's message. A session started elsewhere shows its task as the first message.
 

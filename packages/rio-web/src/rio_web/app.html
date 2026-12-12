@@ -10,12 +10,12 @@
 :root{
   --bg:#ffffff;--side:#f9f9f9;--fg:#0d0d0d;--muted:#6b6b6b;--line:#e5e5e5;
   --bubble:#f4f4f4;--hover:#ececec;--code:#f6f6f6;--accent:#0d0d0d;--accent-fg:#fff;
-  --warn:#b45309;--bad:#b91c1c;--run:#2563eb;--shadow:0 1px 2px rgba(0,0,0,.04),0 4px 16px rgba(0,0,0,.06);
+  --warn:#b45309;--bad:#b91c1c;--run:#2563eb;--add:#e6f4ea;--add-fg:#166534;--del:#fdecec;--del-fg:#b91c1c;--shadow:0 1px 2px rgba(0,0,0,.04),0 4px 16px rgba(0,0,0,.06);
 }
 @media (prefers-color-scheme:dark){:root{
   --bg:#212121;--side:#171717;--fg:#ececec;--muted:#9b9b9b;--line:#333;
   --bubble:#303030;--hover:#2a2a2a;--code:#181818;--accent:#ececec;--accent-fg:#0d0d0d;
-  --warn:#f59e0b;--bad:#f87171;--run:#60a5fa;--shadow:0 1px 2px rgba(0,0,0,.3),0 4px 16px rgba(0,0,0,.3);
+  --warn:#f59e0b;--bad:#f87171;--run:#60a5fa;--add:#12261a;--add-fg:#6ee7a0;--del:#2d1616;--del-fg:#fca5a5;--shadow:0 1px 2px rgba(0,0,0,.3),0 4px 16px rgba(0,0,0,.3);
 }}
 *{box-sizing:border-box}
 html,body{height:100%;margin:0}
@@ -44,6 +44,7 @@ code,pre,.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
 .dot.quiet{background:var(--warn)}
 .dot.failed{background:var(--bad)}
 .dot.done{background:transparent}
+.dot.stopped{border:1.5px solid var(--muted)}
 @keyframes pulse{50%{opacity:.35}}
 
 /* main */
@@ -52,6 +53,27 @@ code,pre,.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
 #title{flex:1;min-width:0;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #meta{color:var(--muted);font-size:13px;white-space:nowrap}
 #menu{display:none}
+#chg{display:none;align-items:center;gap:6px;border:1px solid var(--line);background:transparent;border-radius:999px;padding:4px 12px;font-size:13px;white-space:nowrap}
+#chg:hover{background:var(--hover)}
+.add{color:var(--add-fg)}.del{color:var(--del-fg)}
+
+/* changes */
+#diff{position:absolute;z-index:4;inset:0 0 0 auto;width:min(720px,100%);background:var(--bg);border-left:1px solid var(--line);box-shadow:var(--shadow);display:none;flex-direction:column}
+body.diff #diff{display:flex}
+#diff .head{display:flex;align-items:center;gap:8px;padding:8px 12px;min-height:52px;border-bottom:1px solid var(--line)}
+#diff .head b{flex:1}
+#files{flex:1;overflow:auto;padding:10px 12px 30px}
+#files .none{color:var(--muted);padding:20px 4px}
+details.file{border:1px solid var(--line);border-radius:10px;margin:0 0 10px;overflow:hidden}
+details.file summary{cursor:pointer;list-style:none;display:flex;gap:10px;align-items:center;padding:7px 12px;background:var(--side);font-size:13px}
+details.file summary::-webkit-details-marker{display:none}
+details.file summary .path{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+pre.lines{margin:0;border:0;border-radius:0;padding:4px 0;font-size:12.5px;line-height:1.5}
+pre.lines span{display:block;padding:0 12px;min-width:max-content}
+pre.lines .a{background:var(--add);color:var(--add-fg)}
+pre.lines .d{background:var(--del);color:var(--del-fg)}
+pre.lines .h{color:var(--muted);background:var(--code)}
+.fnote{padding:8px 12px;color:var(--muted);font-size:13px}
 #scroll{flex:1;overflow-y:auto;scroll-behavior:smooth}
 #thread{max-width:768px;margin:0 auto;padding:8px 20px 40px}
 .msg{margin:22px 0}
@@ -133,7 +155,17 @@ details.think .body{color:var(--muted);white-space:pre-wrap;font-size:14px}
     </button>
     <div id="title"></div>
     <div id="meta"></div>
+    <button id="chg" title="Files this turn changed"></button>
   </div>
+  <aside id="diff" aria-label="Changes">
+    <div class="head">
+      <b>Changes</b><span id="dstat" class="mono"></span>
+      <button class="icon" id="dclose" title="Close" aria-label="Close changes">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+    <div id="files"></div>
+  </aside>
   <div id="scroll"><div id="thread"></div></div>
   <div id="hello"><h1>What should Rio do?</h1><p id="where"></p></div>
   <div id="foot">
@@ -164,7 +196,7 @@ const el = (tag, cls, text) => {
   if (text !== undefined) n.textContent = text;
   return n;
 };
-const state = {run: null, running: false, stream: null, tools: new Map(), last: null, typing: null, sessions: []};
+const state = {diff: null, run: null, running: false, stream: null, tools: new Map(), last: null, typing: null, sessions: []};
 
 /* --- markdown, built as DOM nodes: model text never becomes HTML --- */
 function inline(parent, text) {
@@ -266,6 +298,7 @@ function add(item) {
   toBottom(stick);
 }
 function setRunning(on) {
+  if (state.running && !on) loadDiff();
   state.running = on;
   setTyping(on);
   $("stop").style.display = on && state.ours ? "block" : "none";
@@ -287,6 +320,7 @@ async function api(path, body) {
 function show(run, push) {
   if (state.stream) state.stream.close();
   state.run = run; state.tools.clear(); state.last = null; state.typing = null; state.ours = false;
+  state.diff = null; renderDiff(); document.body.classList.remove("diff");
   thread.replaceChildren();
   document.body.classList.remove("open");
   if (push) history.pushState({run}, "", run ? "#" + run : "#");
@@ -297,6 +331,7 @@ function show(run, push) {
   const s = state.sessions.find((x) => x.run_id === run);
   $("title").textContent = s ? s.title : run.slice(0, 8);
   $("meta").textContent = s ? [s.agent, s.model].filter(Boolean).join(" · ") : "";
+  loadDiff();
   const es = new EventSource("/api/s/" + run + "/stream");
   state.stream = es;
   es.onmessage = (e) => {
@@ -309,8 +344,68 @@ function show(run, push) {
   es.addEventListener("gone", () => { es.close(); thread.append(el("div", "msg err", "This session no longer exists.")); });
 }
 
+/* --- changes: a unified diff, as DOM nodes --- */
+function parseDiff(text) {
+  const files = [];
+  let f = null;
+  for (const line of text.split("\n")) {
+    const m = line.match(/^diff --git a\/(.*) b\/(.*)$/);
+    if (m) { f = {path: m[2], lines: [], add: 0, del: 0, note: ""}; files.push(f); continue; }
+    if (!f) continue;
+    if (/^(index |--- |\+\+\+ |old mode|new mode)/.test(line)) continue;
+    if (/^new file/.test(line)) f.note = "Added";
+    else if (/^deleted file/.test(line)) f.note = "Deleted";
+    else if (/^Binary files/.test(line)) f.note = f.note ? f.note + ", binary" : "Binary file changed";
+    else if (line) {
+      if (line[0] === "+") f.add++;
+      else if (line[0] === "-") f.del++;
+      f.lines.push(line);
+    }
+  }
+  return files;
+}
+function renderDiff() {
+  const d = state.diff, files = d ? parseDiff(d.diff) : [];
+  const add = files.reduce((n, f) => n + f.add, 0), del = files.reduce((n, f) => n + f.del, 0);
+  const chg = $("chg");
+  chg.style.display = files.length ? "flex" : "none";
+  chg.replaceChildren(files.length + (files.length === 1 ? " file " : " files "), el("span", "add mono", "+" + add), el("span", "del mono", "\u2212" + del));
+  $("dstat").replaceChildren(el("span", "add", "+" + add + " "), el("span", "del", "\u2212" + del));
+  const box = $("files"); box.replaceChildren();
+  if (!files.length) {
+    box.append(el("div", "none", d && d.error ? d.error : d && d.snapshot_id ? "No files changed." : "No snapshot for this session: only turns started from this page record changes."));
+    return;
+  }
+  for (const f of files) {
+    const det = el("details", "file"); det.open = files.length <= 12 && f.lines.length <= 400;
+    const sum = el("summary"); sum.append(el("span", "path mono", f.path));
+    if (f.add) sum.append(el("span", "add mono", "+" + f.add));
+    if (f.del) sum.append(el("span", "del mono", "\u2212" + f.del));
+    det.append(sum);
+    if (f.note) det.append(el("div", "fnote", f.note));
+    if (f.lines.length) {
+      const pre = el("pre", "lines");
+      for (const l of f.lines) pre.append(el("span", l[0] === "+" ? "a" : l[0] === "-" ? "d" : l.startsWith("@@") ? "h" : "", l));
+      det.append(pre);
+    }
+    box.append(det);
+  }
+  if (d.truncated) box.append(el("div", "none", "The diff is cut short: it is over 1 MB."));
+}
+async function loadDiff() {
+  const run = state.run;
+  if (!run) return;
+  try {
+    const d = await api("/api/s/" + run + "/diff");
+    if (state.run === run) { state.diff = d; renderDiff(); }
+  } catch (e) { /* the session may not be written yet */ }
+}
+$("chg").onclick = () => { document.body.classList.add("diff"); loadDiff(); };
+$("dclose").onclick = () => document.body.classList.remove("diff");
+setInterval(() => { if (state.running && document.body.classList.contains("diff")) loadDiff(); }, 5000);
+
 /* --- sidebar --- */
-const LABEL = {quiet: "Needs attention", failed: "Failed", running: "Running", done: ""};
+const LABEL = {quiet: "Needs attention", failed: "Failed", running: "Running", stopped: "", done: ""};
 function age(iso) {
   const t = Date.parse(iso); if (!t) return "Older";
   const days = (Date.now() - t) / 864e5;
@@ -323,7 +418,7 @@ function renderList() {
     const g = LABEL[s.state] || age(s.started_at);
     if (g !== group) { list.append(el("div", "group", g)); group = g; }
     const b = el("button", "item" + (s.run_id === state.run ? " on" : ""));
-    b.title = s.title + "\n" + s.cwd + (s.returncode ? "\nexit " + s.returncode : "");
+    b.title = s.title + "\n" + s.cwd + (s.state === "stopped" ? "\nStopped" : s.returncode ? "\nexit " + s.returncode : "");
     b.append(el("span", "dot " + s.state), el("span", "t", s.title));
     b.onclick = () => show(s.run_id, true);
     list.append(b);
@@ -380,6 +475,7 @@ $("close").onclick = () => {
 };
 window.onpopstate = () => show(location.hash.slice(1) || null, false);
 document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") document.body.classList.remove("diff");
   if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === "o") { e.preventDefault(); show(null, true); }
 });
 
