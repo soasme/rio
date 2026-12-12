@@ -34,23 +34,24 @@ packages = ["src/rio"]
 exclude = ["packages"]
 
 [tool.uv.workspace]
-members = ["packages/rio-sandbox", "packages/rio-subagents", "packages/rio-memory", "packages/rio-web"]
+members = ["packages/rio-sandbox", "packages/rio-subagents", "packages/rio-memory", "packages/rio-web", "packages/rio-review"]
 
 [tool.uv.sources]
 rio-sandbox = { workspace = true }
 rio-subagents = { workspace = true }
 rio-memory = { workspace = true }
+rio-review = { workspace = true }
 rio-web = { workspace = true }
 
 [tool.pytest.ini_options]
-testpaths = ["tests", "packages/rio-sandbox/tests", "packages/rio-subagents/tests", "packages/rio-memory/tests", "packages/rio-web/tests"]
+testpaths = ["tests", "packages/rio-sandbox/tests", "packages/rio-subagents/tests", "packages/rio-memory/tests", "packages/rio-web/tests", "packages/rio-review/tests"]
 pythonpath = ["."]
 addopts = "-ra"
 
 [tool.ruff]
 line-length = 100
 target-version = "py312"
-src = ["src", "tests", "packages/rio-sandbox/src", "packages/rio-subagents/src", "packages/rio-memory/src", "packages/rio-web/src"]
+src = ["src", "tests", "packages/rio-sandbox/src", "packages/rio-subagents/src", "packages/rio-memory/src", "packages/rio-web/src", "packages/rio-review/src"]
 extend-exclude = ["evals/cases"]
 
 [tool.ruff.lint]
@@ -71,7 +72,7 @@ ignore = [
 
 [tool.ty.environment]
 python-version = "3.12"
-root = [".", "./src", "./packages/rio-sandbox/src", "./packages/rio-subagents/src", "./packages/rio-memory/src", "./packages/rio-web/src"]
+root = [".", "./src", "./packages/rio-sandbox/src", "./packages/rio-subagents/src", "./packages/rio-memory/src", "./packages/rio-web/src", "./packages/rio-review/src"]
 
 [tool.ty.src]
 include = ["src", "tests", "scripts", "evals", "specs", "examples", "packages"]
@@ -89,6 +90,7 @@ dev = [
     "pytest>=8.0",
     "rio-subagents",
     "rio-memory",
+    "rio-review",
     "rio-web",
     "rio-sandbox",
     "ruff>=0.5",

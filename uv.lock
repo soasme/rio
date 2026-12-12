@@ -11,6 +11,7 @@ resolution-markers = [
 members = [
     "rio",
     "rio-memory",
+    "rio-review",
     "rio-sandbox",
     "rio-subagents",
     "rio-web",
@@ -417,6 +418,7 @@ dev = [
     { name = "psutil" },
     { name = "pytest" },
     { name = "rio-memory" },
+    { name = "rio-review" },
     { name = "rio-sandbox" },
     { name = "rio-subagents" },
     { name = "rio-web" },
@@ -441,6 +443,7 @@ dev = [
     { name = "psutil", specifier = ">=7.0" },
     { name = "pytest", specifier = ">=8.0" },
     { name = "rio-memory", editable = "packages/rio-memory" },
+    { name = "rio-review", editable = "packages/rio-review" },
     { name = "rio-sandbox", editable = "packages/rio-sandbox" },
     { name = "rio-subagents", editable = "packages/rio-subagents" },
     { name = "rio-web", editable = "packages/rio-web" },
@@ -462,6 +465,21 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [{ name = "rio", editable = "." }]
+
+[[package]]
+name = "rio-review"
+version = "0.1.0"
+source = { editable = "packages/rio-review" }
+dependencies = [
+    { name = "rio" },
+    { name = "temporal-typing" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "rio", editable = "." },
+    { name = "temporal-typing", specifier = ">=0.8.1" },
+]
 
 [[package]]
 name = "rio-sandbox"
