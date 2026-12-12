@@ -89,6 +89,7 @@ See [examples/extensions/](examples/extensions/) and [examples/sdk/](examples/sd
 | [`rio-subagents`](packages/rio-subagents/README.md) | Starts parallel subagents from codemode through `/mnt/agents`; endings arrive in the inbox, so the model keeps working. |
 | [`rio-memory`](packages/rio-memory/README.md) | Project notes and earlier sessions that carry across runs, through `/mnt/memory` and a short system prompt section. |
 | [`rio-web`](packages/rio-web/README.md) | Chat with Rio in a local web page: start, stream, reply, steer, and stop runs. |
+| [`rio-review`](packages/rio-review/README.md) | Record each run's calls and point out what it wasted: repeated work, rereads, error streaks, failing commands. |
 | [`rio-sandbox`](packages/rio-sandbox/README.md) | Runs `/cmd` commands in an OS sandbox (Seatbelt on macOS, bubblewrap on Linux) with a user policy for writes, secret paths, and network. |
 
 ## Development

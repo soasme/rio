@@ -64,6 +64,7 @@ def test_release_verifies_then_publishes(
             "packages/rio-memory/specs",
             "packages/rio-web/src/rio_web/policy.py",
             "packages/rio-web/specs",
+            "packages/rio-review/src/rio_review/rules.py",
         ),
         ("lake", "build"),
     ]
