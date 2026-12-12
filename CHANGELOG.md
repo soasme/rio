@@ -1,3 +1,21 @@
+# 0.19.0
+
+* build: require tanny 0.12.0 ([#257](https://github.com/soasme/rio/pull/257))
+* test: give every test its own home so runs never reach the user's state ([#256](https://github.com/soasme/rio/pull/256))
+* fix(acp): read the broker's reply when macOS refuses the half-close ([#255](https://github.com/soasme/rio/pull/255))
+* feat(rio-review): record each run's calls and point out the work it wasted ([#254](https://github.com/soasme/rio/pull/254))
+* feat(inbox): mark steering in tool results with a per-run key the system prompt names ([#253](https://github.com/soasme/rio/pull/253))
+* feat(rio-web): show what each turn changed, and mark stopped runs ([#252](https://github.com/soasme/rio/pull/252))
+* feat(rio-web): chat with Rio in a local web page ([#251](https://github.com/soasme/rio/pull/251))
+* refactor(rio-subagents): rename rio-agents and model its lifecycle ([#249](https://github.com/soasme/rio/pull/249))
+* feat(rio-web): add local session page plugin ([#248](https://github.com/soasme/rio/pull/248))
+* feat(rio-memory): add project memory plugin with /mnt/memory ([#247](https://github.com/soasme/rio/pull/247))
+* ci(publish): clear attestations before each retry ([#246](https://github.com/soasme/rio/pull/246))
+* feat(rio-agents): add subagents plugin with /mnt/agents ([#245](https://github.com/soasme/rio/pull/245))
+* feat(rio-sandbox): inject secrets the command never sees ([#244](https://github.com/soasme/rio/pull/244))
+* ci(publish): retry PyPI upload when Sigstore fails ([#243](https://github.com/soasme/rio/pull/243))
+* feat(rio-sandbox): host-filtering proxy and repo grants ([#242](https://github.com/soasme/rio/pull/242))
+
 # 0.18.1
 
 * feat(rio-sandbox): add OS sandbox plugin for /cmd ([#241](https://github.com/soasme/rio/pull/241))
