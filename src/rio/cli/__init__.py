@@ -747,6 +747,7 @@ def _mcp(args: argparse.Namespace) -> None:
     cwd = (args.cwd or Path.cwd()).resolve()
     out = args.out or runs_dir() / uuid.uuid4().hex / "out"
     token = os.environ.pop("RIO_MCP_SOCKET_TOKEN", "")
+    inbox_key = os.environ.pop("RIO_INBOX_KEY", "")
     sock_path: Path | None = args.mcp_socket
     try:
         session_servers = fetch_session_servers(sock_path, token) if sock_path is not None else None
@@ -780,6 +781,7 @@ def _mcp(args: argparse.Namespace) -> None:
                 servers=servers,
                 on_event=_emit if sock_path is not None else None,
                 extensions=runtime if runtime.loaded_extensions() else None,
+                inbox_key=inbox_key,
             )
         )
 

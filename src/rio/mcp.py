@@ -84,8 +84,10 @@ class Server:
         hooks: HookConfig | None = None,
         inbox: EventInbox | None = None,
         extensions: ExtensionRuntime | None = None,
+        inbox_key: str = "",
     ) -> None:
         self.cwd = cwd
+        self.inbox_key = inbox_key
         self.out = out
         # Continue numbering in a reused run dir (ACP turns, `rio run --resume`).
         self.calls = max(
@@ -388,7 +390,7 @@ class Server:
 
         undelivered = self._filter_inbox_events(self.inbox.drain_undelivered())
         if undelivered:
-            notice = format_piggyback(undelivered)
+            notice = format_piggyback(undelivered, self.inbox_key)
             lines = text.splitlines()
             if lines and lines[-1].startswith("[") and lines[-1].endswith("]"):
                 text = "\n".join([*lines[:-1], notice, lines[-1]])

@@ -29,6 +29,7 @@ def run(
         mcp_socket=mcp_socket,
         mcp_socket_token=mcp_socket_token,
         mcp_servers=mcp_servers or [],
+        inbox_key="k3y",
     )
 
 
@@ -52,7 +53,7 @@ def test_server_forwards_session_mcp_socket(tmp_path: Path) -> None:
     args = r.server["args"]
     assert isinstance(args, list)
     assert args[-2:] == ["--mcp-socket", str(sock)]
-    assert r.server_env == {"RIO_MCP_SOCKET_TOKEN": "tok"}
+    assert r.server_env == {"RIO_MCP_SOCKET_TOKEN": "tok", "RIO_INBOX_KEY": "k3y"}
 
 
 def test_prompt_is_lean_and_defers_to_python_tool(tmp_path: Path) -> None:
@@ -80,7 +81,7 @@ def test_claude_uses_only_rio_python(tmp_path: Path) -> None:
     assert argv[argv.index("--model") + 1] == "opus"
     assert argv[argv.index("--allowedTools") + 1] == "mcp__rio__python"
     assert argv[-2:] == ["--", "fix it"]
-    assert spec.env == {"MCP_TOOL_TIMEOUT": str(MAX_TIMEOUT_S * 1000)}
+    assert spec.env == {"MCP_TOOL_TIMEOUT": str(MAX_TIMEOUT_S * 1000), "RIO_INBOX_KEY": "k3y"}
 
 
 def test_codex_turns_off_its_shell_and_adds_rio(tmp_path: Path) -> None:
@@ -265,3 +266,12 @@ def test_thinking_flag_is_forwarded_to_supported_agents(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     assert agents.load_agent_models(rio_home) == {"claude": ["claude-custom-1"]}
+
+
+def test_system_prompt_names_a_fresh_inbox_key_rio_mcp_gets_privately(tmp_path: Path) -> None:
+    r = run(tmp_path)
+    assert "[rio inbox k3y: ...]" in r.system and r.server_env["RIO_INBOX_KEY"] == "k3y"
+    assert "k3y" not in json.dumps(r.server)  # the env var, never rio mcp's argv
+    a = Run(task="t", cwd=tmp_path, home=tmp_path)
+    b = Run(task="t", cwd=tmp_path, home=tmp_path)
+    assert len(a.inbox_key) == 8 and a.inbox_key != b.inbox_key

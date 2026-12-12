@@ -179,6 +179,6 @@ def test_oafs_system_prompt_is_short_and_points_at_tool(tmp_path: Path) -> None:
     assert str(tmp_path) in prompt
     assert "python" in prompt
     assert "/rio" not in prompt
-    assert len(agents.PROMPT) < 400
+    assert len(agents.PROMPT) < 600
     assert "Plan 9" in tools.PYTHON["description"]
     assert "Reading a directory lists it" in tools.PYTHON["description"]

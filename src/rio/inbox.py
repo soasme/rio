@@ -387,11 +387,12 @@ def send_steering(
     return run_is_active(target_dir)
 
 
-def format_piggyback(events: list[EventRecord]) -> str:
-    """Render undelivered inbox events to attach to a ``python`` tool result."""
+def format_piggyback(events: list[EventRecord], key: str = "") -> str:
+    """Render undelivered inbox events to attach to a ``python`` tool result, under a
+    header holding the run's inbox ``key``, which the system prompt names."""
     if not events:
         return ""
-    header = f"[rio inbox: {len(events)} new event(s)]"
+    header = f"[rio inbox{' ' + key if key else ''}: {len(events)} new event(s)]"
     lines = [header]
     for event in events:
         text = event.body.strip()

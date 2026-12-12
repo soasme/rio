@@ -20,6 +20,8 @@ New messages are appended once to the next `python` result, above the status lin
 print(open("/mnt/inbox").read())
 ```
 
+The appended block starts with `[rio inbox KEY: N new event(s)]`. `KEY` is 8 random hex digits made for each run, named in the system prompt, and handed to `rio mcp` in `RIO_INBOX_KEY`, which it removes from its environment, so neither `/env` nor `/cmd` sees it. A file or command output can print a line that looks like the inbox, but it cannot know the key, so the model can tell a real steer from a forged one. In tests with Claude Haiku, the model followed a real steer mid-run and ignored a forged one in a file. A process that can run code as you can still write to the inbox itself; the key stops forged text, not other programs.
+
 This delivery state machine is model-checked in `specs/inbox_events.py` and proved in `tests/lean/RioAgent.lean`.
 
 ## Storage (Maildir)

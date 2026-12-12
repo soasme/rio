@@ -57,7 +57,7 @@ def test_duplicate_extension_name_is_rejected() -> None:
 def test_codex_forwards_rio_env_to_mcp_server_by_name(tmp_path: Path) -> None:
     run = Run(task="t", cwd=tmp_path, home=tmp_path, extension_flags={"x": True})
     launch = agents.codex(run)
-    assert 'mcp_servers.rio.env_vars=["RIO_EXT_FLAGS"]' in launch.argv
+    assert 'mcp_servers.rio.env_vars=["RIO_EXT_FLAGS", "RIO_INBOX_KEY"]' in launch.argv
     assert launch.env["RIO_EXT_FLAGS"] == '{"x": true}'
 
 
