@@ -313,9 +313,28 @@ class RunUsage:
         if dur_ms is not None and (overwrite or self.duration_ms is None):
             self.duration_ms = dur_ms
 
+    def _add_mapping(self, data: dict[str, Any]) -> None:
+        inp = _opt_nonneg_int(data, "input_tokens", "promptTokens", "prompt_tokens")
+        out = _opt_nonneg_int(data, "output_tokens", "responseTokens", "completion_tokens")
+        tot = _opt_nonneg_int(data, "total_tokens", "totalTokens")
+        cr = _opt_nonneg_int(
+            data, "cache_read_input_tokens", "cached_input_tokens", "cache_read_tokens"
+        )
+        cw = _opt_nonneg_int(data, "cache_creation_input_tokens", "cache_write_tokens")
+        if inp is not None:
+            self.input_tokens = (self.input_tokens or 0) + inp
+        if out is not None:
+            self.output_tokens = (self.output_tokens or 0) + out
+        if tot is not None:
+            self.total_tokens = (self.total_tokens or 0) + tot
+        if cr is not None:
+            self.cache_read_tokens = (self.cache_read_tokens or 0) + cr
+        if cw is not None:
+            self.cache_write_tokens = (self.cache_write_tokens or 0) + cw
+
     def ingest_event(self, event: dict[str, Any]) -> None:
         """Update session ID, model, tokens, cost, and API duration from one NDJSON event."""
-        for key in ("session_id", "thread_id"):
+        for key in ("session_id", "thread_id", "conversation_id"):
             sid = event.get(key)
             if isinstance(sid, str) and sid.strip():
                 self.session_id = sid.strip()
@@ -360,6 +379,32 @@ class RunUsage:
                 self.model = msg_model.strip()
             if isinstance(message.get("usage"), dict):
                 self._merge_mapping(message["usage"], overwrite=False)
+        agy_event = event.get("event")
+        if agy_event == "step_update":
+            step = event.get("step_update")
+            if isinstance(step, dict):
+                cid = step.get("conversation_id")
+                if isinstance(cid, str) and cid.strip():
+                    self.session_id = cid.strip()
+                if step.get("step_type") == "agent_response" and step.get("state") == "DONE":
+                    step_usage = step.get("usage")
+                    if isinstance(step_usage, dict):
+                        self._add_mapping(step_usage)
+                    dur_s = _opt_nonneg_float(step, "duration_seconds")
+                    if dur_s is not None:
+                        self.api_duration_ms = (self.api_duration_ms or 0) + round(dur_s * 1000)
+        elif agy_event == "result":
+            res = event.get("result")
+            if isinstance(res, dict):
+                cid = res.get("conversation_id")
+                if isinstance(cid, str) and cid.strip():
+                    self.session_id = cid.strip()
+                res_usage = res.get("usage")
+                if isinstance(res_usage, dict):
+                    self._merge_mapping(res_usage, overwrite=True)
+                dur_s = _opt_nonneg_float(res, "duration_seconds")
+                if dur_s is not None:
+                    self.duration_ms = round(dur_s * 1000)
 
     def to_dict(self) -> dict[str, Any]:
         est_cost, is_est = self.resolved_cost()

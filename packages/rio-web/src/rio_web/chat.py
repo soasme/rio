@@ -44,6 +44,42 @@ def _clip(text: str) -> str:
 def items(event: dict[str, Any]) -> list[dict[str, Any]]:
     """The chat items one agent event adds: ``assistant``, ``thinking``, ``tool``, ``result``."""
     kind = event.get("type")
+    if kind is None and event.get("event") == "step_update":  # agy
+        step = event.get("step_update")
+        if not isinstance(step, dict):
+            return []
+        step_type = step.get("step_type")
+        step_state = step.get("state")
+        if step_type == "agent_response":
+            delta = step.get("text_delta")
+            return (
+                [{"role": "assistant", "text": delta, "delta": True}]
+                if isinstance(delta, str) and delta
+                else []
+            )
+        if step_type == "tool":
+            tool_info = step.get("tool_info")
+            info = tool_info if isinstance(tool_info, dict) else {}
+            step_id = str(step.get("step_index", ""))
+            if step_state == "ACTIVE":
+                name = str(step.get("tool_name") or info.get("name") or "tool")
+                return [
+                    {
+                        "role": "tool",
+                        "id": step_id,
+                        "name": name,
+                        "input": _clip(_input(info.get("parameters"))),
+                    }
+                ]
+            if step_state == "DONE":
+                return [
+                    {
+                        "role": "result",
+                        "id": step_id,
+                        "output": _clip(_text(info.get("output"))),
+                    }
+                ]
+        return []
     if kind == "assistant":
         message = event.get("message")
         content = message.get("content") if isinstance(message, dict) else None

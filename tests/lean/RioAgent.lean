@@ -611,6 +611,40 @@ theorem claude_json_requires_verbose :
     "--verbose" ∈ jsonStreamFlags "claude" true := by
   decide
 
+/-- Stream-JSON envelope key emitted by each supported agent CLI. -/
+inductive StreamEnvelope where
+  | typeKey
+  | eventKey
+  deriving DecidableEq
+
+def streamEnvelopeFor : String → Option StreamEnvelope
+  | "claude" => some .typeKey
+  | "codex" => some .typeKey
+  | "gemini" => some .typeKey
+  | "agy" => some .eventKey
+  | _ => none
+
+theorem every_supported_agent_has_stream_envelope :
+    (streamEnvelopeFor "claude").isSome = true ∧
+    (streamEnvelopeFor "codex").isSome = true ∧
+    (streamEnvelopeFor "gemini").isSome = true ∧
+    (streamEnvelopeFor "agy").isSome = true := by
+  decide
+
+theorem agy_uses_event_envelope :
+    streamEnvelopeFor "agy" = some .eventKey := rfl
+
+/-- `rio-web` workspace scoping: a session is visible iff it ran in `cwd` or is claimed. -/
+def webInWorkspace (sameCwd claimed : Bool) : Bool :=
+  sameCwd || claimed
+
+theorem web_blocks_unclaimed_other_cwd :
+    webInWorkspace false false = false := rfl
+
+theorem web_allows_same_cwd_or_claimed (sameCwd claimed : Bool) :
+    webInWorkspace sameCwd claimed = true ↔ sameCwd = true ∨ claimed = true := by
+  cases sameCwd <;> cases claimed <;> simp [webInWorkspace]
+
 
 /-! ## Codemode `open()` routing
 

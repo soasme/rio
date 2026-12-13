@@ -532,6 +532,13 @@ def run(
                 if isinstance(val, str) and val.strip():
                     last_result_text = val
                     break
+        elif event.get("event") == "result" and isinstance(event.get("result"), dict):
+            res = event["result"]
+            for key in ("response", "result", "text"):
+                val = res.get(key)
+                if isinstance(val, str) and val.strip():
+                    last_result_text = val
+                    break
         with suppress(OSError):
             append_session_event(home, event)
         if on_event is not None:

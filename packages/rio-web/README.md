@@ -11,13 +11,13 @@ uv tool install rio --with rio-web
 Enable it with `rio ext enable rio_web`, then, in the project to work on:
 
 ```bash
-rio ext run web            # or: rio ext run web 9000
+rio ext run web            # or: rio ext run --cwd /path/to/repo web 9000
 # Rio: http://127.0.0.1:8765/?t=...
 ```
 
 ## The page
 
-- **Sidebar:** every session, newest first. The groups are **Needs attention** (running but no event for 10 minutes), **Failed**, **Running**, then by age. A run stopped with Ctrl-C or **Stop** is marked stopped, not failed. The tab title counts those that need attention.
+- **Sidebar:** sessions from this directory, newest first. The groups are **Needs attention** (running but no event for 10 minutes), **Failed**, **Running**, then by age. A run stopped with Ctrl-C or **Stop** is marked stopped, not failed. The tab title counts those that need attention.
 - **Answer first:** you say what you want done; Rio works it through. Each turn shows the answer, with one line above it for the work: "Working · 39s · Reading src/slug.py" while the agent runs, "Worked for 1m 47s · 4 steps" once it ends. Click the line for the narration, thinking, and each tool call with its code and output. The chat streams over server-sent events.
 - **Composer:** what a message does depends on the session's state.
 

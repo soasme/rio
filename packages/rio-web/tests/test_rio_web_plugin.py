@@ -21,7 +21,9 @@ from rio_web import WebServer
 from rio_web.chat import conversation, items, log_turn, title
 
 
-def _record(root: Path, run_id: str, task: str, returncode: int | None, started: str) -> Path:
+def _record(
+    root: Path, run_id: str, task: str, returncode: int | None, started: str, cwd: str | Path = ""
+) -> Path:
     run_dir = root / run_id
     run_dir.mkdir(parents=True, exist_ok=True)
     write_session_meta(
@@ -31,7 +33,7 @@ def _record(root: Path, run_id: str, task: str, returncode: int | None, started:
             run_dir=run_dir,
             task=task,
             agent="claude",
-            cwd="/work/app",
+            cwd=str(cwd),
             status="running" if returncode is None else "done",
             returncode=returncode,
             started_at=started,
@@ -58,14 +60,18 @@ ACTIVE: list[ActiveRun] = []
 @pytest.fixture
 def root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     runs = tmp_path / "runs"
-    _record(runs, "done1", "tidy <b>up</b>", 0, "2026-12-10T10:00:00+00:00")
-    _record(runs, "fail1", "migrate db", 2, "2026-12-10T09:00:00+00:00")
-    _record(runs, "stop1", "rename module", 143, "2026-12-10T07:00:00+00:00")
-    _record(runs, "live1", "write docs", None, "2026-12-10T11:00:00+00:00")
-    stuck = _record(runs, "stuck1", "long e2e", None, "2026-12-10T08:00:00+00:00")
+    work = tmp_path.resolve()
+    other = (tmp_path / "other-project").resolve()
+    other.mkdir()
+    _record(runs, "done1", "tidy <b>up</b>", 0, "2026-12-10T10:00:00+00:00", cwd=work)
+    _record(runs, "fail1", "migrate db", 2, "2026-12-10T09:00:00+00:00", cwd=work)
+    _record(runs, "stop1", "rename module", 143, "2026-12-10T07:00:00+00:00", cwd=work)
+    _record(runs, "live1", "write docs", None, "2026-12-10T11:00:00+00:00", cwd=work)
+    _record(runs, "other1", "other repo task", 0, "2026-12-10T12:00:00+00:00", cwd=other)
+    stuck = _record(runs, "stuck1", "long e2e", None, "2026-12-10T08:00:00+00:00", cwd=work)
     old = time.time() - rio_web.QUIET_S - 60
     os.utime(stuck / SESSION_EVENTS_FILE, (old, old))
-    ACTIVE[:] = [ActiveRun("live1", 1, "/work/app", ""), ActiveRun("stuck1", 1, "/work/app", "")]
+    ACTIVE[:] = [ActiveRun("live1", 1, str(work), ""), ActiveRun("stuck1", 1, str(work), "")]
     monkeypatch.setattr(rio_web, "list_active_runs", lambda _root: list(ACTIVE))
     return runs
 
@@ -90,7 +96,7 @@ class FakeRunner:
             raise RuntimeError("agent CLI not found")
         self.boot.wait(5)
         if kw.get("run_id"):
-            _record(self.root, run_id, task, None, "2026-12-11T00:00:00+00:00")
+            _record(self.root, run_id, task, None, "2026-12-11T00:00:00+00:00", cwd=kw["cwd"])
         _events(run_dir, _assistant({"type": "text", "text": f"echo: {task}"}))
         self.release.wait(5)
         cancelled = kw["cancel"].is_set()
@@ -228,6 +234,40 @@ def test_items_from_each_agent_format() -> None:
     gemini = {"type": "message", "role": "assistant", "content": "o", "delta": True}
     assert items(gemini) == [{"role": "assistant", "text": "o", "delta": True}]
     assert items({"type": "system", "subtype": "init"}) == []
+    agy_tool = {
+        "event": "step_update",
+        "step_update": {
+            "step_index": 2,
+            "state": "ACTIVE",
+            "step_type": "tool",
+            "tool_name": "run_command",
+            "tool_info": {"name": "run_command", "parameters": {"CommandLine": "ls"}},
+        },
+    }
+    assert items(agy_tool) == [
+        {"role": "tool", "id": "2", "name": "run_command", "input": '{"CommandLine": "ls"}'}
+    ]
+    agy_done = {
+        "event": "step_update",
+        "step_update": {
+            "step_index": 2,
+            "state": "DONE",
+            "step_type": "tool",
+            "tool_name": "run_command",
+            "tool_info": {"name": "run_command", "output": "README.md"},
+        },
+    }
+    assert items(agy_done) == [{"role": "result", "id": "2", "output": "README.md"}]
+    agy_text = {
+        "event": "step_update",
+        "step_update": {
+            "step_index": 3,
+            "state": "ACTIVE",
+            "step_type": "agent_response",
+            "text_delta": "hi",
+        },
+    }
+    assert items(agy_text) == [{"role": "assistant", "text": "hi", "delta": True}]
 
 
 def _bare(shown: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -354,8 +394,47 @@ def test_bad_requests(server: WebServer) -> None:
     assert _req(server, "GET", "/api/s/..%2Fx/stream")[0] == 404
 
 
+def test_sessions_scoped_to_server_cwd(server: WebServer) -> None:
+    # other1 belongs to another directory: hidden from list, stream, diff, and send
+    data = json.loads(_req(server, "GET", "/api/sessions")[2])
+    assert "other1" not in [s["run_id"] for s in data["sessions"]]
+    assert _req(server, "GET", "/api/s/other1/stream")[0] == 404
+    assert _req(server, "GET", "/api/s/other1/diff")[0] == 404
+    assert _req(server, "POST", "/api/send", {"text": "hi", "run_id": "other1"})[0] == 404
+
+
+def test_web_command_uses_ctx_cwd(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    target = tmp_path / "target"
+    target.mkdir()
+    seen: list[tuple[int, Path | None]] = []
+
+    class _FakeServer:
+        def __init__(self, port: int, cwd: Path | None = None) -> None:
+            seen.append((port, cwd))
+            self.cwd = (cwd or Path.cwd()).resolve()
+            self.url = f"http://127.0.0.1:{port}/?t=tok"
+            self.stopping = threading.Event()
+
+        def serve_forever(self) -> None:
+            raise KeyboardInterrupt
+
+        def server_close(self) -> None:
+            return
+
+    monkeypatch.setattr(rio_web, "WebServer", _FakeServer)
+    ctx = rio.ExtensionContext(
+        cwd=target,
+        run_dir=tmp_path,
+        run_id="r1",
+        mode="command",
+        runtime=rio.ExtensionRuntime(),
+    )
+    assert rio_web.web(["9001"], ctx) == 0
+    assert seen == [(9001, target)]
+
+
 def test_changes_show_what_the_turn_changed(
-    server: WebServer, root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    root: Path, runner: FakeRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     work = tmp_path / "work"
@@ -367,16 +446,25 @@ def test_changes_show_what_the_turn_changed(
     write_session_meta(
         run_dir, SessionRecord(run_id="edit1", run_dir=run_dir, cwd=str(work), snapshot_id=snap)
     )
+    _record(root, "nosnap1", "no snapshot", 0, "2026-12-10T10:00:00+00:00", cwd=work)
     (work / "app.py").write_text("x = 2\n")
     (work / "new.py").write_text("y = 1\n")
 
-    code, _, body = _req(server, "GET", "/api/s/edit1/diff")  # running: to the workspace now
-    data = json.loads(body)
-    assert code == 200 and data["snapshot_id"] == snap and not data["truncated"]
-    assert "-x = 1\n+x = 2" in data["diff"] and "+++ b/new.py" in data["diff"]
+    srv = WebServer(0, root=lambda: root, cwd=work, runner=runner)
+    thread = threading.Thread(target=srv.serve_forever, daemon=True)
+    thread.start()
+    try:
+        code, _, body = _req(srv, "GET", "/api/s/edit1/diff")  # running: to the workspace now
+        data = json.loads(body)
+        assert code == 200 and data["snapshot_id"] == snap and not data["truncated"]
+        assert "-x = 1\n+x = 2" in data["diff"] and "+++ b/new.py" in data["diff"]
 
-    no_snap = json.loads(_req(server, "GET", "/api/s/done1/diff")[2])
-    assert no_snap == {"snapshot_id": None, "diff": "", "truncated": False}
-    assert _req(server, "GET", "/api/s/nope1/diff")[0] == 404
-    assert _req(server, "GET", "/api/s/..%2Fx/diff")[0] == 404
-    assert _req(server, "GET", "/api/s/edit1/diff", cookie=False)[0] == 403
+        no_snap = json.loads(_req(srv, "GET", "/api/s/nosnap1/diff")[2])
+        assert no_snap == {"snapshot_id": None, "diff": "", "truncated": False}
+        assert _req(srv, "GET", "/api/s/nope1/diff")[0] == 404
+        assert _req(srv, "GET", "/api/s/..%2Fx/diff")[0] == 404
+        assert _req(srv, "GET", "/api/s/edit1/diff", cookie=False)[0] == 403
+    finally:
+        srv.stopping.set()
+        srv.shutdown()
+        srv.server_close()

@@ -697,3 +697,211 @@ def test_extension_register_ui_conflict_and_replaceable_rules() -> None:
     provider = rt2.ui_provider()
     assert provider is not None
     assert provider.name == "override-ui"
+
+
+def test_apply_event_handles_agy_stream_json_and_usage() -> None:
+    st = ProgressState()
+    assert apply_event(st, {"event": "init", "conversation_id": "conv-1", "init": {"cwd": "/w"}})
+    assert st.status == "Thinking"
+    assert st.usage.session_id == "conv-1"
+
+    assert apply_event(
+        st,
+        {
+            "event": "step_update",
+            "step_update": {
+                "conversation_id": "conv-1",
+                "step_index": 1,
+                "state": "DONE",
+                "step_type": "agent_response",
+                "duration_seconds": 2.5,
+                "usage": {
+                    "input_tokens": 1000,
+                    "output_tokens": 120,
+                    "thinking_tokens": 80,
+                    "cache_read_tokens": 500,
+                    "total_tokens": 1120,
+                },
+            },
+        },
+    )
+    assert st.status == "Thinking"
+    assert st.detail == "80 thinking tokens"
+    assert st.usage.effective_total_tokens == 1120
+    assert st.usage.api_duration_ms == 2500
+
+    assert apply_event(
+        st,
+        {
+            "event": "step_update",
+            "step_update": {
+                "step_index": 2,
+                "state": "ACTIVE",
+                "step_type": "tool",
+                "tool_name": "run_command",
+                "tool_info": {"name": "run_command", "parameters": {"CommandLine": "git status"}},
+            },
+        },
+    )
+    assert st.status == "Running run_command"
+    assert st.detail == "git status"
+
+    assert apply_event(
+        st,
+        {
+            "event": "step_update",
+            "step_update": {
+                "step_index": 2,
+                "state": "DONE",
+                "step_type": "tool",
+                "tool_name": "run_command",
+                "tool_info": {"name": "run_command", "output": "On branch main"},
+            },
+        },
+    )
+    assert st.status == "Thinking"
+    assert st.detail == "On branch main"
+
+    assert apply_event(
+        st,
+        {
+            "event": "step_update",
+            "step_update": {
+                "step_index": 3,
+                "state": "ACTIVE",
+                "step_type": "agent_response",
+                "text_delta": "Updated ",
+            },
+        },
+    )
+    assert apply_event(
+        st,
+        {
+            "event": "step_update",
+            "step_update": {
+                "step_index": 3,
+                "state": "DONE",
+                "step_type": "agent_response",
+                "text_delta": "roadmap.",
+                "duration_seconds": 1.5,
+                "usage": {
+                    "input_tokens": 500,
+                    "output_tokens": 80,
+                    "thinking_tokens": 20,
+                    "cache_read_tokens": 900,
+                    "total_tokens": 580,
+                },
+            },
+        },
+    )
+    assert st.status == "Responding"
+    assert st.detail == "Updated roadmap."
+    assert st.usage.api_duration_ms == 4000
+
+    assert not apply_event(
+        st,
+        {
+            "event": "result",
+            "result": {
+                "conversation_id": "conv-1",
+                "status": "SUCCESS",
+                "response": "Updated roadmap.",
+                "duration_seconds": 5.2,
+                "usage": {
+                    "input_tokens": 1500,
+                    "output_tokens": 200,
+                    "thinking_tokens": 100,
+                    "cache_read_tokens": 1400,
+                    "total_tokens": 1700,
+                },
+            },
+        },
+    )
+    assert st.resolved_final_text() == "Updated roadmap."
+    assert st.usage.effective_total_tokens == 1700
+    assert st.usage.duration_ms == 5200
+    assert st.usage.api_duration_ms == 4000
+
+
+def test_rio_run_agy_human_mode_prints_final_text_and_usage(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    bin_dir = tmp_path / "bin"
+    _write_fake_cli(
+        bin_dir,
+        "agy",
+        """
+import json
+print(
+    json.dumps({"event": "init", "conversation_id": "agy-conv-9", "init": {"cwd": "."}}),
+    flush=True,
+)
+print(json.dumps({
+    "event": "step_update",
+    "step_update": {
+        "step_index": 1,
+        "state": "ACTIVE",
+        "step_type": "tool",
+        "tool_name": "run_command",
+        "tool_info": {"name": "run_command", "parameters": {"CommandLine": "ls"}},
+    },
+}), flush=True)
+print(json.dumps({
+    "event": "step_update",
+    "step_update": {
+        "step_index": 1,
+        "state": "DONE",
+        "step_type": "tool",
+        "tool_name": "run_command",
+        "tool_info": {"name": "run_command", "output": "README.md"},
+    },
+}), flush=True)
+print(json.dumps({
+    "event": "step_update",
+    "step_update": {
+        "step_index": 2,
+        "state": "ACTIVE",
+        "step_type": "agent_response",
+        "text_delta": "Done via agy.",
+    },
+}), flush=True)
+print(json.dumps({
+    "event": "step_update",
+    "step_update": {
+        "step_index": 2,
+        "state": "DONE",
+        "step_type": "agent_response",
+        "duration_seconds": 1.2,
+        "usage": {"input_tokens": 400, "output_tokens": 50, "total_tokens": 450},
+    },
+}), flush=True)
+print(json.dumps({
+    "event": "result",
+    "result": {
+        "conversation_id": "agy-conv-9",
+        "status": "SUCCESS",
+        "response": "Done via agy.",
+        "duration_seconds": 1.5,
+        "usage": {"input_tokens": 400, "output_tokens": 50, "total_tokens": 450},
+    },
+}), flush=True)
+""",
+    )
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setenv("PATH", str(bin_dir))
+    monkeypatch.setenv("RIO_PROGRAM_STATUS", "0")
+    monkeypatch.setenv("RIO_PROGRESS", "1")
+    monkeypatch.delenv("RIO_STATUS_BAR", raising=False)
+    monkeypatch.delenv("RIO_FINAL_OUTPUT", raising=False)
+    monkeypatch.setattr(agents, "SYSTEM_BIN_DIRS", ())
+    project = tmp_path / "project"
+    project.mkdir()
+
+    app(["run", "-a", "agy", "--cwd", str(project), "check files"])
+    captured = capsys.readouterr()
+    assert captured.out == "Done via agy.\n"
+    assert "Running run_command" in captured.err
+    assert "450 tokens" in captured.err
+    assert "api 1.2s" in captured.err

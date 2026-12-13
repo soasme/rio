@@ -146,7 +146,7 @@ def _summarize_tool_input(name: str, raw_input: Any) -> str:
         lines = [line.strip() for line in code.splitlines() if line.strip()]
         non_comments = [line for line in lines if not line.startswith("#")]
         return "\n".join((non_comments or lines)[:MAX_BODY_LINES])
-    cmd = raw_input.get("command")
+    cmd = raw_input.get("command") or raw_input.get("CommandLine")
     if isinstance(cmd, str):
         return cmd.strip()
     parts = [f"{k}={v!r}" for k, v in list(raw_input.items())[:3]]
@@ -301,7 +301,7 @@ def apply_event(state: ProgressState, event: dict[str, Any]) -> bool:
     extract_usage(state.usage, event)
     kind = event.get("type")
     if not isinstance(kind, str):
-        return False
+        return _apply_agy_event(state, event)
 
     # Claude / Agy / Gemini init events
     if kind in ("system", "init"):
@@ -470,6 +470,69 @@ def apply_event(state: ProgressState, event: dict[str, Any]) -> bool:
             state.status = "Working"
             state.detail = text
             return True
+        return False
+
+    return False
+
+
+def _apply_agy_event(state: ProgressState, event: dict[str, Any]) -> bool:
+    """Fold one Antigravity CLI (``agy --output-format stream-json``) event into ``state``."""
+    agy_event = event.get("event")
+    if agy_event == "init":
+        state.status = "Thinking"
+        state.detail = ""
+        return True
+
+    if agy_event == "step_update":
+        step = event.get("step_update")
+        if not isinstance(step, dict):
+            return False
+        step_type = step.get("step_type")
+        step_state = step.get("state")
+        if step_type == "tool":
+            tool_info = step.get("tool_info")
+            info = tool_info if isinstance(tool_info, dict) else {}
+            raw_name = step.get("tool_name") or info.get("name") or "tool"
+            label = _format_tool_label(str(raw_name))
+            state.stream_text = ""
+            if step_state == "DONE":
+                state.status = "Thinking"
+                state.detail = _summarize_tool_result(info.get("output"))
+            else:
+                state.status = f"Running {label}"
+                state.detail = _summarize_tool_input(str(raw_name), info.get("parameters"))
+            return True
+        if step_type == "agent_response":
+            delta = step.get("text_delta")
+            if isinstance(delta, str) and delta:
+                state.stream_text += delta
+                state.last_assistant_text = state.stream_text
+                state.status = "Responding"
+                state.detail = state.stream_text
+                return True
+            if step_state == "DONE":
+                usage = step.get("usage")
+                if isinstance(usage, dict):
+                    thinking = usage.get("thinking_tokens")
+                    if (
+                        isinstance(thinking, int)
+                        and not isinstance(thinking, bool)
+                        and thinking > 0
+                    ):
+                        state.status = "Thinking"
+                        state.detail = f"{thinking:,} thinking tokens"
+                        return True
+            return False
+        return False
+
+    if agy_event == "result":
+        res = event.get("result")
+        if isinstance(res, dict):
+            for key in ("response", "result", "text"):
+                val = res.get(key)
+                if isinstance(val, str) and val.strip():
+                    state.final_text = val
+                    break
         return False
 
     return False

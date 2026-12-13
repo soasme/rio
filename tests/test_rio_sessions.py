@@ -196,3 +196,79 @@ def test_session_resolution_handles_prefix_ambiguity_missing_and_traversal(
     hist = load_session_history(r1)
     assert hist.record.task == "first"
     assert hist.events == []
+
+
+def test_rio_session_inspects_agy_history_and_usage(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    bin_dir = tmp_path / "bin"
+    _write_fake_cli(
+        bin_dir,
+        "agy",
+        """
+import json
+print(json.dumps({"event": "init", "conversation_id": "agy-1", "init": {"cwd": "."}}), flush=True)
+print(json.dumps({
+    "event": "step_update",
+    "step_update": {
+        "step_index": 1,
+        "state": "ACTIVE",
+        "step_type": "tool",
+        "tool_name": "run_command",
+        "tool_info": {"name": "run_command", "parameters": {"CommandLine": "echo hi"}},
+    },
+}), flush=True)
+print(json.dumps({
+    "event": "step_update",
+    "step_update": {
+        "step_index": 1,
+        "state": "DONE",
+        "step_type": "tool",
+        "tool_name": "run_command",
+        "tool_info": {"name": "run_command", "output": "hi"},
+    },
+}), flush=True)
+print(json.dumps({
+    "event": "step_update",
+    "step_update": {
+        "step_index": 2,
+        "state": "ACTIVE",
+        "step_type": "agent_response",
+        "text_delta": "Agy completed.",
+    },
+}), flush=True)
+print(json.dumps({
+    "event": "result",
+    "result": {
+        "conversation_id": "agy-1",
+        "status": "SUCCESS",
+        "response": "Agy completed.",
+        "duration_seconds": 2.0,
+        "usage": {"input_tokens": 600, "output_tokens": 40, "total_tokens": 640},
+    },
+}), flush=True)
+""",
+    )
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setenv("PATH", str(bin_dir))
+    monkeypatch.setenv("RIO_PROGRAM_STATUS", "0")
+    monkeypatch.setenv("RIO_PROGRESS", "1")
+    monkeypatch.delenv("RIO_STATUS_BAR", raising=False)
+    monkeypatch.delenv("RIO_FINAL_OUTPUT", raising=False)
+    monkeypatch.setattr(agents, "SYSTEM_BIN_DIRS", ())
+    project = tmp_path / "project"
+    project.mkdir()
+
+    app(["run", "-a", "agy", "--cwd", str(project), "say hi"])
+    run_out = capsys.readouterr()
+    assert run_out.out == "Agy completed.\n"
+
+    app(["session"])
+    inspected = capsys.readouterr().out
+    assert "[tool] run_command" in inspected
+    assert "echo hi" in inspected
+    assert "[tool_result]" in inspected
+    assert "Agy completed." in inspected
+    assert "640 tokens" in inspected
