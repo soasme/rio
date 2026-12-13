@@ -1,3 +1,13 @@
+# 0.20.0
+
+* refactor(rio-waste-check): rename rio-review to rio-waste-check ([#264](https://github.com/soasme/rio/pull/264))
+* fix: parse agy stream-json events and scope rio-web sessions to cwd ([#263](https://github.com/soasme/rio/pull/263))
+* fix: drop the empty run dir rio ext run leaves, and list only real sessions in rio-web ([#262](https://github.com/soasme/rio/pull/262))
+* feat(ext): add rio ext enable and disable to edit config.json ([#261](https://github.com/soasme/rio/pull/261))
+* fix(rio-web): show the changes pill, reopen a hidden sidebar, and keep a reconnected stream from repeating the chat ([#260](https://github.com/soasme/rio/pull/260))
+* feat(rio-web): build the page from React and TypeScript, with its turn logic checked by Temporal Typing ([#259](https://github.com/soasme/rio/pull/259))
+* feat(rio-web): answer first, with each turn's work folded into one line ([#258](https://github.com/soasme/rio/pull/258))
+
 # 0.19.0
 
 * build: require tanny 0.12.0 ([#257](https://github.com/soasme/rio/pull/257))
