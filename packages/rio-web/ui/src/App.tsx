@@ -4,7 +4,7 @@ import { type KeyboardEvent, useCallback, useEffect, useLayoutEffect, useMemo, u
 import { api, type Changes, type Session, type Sessions } from "./api";
 import { type FileDiff, parseDiff } from "./diff";
 import { Markdown } from "./markdown";
-import { type Item, fold, type Step, type TurnView, workLine } from "./thread";
+import { describe, type Item, fold, type Step, type TurnView, workLine } from "./thread";
 import { mode, stops } from "./turn";
 
 const IDEAS = ["Fix the failing tests", "Explain how this project is organized", "Review my uncommitted changes"];
@@ -45,7 +45,7 @@ function ToolStep({ step }: { step: Step & { kind: "tool" } }) {
     <details className="tool">
       <summary>
         {step.output === undefined && <Spin />}
-        <span className="mono">{step.name}</span>
+        <span className="say">{describe(step.name, step.input)}</span>
         <span className="peek mono">{first}</span>
       </summary>
       <div className="body">
@@ -73,10 +73,13 @@ function ToolStep({ step }: { step: Step & { kind: "tool" } }) {
 function Copy({ text }: { text: string }) {
   const [done, setDone] = useState(false);
   const copy = () =>
-    navigator.clipboard.writeText(text).then(() => {
-      setDone(true);
-      setTimeout(() => setDone(false), 1200);
-    });
+    navigator.clipboard.writeText(text).then(
+      () => {
+        setDone(true);
+        setTimeout(() => setDone(false), 1200);
+      },
+      () => undefined,
+    );
   return (
     <div className="acts">
       <button onClick={copy}>{done ? "Copied" : "Copy"}</button>
@@ -84,7 +87,15 @@ function Copy({ text }: { text: string }) {
   );
 }
 
-function TurnBlock({ view, now }: { view: TurnView; now: number }) {
+/** How the run ended, under its last turn: only failures and stops need saying. */
+function ending(s: Session | undefined): string {
+  if (!s) return "";
+  if (s.state === "stopped") return "Stopped";
+  if (s.state === "failed") return s.returncode ? `Failed with exit code ${s.returncode}` : "Failed";
+  return "";
+}
+
+function TurnBlock({ view, now, end }: { view: TurnView; now: number; end: string }) {
   const { turn } = view;
   const line = workLine(view, now);
   return (
@@ -129,6 +140,7 @@ function TurnBlock({ view, now }: { view: TurnView; now: number }) {
             {e}
           </div>
         ))}
+        {end && <div className={"ended " + (end === "Stopped" ? "stopped" : "failed")}>{end}</div>}
         {turn.copies && view.answer && <Copy text={view.answer} />}
       </div>
     </>
@@ -168,8 +180,10 @@ export function App() {
   const [changes, setChanges] = useState<Changes | null>(null);
   const [diffOpen, setDiffOpen] = useState(false);
   const [sideOpen, setSideOpen] = useState(false);
-  const [sideHidden, setSideHidden] = useState(false);
+  const [sideHidden, setSideHidden] = useState(() => localStorage.getItem("rio.side") === "hidden");
+  const [below, setBelow] = useState(false);
   const [note, setNote] = useState("");
+  const [lost, setLost] = useState(false);
   const [text, setText] = useState("");
   const [agent, setAgent] = useState("");
   const [model, setModel] = useState("");
@@ -227,6 +241,8 @@ export function App() {
     setDiffOpen(false);
     setSideOpen(false);
     setNote("");
+    setBelow(false);
+    setLost(false);
     stick.current = true;
     if (!run) {
       box.current?.focus();
@@ -234,9 +250,20 @@ export function App() {
     }
     void loadDiff(run);
     const es = new EventSource(`/api/s/${run}/stream`);
+    // Each connection, a reconnect too, starts with the whole chat: replace, then append.
+    let fresh = true;
+    es.onopen = () => {
+      fresh = true;
+      setLost(false);
+    };
+    // The browser retries a dropped stream by itself; a refused one stays closed.
+    es.onerror = () => setLost(es.readyState === EventSource.CLOSED);
     es.onmessage = (e) => {
       const d = JSON.parse(e.data) as { items: Item[]; running: boolean; ours: boolean };
-      if (d.items.length) setItems((prev) => [...prev, ...d.items]);
+      const first = fresh;
+      fresh = false;
+      if (first) setItems(d.items);
+      else if (d.items.length) setItems((prev) => [...prev, ...d.items]);
       setOurs(d.ours);
       setRunning(d.running);
     };
@@ -271,7 +298,16 @@ export function App() {
     b.toggle("home", !run);
     b.toggle("diff", diffOpen);
     b.toggle("open", sideOpen);
-  }, [run, diffOpen, sideOpen]);
+    b.toggle("hidden", sideHidden);
+    localStorage.setItem("rio.side", sideHidden ? "hidden" : "shown");
+  }, [run, diffOpen, sideOpen, sideHidden]);
+
+  // A status note says its piece, then goes.
+  useEffect(() => {
+    if (!note) return;
+    const t = setTimeout(() => setNote(""), 6000);
+    return () => clearTimeout(t);
+  }, [note]);
 
   useEffect(() => {
     const n = sessions.filter((s) => s.attention).length;
@@ -280,7 +316,10 @@ export function App() {
 
   useEffect(() => {
     const key = (e: globalThis.KeyboardEvent) => {
-      if (e.key === "Escape") setDiffOpen(false);
+      if (e.key === "Escape") {
+        setDiffOpen(false);
+        setSideOpen(false);
+      }
       if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === "o") {
         e.preventDefault();
         go(null);
@@ -358,7 +397,8 @@ export function App() {
 
   return (
     <>
-      <nav id="side" style={{ marginLeft: sideHidden ? "-268px" : undefined }}>
+      <div id="scrim" onClick={() => setSideOpen(false)} />
+      <nav id="side">
         <header>
           <span className="brand">Rio</span>
           <button
@@ -381,8 +421,17 @@ export function App() {
       </nav>
       <main id="main">
         <div id="top">
-          <button className="icon" id="menu" title="Sessions" aria-label="Sessions" onClick={() => setSideOpen(true)}>
-            <Icon d="M4 6h16M4 12h16M4 18h16" />
+          <button
+            className="icon"
+            id="menu"
+            title="Open sidebar"
+            aria-label="Open sidebar"
+            onClick={() => (matchMedia("(max-width:760px)").matches ? setSideOpen(true) : setSideHidden(false))}
+          >
+            <Icon d="M3 7a3 3 0 0 1 3-3h12a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3ZM9 4v16" />
+          </button>
+          <button className="icon" id="pen" title="New chat" aria-label="New chat" onClick={() => go(null)}>
+            <Icon d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
           </button>
           <div id="title">{run ? (session?.title ?? run.slice(0, 8)) : "New chat"}</div>
           <div id="meta">{session ? [session.agent, session.model].filter(Boolean).join(" · ") : ""}</div>
@@ -431,11 +480,12 @@ export function App() {
           onScroll={(e) => {
             const el = e.currentTarget;
             stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
+            setBelow(!stick.current);
           }}
         >
           <div id="thread">
-            {turns.map((v) => (
-              <TurnBlock key={v.key} view={v} now={now} />
+            {turns.map((v, i) => (
+              <TurnBlock key={v.key} view={v} now={now} end={i === turns.length - 1 && !running ? ending(session) : ""} />
             ))}
             {running && !turns.some((v) => v.turn.live && (v.turn.worked || v.turn.pending)) && (
               <div className="msg typing">
@@ -446,6 +496,16 @@ export function App() {
             )}
           </div>
         </div>
+        {below && run && (
+          <button
+            id="down"
+            title="Jump to latest"
+            aria-label="Jump to latest"
+            onClick={() => scroller.current?.scrollTo({ top: scroller.current.scrollHeight, behavior: "smooth" })}
+          >
+            <Icon size={18} d="M12 5v14M5 12l7 7 7-7" />
+          </button>
+        )}
         <div id="hello">
           <h1>What should Rio do?</h1>
           <p>{cwd ? "New chats run in " + cwd : ""}</p>
@@ -514,7 +574,9 @@ export function App() {
               </button>
             ))}
           </div>
-          <div id="note">{note}</div>
+          <div id="note" className={lost ? "lost" : ""}>
+            {lost ? "Lost the connection to rio web. Open the link it printed to reconnect." : note}
+          </div>
         </div>
       </main>
     </>
