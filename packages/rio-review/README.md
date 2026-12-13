@@ -4,7 +4,7 @@ A [Rio](https://github.com/soasme/rio) extension that records each run's calls a
 
 ```bash
 uv tool install rio --with rio-review
-# ~/.config/rio/config.json: {"extensions": ["rio_review"]}
+rio ext enable rio_review
 rio ext run review          # the latest run in this directory
 rio ext run review RUN_ID
 ```

@@ -26,6 +26,7 @@ from rio.agents import (
 )
 from rio.api import _exit_on_signals, _Launcher, _LaunchOutcome, launch_spec, runs_dir
 from rio.cli import progress, status
+from rio.extensions.config import set_enabled
 from rio.extensions.runtime import ExtensionRuntime, discover_extension_paths
 from rio.extensions.types import (
     AgentRunResult,
@@ -267,7 +268,10 @@ def build_parser(
     ext_parser = commands.add_parser(
         "ext",
         help="inspect or run Rio extensions and workflow commands",
-        description="List loaded extensions or run an extension-registered workflow command.",
+        description=(
+            "List loaded extensions, run an extension-registered workflow command, "
+            "or turn an extension on or off in config.json."
+        ),
     )
     ext_sub = ext_parser.add_subparsers(title="actions", metavar="ACTION", required=True)
 
@@ -275,6 +279,15 @@ def build_parser(
     _add_format_arg(ext_list)
     _add_extension_arg(ext_list)
     ext_list.set_defaults(handler=_ext_list)
+
+    for action, on in (("enable", True), ("disable", False)):
+        ext_toggle = ext_sub.add_parser(
+            action, help=f"{action} an extension in config.json, for every later rio command"
+        )
+        ext_toggle.add_argument(
+            "name", metavar="NAME", help="Installed module (e.g. rio_web), file, or package dir."
+        )
+        ext_toggle.set_defaults(handler=_ext_toggle, on=on)
 
     ext_run = ext_sub.add_parser("run", help="run an extension-registered workflow command")
     ext_run.add_argument("command", metavar="COMMAND", help="Extension command name.")
@@ -404,7 +417,9 @@ def app(argv: Sequence[str] | None = None) -> None:
     preloaded_runtime: ExtensionRuntime | None = None
     preloaded_paths: list[Path] = []
     prescanned_format = _prescan_format(raw_argv)
-    if raw_argv and raw_argv[0] in ("run", "ext"):
+    # `ext enable|disable` edit config.json only: a broken extension must not block its own disable
+    edits_config = raw_argv[:1] == ["ext"] and raw_argv[1:2] in (["enable"], ["disable"])
+    if raw_argv and raw_argv[0] in ("run", "ext") and not edits_config:
         try:
             preloaded_runtime, preloaded_paths = _load_runtime(_prescan_extensions(raw_argv[1:]))
         except ExtensionError as exc:
@@ -915,6 +930,15 @@ def _ext_list(args: argparse.Namespace) -> None:
         print("Flags:")
         for flag in runtime.flags():
             print(f"  --{flag.name}\t({flag.flag_type}, default={flag.default!r})")
+
+
+def _ext_toggle(args: argparse.Namespace) -> None:
+    try:
+        changed = set_enabled(args.name, args.on)
+    except ExtensionError as exc:
+        _die(exc)
+    state = "enabled" if args.on else "disabled"
+    print(f"{args.name} {state}" if changed else f"{args.name} is already {state}")
 
 
 def _ext_run(args: argparse.Namespace) -> None:

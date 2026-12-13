@@ -8,7 +8,7 @@ A [Rio](https://github.com/soasme/rio) extension: chat with Rio in a local web p
 uv tool install rio --with rio-web
 ```
 
-Enable it in `~/.config/rio/config.json` with `{"extensions": ["rio_web"]}`, then, in the project to work on:
+Enable it with `rio ext enable rio_web`, then, in the project to work on:
 
 ```bash
 rio ext run web            # or: rio ext run web 9000

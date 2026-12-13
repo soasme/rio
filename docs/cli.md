@@ -105,12 +105,16 @@ newline-delimited JSON-RPC 2.0 on stdin/stdout (`initialize`, `session/new`,
 
 ## `rio ext`
 
-Inspects loaded extensions (`~/.config/rio/extensions/`, `~/.config/rio/config.json`, `-e PATH`) or runs
-an extension-registered workflow command with `ExtensionContext` (including `ctx.run_agent`).
+Inspects loaded extensions (`~/.config/rio/extensions/`, `~/.config/rio/config.json`, `-e PATH`), runs
+an extension-registered workflow command with `ExtensionContext` (including `ctx.run_agent`), or turns an
+extension on or off in `config.json`. `enable` loads the extension first and saves nothing if it fails;
+a path is saved as an absolute path, anything else as an installed module name.
 
 ```text
 rio ext list [--format compact|json] [-e PATH]...
 rio ext run COMMAND [-e PATH]... [--cwd PATH] [-a AGENT] [-m MODEL] [ARGS...]
+rio ext enable NAME       # installed module (rio_web), file, or package dir
+rio ext disable NAME
 ```
 
 See [Extensions API (v1)](extensions.md) for the full Python API.

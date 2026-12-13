@@ -59,6 +59,7 @@ def test_release_verifies_then_publishes(
             "--root",
             "packages/rio-web/src",
             "src/rio/tools.py",
+            "src/rio/extensions/config.py",
             "specs",
             "packages/rio-sandbox/specs",
             "packages/rio-subagents/src/rio_subagents/lifecycle.py",

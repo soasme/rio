@@ -8,7 +8,7 @@ A [Rio](https://github.com/soasme/rio) extension that lets the model start subag
 uv tool install rio --with rio-subagents
 ```
 
-Enable it in `~/.config/rio/config.json` with `{"extensions": ["rio_subagents"]}`, or per run with `rio run -e rio_subagents "..."`.
+Enable it with `rio ext enable rio_subagents`, or per run with `rio run -e rio_subagents "..."`.
 
 ## `/mnt/subagents`
 

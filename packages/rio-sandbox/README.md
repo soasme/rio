@@ -10,13 +10,7 @@ Rio's core decides nothing about where commands run. This package is one choice;
 uv tool install rio --with rio-sandbox
 ```
 
-Enable it in `~/.config/rio/config.json`:
-
-```json
-{"extensions": ["rio_sandbox"]}
-```
-
-or per run: `rio run -e rio_sandbox "..."`. On Linux, install `bwrap` (`apt install bubblewrap`). If the sandbox tool is missing, commands fail instead of running unsandboxed.
+Enable it with `rio ext enable rio_sandbox`, or per run: `rio run -e rio_sandbox "..."`. On Linux, install `bwrap` (`apt install bubblewrap`). If the sandbox tool is missing, commands fail instead of running unsandboxed.
 
 ## Policy
 
