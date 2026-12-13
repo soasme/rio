@@ -228,18 +228,28 @@ def test_items_from_each_agent_format() -> None:
     assert items({"type": "system", "subtype": "init"}) == []
 
 
+def _bare(shown: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Chat items without their timestamps."""
+    return [{k: v for k, v in item.items() if k != "ts"} for item in shown]
+
+
 def test_conversation_interleaves_turns_once(root: Path) -> None:
     run_dir = root / "done1"
     items_, events, turns = conversation(run_dir)
     assert items_ == [{"role": "user", "text": "tidy <b>up</b>"}] and (events, turns) == (1, 1)
     log_turn(run_dir, "user", "and now?")
     # the logged turn replaces the fallback task, so a fresh load shows only logged turns
-    assert conversation(run_dir)[0] == [{"role": "user", "text": "and now?"}]
+    assert _bare(conversation(run_dir)[0]) == [{"role": "user", "text": "and now?"}]
     new, events, turns = conversation(run_dir, 1, 0)
-    assert new == [{"role": "user", "text": "and now?"}] and (events, turns) == (1, 1)
+    assert _bare(new) == [{"role": "user", "text": "and now?"}] and (events, turns) == (1, 1)
+    assert new[0]["ts"].endswith("+00:00")  # the page times a turn from it
     assert conversation(run_dir, events, turns)[0] == []  # not sent twice
     _events(run_dir, _assistant({"type": "text", "text": "done"}))
     assert conversation(run_dir, events, turns)[0] == [{"role": "assistant", "text": "done"}]
+    with (run_dir / "events.jsonl").open("a", encoding="utf-8") as f:
+        reply = _assistant({"type": "text", "text": "x"})
+        f.write(json.dumps({"ts": "2026-01-01T00:00:09+00:00", "event": reply}) + "\n")
+    assert conversation(run_dir, events + 1, turns)[0][0]["ts"] == "2026-01-01T00:00:09+00:00"
     assert title(run_dir, "latest task") == "and now?"  # resume overwrites run.json's task
     assert oct((run_dir / "web.jsonl").stat().st_mode & 0o777) == "0o600"
 
@@ -320,7 +330,7 @@ def test_running_session_is_steered(
     code, _, body = _req(server, "POST", "/api/send", {"text": "focus", "run_id": "live1"})
     assert code == 200 and json.loads(body)["route"] == "steer"
     assert sent == [("live1", "focus")] and runner.calls == []
-    assert conversation(root / "live1")[0][-1] == {"role": "user", "text": "focus"}
+    assert _bare(conversation(root / "live1")[0])[-1] == {"role": "user", "text": "focus"}
     code, _, body = _req(server, "POST", "/api/stop", {"run_id": "live1"})
     assert code == 409  # started elsewhere
 
@@ -329,7 +339,7 @@ def test_failed_start_shows_in_chat(server: WebServer, runner: FakeRunner, root:
     runner.fail = True
     assert _req(server, "POST", "/api/send", {"text": "x", "run_id": "done1"})[0] == 200
     _until(lambda: not server.claimed())
-    shown = conversation(root / "done1")[0]
+    shown = _bare(conversation(root / "done1")[0])
     assert shown[-1] == {"role": "error", "text": "rio-web: agent CLI not found"}
 
 
