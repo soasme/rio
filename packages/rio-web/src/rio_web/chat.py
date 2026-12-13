@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -138,10 +139,12 @@ def log_turn(run_dir: Path, role: str, text: str) -> None:
     run_dir.mkdir(parents=True, exist_ok=True)
     fd = os.open(run_dir / TURNS_FILE, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
     with os.fdopen(fd, "a", encoding="utf-8") as f:
-        f.write(json.dumps({"at": at, "role": role, "text": text}, ensure_ascii=False) + "\n")
+        ts = datetime.now(UTC).isoformat(timespec="seconds")
+        line = {"at": at, "role": role, "text": text, "ts": ts}
+        f.write(json.dumps(line, ensure_ascii=False) + "\n")
 
 
-def _turns(run_dir: Path) -> list[tuple[int, str, str]]:
+def _turns(run_dir: Path) -> list[tuple[int, str, str, str | None]]:
     out = []
     try:
         lines = (run_dir / TURNS_FILE).read_text(encoding="utf-8").splitlines()
@@ -150,7 +153,15 @@ def _turns(run_dir: Path) -> list[tuple[int, str, str]]:
     for line in lines:
         try:
             turn = json.loads(line)
-            out.append((int(turn["at"]), str(turn.get("role", "user")), str(turn["text"])))
+            ts = turn.get("ts")
+            out.append(
+                (
+                    int(turn["at"]),
+                    str(turn.get("role", "user")),
+                    str(turn["text"]),
+                    ts if isinstance(ts, str) else None,
+                )
+            )
         except (ValueError, KeyError, TypeError):
             continue
     return out
@@ -158,28 +169,33 @@ def _turns(run_dir: Path) -> list[tuple[int, str, str]]:
 
 def title(run_dir: Path, task: str) -> str:
     """The first message: ``run.json`` keeps only the latest task once a run is resumed."""
-    first = next((text for _, role, text in _turns(run_dir) if role == "user"), task)
+    first = next((text for _, role, text, _ts in _turns(run_dir) if role == "user"), task)
     return " ".join(first.split())[:120]
 
 
 def conversation(
     run_dir: Path, events_seen: int = 0, turns_seen: int = 0
 ) -> tuple[list[dict[str, Any]], int, int]:
-    """Chat items after the given counts of events and turns, and the new counts."""
+    """Chat items after the given counts of events and turns, and the new counts.
+
+    An item carries ``ts``, when it was recorded, if known: the page shows how long a turn worked.
+    """
     history = load_session_history(run_dir)
     turns = _turns(run_dir)
     if not turns and history.record.task:
-        turns = [(0, "user", history.record.task)]
+        turns = [(0, "user", history.record.task, None)]
     events = history.events
     out: list[dict[str, Any]] = []
     t = turns_seen
     for i in range(events_seen, len(events) + 1):
         while t < len(turns) and turns[t][0] <= i:
-            _, role, text = turns[t]
-            out.append({"role": role, "text": text})
+            _, role, text, ts = turns[t]
+            out.append({"role": role, "text": text} | ({"ts": ts} if ts else {}))
             t += 1
         if i < len(events):
             raw = events[i]
             inner = raw.get("event")
-            out.extend(items(inner if isinstance(inner, dict) else raw))
+            ts = raw.get("ts")
+            for item in items(inner if isinstance(inner, dict) else raw):
+                out.append(item | {"ts": ts} if isinstance(ts, str) and ts else item)
     return out, len(events), t

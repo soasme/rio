@@ -18,7 +18,7 @@ rio ext run web            # or: rio ext run web 9000
 ## The page
 
 - **Sidebar:** every session, newest first. The groups are **Needs attention** (running but no event for 10 minutes), **Failed**, **Running**, then by age. A run stopped with Ctrl-C or **Stop** is marked stopped, not failed. The tab title counts those that need attention.
-- **Chat:** a session's messages, replies, thinking, and each tool call with its code and output (collapsed). It streams over server-sent events while the agent works.
+- **Answer first:** you say what you want done; Rio works it through. Each turn shows the answer, with one line above it for the work: "Working · 39s · Reading src/slug.py" while the agent runs, "Worked for 1m 47s · 4 steps" once it ends. Click the line for the narration, thinking, and each tool call with its code and output. The chat streams over server-sent events.
 - **Composer:** what a message does depends on the session's state.
 
   | Session | Message |
