@@ -25,3 +25,6 @@ packages = ["src/rio_web"]
 
 [tool.uv.sources]
 rio = { workspace = true }
+
+[tool.hatch.build.targets.sdist]
+exclude = ["ui/node_modules", "ui/.test"]

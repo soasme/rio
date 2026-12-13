@@ -71,8 +71,24 @@ jobs:
       - name: Run tests
         run: uv run --no-sync pytest
 
+      - name: Set up pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: packages/rio-web/ui/package.json
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: packages/rio-web/ui/pnpm-lock.yaml
+
+      - name: Check the rio-web page (types, tests, built app.html)
+        working-directory: packages/rio-web/ui
+        run: pnpm install --frozen-lockfile && pnpm check
+
       - name: Check Temporal Typing specs
-        run: uv run --no-sync tanny check --root packages/rio-subagents/src --root packages/rio-web/src src/rio/tools.py specs packages/rio-sandbox/specs packages/rio-subagents/src/rio_subagents/lifecycle.py packages/rio-subagents/specs packages/rio-memory/specs packages/rio-web/src/rio_web/policy.py packages/rio-web/specs packages/rio-review/src/rio_review/rules.py
+        run: uv run --no-sync tanny check --root packages/rio-subagents/src --root packages/rio-web/src src/rio/tools.py specs packages/rio-sandbox/specs packages/rio-subagents/src/rio_subagents/lifecycle.py packages/rio-subagents/specs packages/rio-memory/specs packages/rio-web/src/rio_web/policy.py packages/rio-web/specs packages/rio-web/ui/src/turn.ts packages/rio-review/src/rio_review/rules.py
 
       - name: Build documentation site
         run: make build-docs
