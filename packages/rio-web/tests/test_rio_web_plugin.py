@@ -181,7 +181,9 @@ def test_posts_need_cookie_header_and_origin(server: WebServer, runner: FakeRunn
     assert runner.calls == []
 
 
-def test_sessions_attention_first(server: WebServer) -> None:
+def test_sessions_attention_first(server: WebServer, root: Path) -> None:
+    (root / "empty1").mkdir()  # `rio ext run` scratch, or a run that never started
+    (root / "mcp1" / "out").mkdir(parents=True)
     code, _, body = _req(server, "GET", "/api/sessions")
     data = json.loads(body)
     assert code == 200 and "claude" in data["agents"]
