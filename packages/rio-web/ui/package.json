@@ -5,7 +5,7 @@
   "description": "The rio-web page: React, built into rio_web/app.html.",
   "scripts": {
     "build": "node build.mjs",
-    "check": "tsc --noEmit && node build.mjs --test && node --test .test/ && node build.mjs --verify"
+    "check": "tsc --noEmit && node build.mjs --test && node --test .test/*.test.mjs && node build.mjs --verify"
   },
   "dependencies": {
     "react": "^19.2.0",
