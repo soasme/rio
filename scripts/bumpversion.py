@@ -141,7 +141,7 @@ def prepare_release(root: Path, part: str) -> str:
         "packages/rio-web/src/rio_web/policy.py",
         "packages/rio-web/specs",
         "packages/rio-web/ui/src/turn.ts",
-        "packages/rio-review/src/rio_review/rules.py",
+        "packages/rio-waste-check/src/rio_waste_check/rules.py",
         cwd=root,
     )
     run_checked("lake", "build", cwd=root / "tests" / "lean")

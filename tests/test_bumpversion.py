@@ -68,7 +68,7 @@ def test_release_verifies_then_publishes(
             "packages/rio-web/src/rio_web/policy.py",
             "packages/rio-web/specs",
             "packages/rio-web/ui/src/turn.ts",
-            "packages/rio-review/src/rio_review/rules.py",
+            "packages/rio-waste-check/src/rio_waste_check/rules.py",
         ),
         ("lake", "build"),
     ]

@@ -1,4 +1,4 @@
-"""The counters rio-review folds a run's calls through, checked by Tanny."""
+"""The counters rio-waste-check folds a run's calls through, checked by Tanny."""
 
 from __future__ import annotations
 

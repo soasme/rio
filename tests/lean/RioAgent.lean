@@ -228,40 +228,40 @@ theorem note_name_has_no_slash (name : List Char) (h : noteNameChars name = true
   revert this
   decide
 
-/-- `rio_review.rules.unchanged_reads`: reads of a file since it last changed. -/
-def reviewUnchangedReads (prev : Nat) (read wrote : Bool) : Nat :=
+/-- `rio_waste_check.rules.unchanged_reads`: reads of a file since it last changed. -/
+def wasteCheckUnchangedReads (prev : Nat) (read wrote : Bool) : Nat :=
   if wrote then 0 else if read then prev + 1 else prev
 
-/-- `rio_review.rules.streak`: errors in a row. -/
-def reviewStreak (prev : Nat) (error : Bool) : Nat :=
+/-- `rio_waste_check.rules.streak`: errors in a row. -/
+def wasteCheckStreak (prev : Nat) (error : Bool) : Nat :=
   if error then prev + 1 else 0
 
 /-- A run's calls, each `(reads the file, writes it)`, folded from `n`. -/
-def reviewFold : List (Bool × Bool) → Nat → Nat
+def wasteCheckFold : List (Bool × Bool) → Nat → Nat
   | [], n => n
-  | (r, w) :: rest, n => reviewFold rest (reviewUnchangedReads n r w)
+  | (r, w) :: rest, n => wasteCheckFold rest (wasteCheckUnchangedReads n r w)
 
-theorem review_write_starts_over (prev : Nat) (read : Bool) :
-    reviewUnchangedReads prev read true = 0 := by
-  simp [reviewUnchangedReads]
+theorem waste_check_write_starts_over (prev : Nat) (read : Bool) :
+    wasteCheckUnchangedReads prev read true = 0 := by
+  simp [wasteCheckUnchangedReads]
 
-theorem review_success_ends_streak (prev : Nat) : reviewStreak prev false = 0 := by
-  simp [reviewStreak]
+theorem waste_check_success_ends_streak (prev : Nat) : wasteCheckStreak prev false = 0 := by
+  simp [wasteCheckStreak]
 
 /-- A file is never counted more often than the calls that touched it. -/
-theorem review_reads_bounded_by_calls (calls : List (Bool × Bool)) (n : Nat) :
-    reviewFold calls n ≤ n + calls.length := by
+theorem waste_check_reads_bounded_by_calls (calls : List (Bool × Bool)) (n : Nat) :
+    wasteCheckFold calls n ≤ n + calls.length := by
   induction calls generalizing n with
-  | nil => simp [reviewFold]
+  | nil => simp [wasteCheckFold]
   | cons c rest ih =>
     obtain ⟨r, w⟩ := c
-    have h1 := ih (reviewUnchangedReads n r w)
-    have h2 : reviewUnchangedReads n r w ≤ n + 1 := by
-      unfold reviewUnchangedReads
+    have h1 := ih (wasteCheckUnchangedReads n r w)
+    have h2 : wasteCheckUnchangedReads n r w ≤ n + 1 := by
+      unfold wasteCheckUnchangedReads
       split
       · omega
       · split <;> omega
-    simp only [reviewFold, List.length_cons]
+    simp only [wasteCheckFold, List.length_cons]
     omega
 
 /-- `rio_web.policy.serves`: a read needs the loopback `Host` and the token. -/

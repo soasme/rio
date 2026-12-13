@@ -1,5 +1,5 @@
 [project]
-name = "rio-review"
+name = "rio-waste-check"
 version = "0.1.0"
 description = "Rio extension: record each run's calls and point out the work it wasted."
 readme = "README.md"
@@ -21,7 +21,7 @@ requires = ["hatchling>=1.26"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/rio_review"]
+packages = ["src/rio_waste_check"]
 
 [tool.uv.sources]
 rio = { workspace = true }
