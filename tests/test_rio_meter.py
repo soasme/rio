@@ -44,6 +44,34 @@ def test_codex_turns_add_up() -> None:
     assert meter.to_dict()["context_tokens"] == 300
 
 
+def test_agy_steps_count_once_and_track_context() -> None:
+    meter = Meter(started_at=0.0)
+    step1 = {
+        "event": "step_update",
+        "step_update": {
+            "step_index": 1,
+            "state": "DONE",
+            "step_type": "agent_response",
+            "usage": {"input_tokens": 1000, "cache_read_tokens": 200, "output_tokens": 50},
+        },
+    }
+    step2 = {
+        "event": "step_update",
+        "step_update": {
+            "step_index": 3,
+            "state": "DONE",
+            "step_type": "agent_response",
+            "usage": {"input_tokens": 400, "cache_read_tokens": 1200, "output_tokens": 30},
+        },
+    }
+    assert meter.ingest_event(step1)
+    assert not meter.ingest_event(step1)
+    assert meter.ingest_event(step2)
+    data = meter.to_dict()
+    assert data["context_tokens"] == 1600
+    assert data["tokens"] == 1200 + 50 + 1600 + 30
+
+
 def test_format_omits_unknown_fields() -> None:
     assert format_meter(1, {"started_at": 100.0}, now=105.0) == "[meter: call 1 | 5s]"
     data = {

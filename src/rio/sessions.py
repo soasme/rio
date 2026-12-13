@@ -407,6 +407,41 @@ def _render_event_transcript(raw_events: Sequence[dict[str, Any]]) -> list[str]:
             continue
         kind = ev.get("type")
         if not isinstance(kind, str):
+            agy_event = ev.get("event")
+            if agy_event == "step_update":
+                step = ev.get("step_update")
+                if not isinstance(step, dict):
+                    continue
+                step_type = step.get("step_type")
+                step_state = step.get("state")
+                if step_type == "agent_response":
+                    delta = step.get("text_delta")
+                    if isinstance(delta, str) and delta:
+                        stream_text.append(delta)
+                    continue
+                _flush_streams()
+                if step_type == "tool":
+                    tool_info = step.get("tool_info")
+                    info = tool_info if isinstance(tool_info, dict) else {}
+                    name = str(step.get("tool_name") or info.get("name") or "tool")
+                    if step_state == "ACTIVE":
+                        body = _format_tool_payload(info.get("parameters"))
+                        entry = f"[tool] {name}"
+                        if body.strip():
+                            entry += "\n" + _indent(body)
+                        blocks.append(entry)
+                    elif step_state == "DONE" and info.get("output"):
+                        out = _format_tool_output(info.get("output"))
+                        blocks.append("[tool_result]\n" + _indent(out))
+            elif agy_event == "result":
+                _flush_streams()
+                res = ev.get("result")
+                if isinstance(res, dict):
+                    for key in ("response", "result", "text"):
+                        val = res.get(key)
+                        if isinstance(val, str) and val.strip():
+                            blocks.append("[result]\n" + _indent(val))
+                            break
             continue
 
         if kind == "stream_event":

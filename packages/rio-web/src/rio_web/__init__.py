@@ -40,7 +40,7 @@ from rio.inbox import list_active_runs
 from rio.sessions import SESSION_EVENTS_FILE, SESSION_META_FILE, SessionRecord, list_sessions
 from rio.snapshots import SnapshotError, SnapshotStore
 from rio_web.chat import TURNS_FILE, conversation, log_turn, title
-from rio_web.policy import may_post, route, serves
+from rio_web.policy import in_workspace, may_post, route, serves
 
 EXTENSION_API_VERSION = 1
 __version__ = "0.1.0"
@@ -91,14 +91,33 @@ class Row:
         }
 
 
-def rows(root: Path, now: float, claimed: set[str] | frozenset[str] = frozenset()) -> list[Row]:
+def _same_cwd(session_cwd: str, target: Path) -> bool:
+    if not session_cwd:
+        return False
+    try:
+        return Path(session_cwd).resolve() == target
+    except OSError:
+        return False
+
+
+def rows(
+    root: Path,
+    now: float,
+    claimed: set[str] | frozenset[str] = frozenset(),
+    cwd: Path | None = None,
+) -> list[Row]:
     """Sessions newest first, with those needing attention, then running ones, on top."""
     active = {run.run_id for run in list_active_runs(root)} | set(claimed)
+    target = cwd.resolve() if cwd is not None else None
     out = []
     for record in list_sessions(root, limit=0):
         # a run dir with neither is no session: `rio mcp` scratch, or a run that never started
         meta, turns = record.run_dir / SESSION_META_FILE, record.run_dir / TURNS_FILE
         if not (meta.exists() or turns.exists() or record.run_id in claimed):
+            continue
+        if target is not None and not in_workspace(
+            _same_cwd(record.cwd, target), record.run_id in claimed
+        ):
             continue
         if len(out) == SESSIONS_SHOWN:
             break
@@ -173,13 +192,24 @@ class WebServer(http.server.ThreadingHTTPServer):
     def is_active(self, run_id: str) -> bool:
         return any(run.run_id == run_id for run in list_active_runs(self.root()))
 
+    def session_in_scope(self, run_id: str) -> bool:
+        """Whether ``run_id`` belongs to this server's workspace (or was started here)."""
+        if in_workspace(False, run_id in self.claimed()):
+            return True
+        try:
+            data = json.loads((self.root() / run_id / SESSION_META_FILE).read_text())
+        except (OSError, ValueError):
+            return False
+        raw_cwd = data.get("cwd") if isinstance(data, dict) else None
+        return in_workspace(isinstance(raw_cwd, str) and _same_cwd(raw_cwd, self.cwd), False)
+
     def send(self, run_id: str | None, text: str, agent: str, model: str | None) -> dict[str, Any]:
         """Start a new run, reply to a finished one, or steer a running one."""
         root = self.root()
         new = run_id is None
         if new:
             run_id = uuid.uuid4().hex
-        elif not (root / run_id / "run.json").is_file():
+        elif not self.session_in_scope(run_id):
             raise FileNotFoundError("No such session")
         cancel = threading.Event()
         with self._lock:  # route and claim at once: two tabs cannot both start a turn
@@ -320,7 +350,8 @@ def make_handler(server: WebServer) -> type[http.server.BaseHTTPRequestHandler]:
                     200,
                     {
                         "sessions": [
-                            r.to_dict() for r in rows(server.root(), time.time(), claimed)
+                            r.to_dict()
+                            for r in rows(server.root(), time.time(), claimed, cwd=server.cwd)
                         ],
                         "cwd": str(server.cwd),
                         "agents": ["claude", *sorted(set(AGENT_SPECS) - {"claude"})],
@@ -328,12 +359,20 @@ def make_handler(server: WebServer) -> type[http.server.BaseHTTPRequestHandler]:
                 )
             elif len(parts) == 4 and parts[:2] == ["api", "s"] and parts[3] == "stream":
                 # the run dir, not run.json: a new chat's stream opens before rio.run writes it
-                if _is_run_id(parts[2]) and (server.root() / parts[2]).is_dir():
+                if (
+                    _is_run_id(parts[2])
+                    and (server.root() / parts[2]).is_dir()
+                    and server.session_in_scope(parts[2])
+                ):
                     self._stream(parts[2])
                 else:
                     self._json(404, {"error": "No such session"})
             elif len(parts) == 4 and parts[:2] == ["api", "s"] and parts[3] == "diff":
-                if _is_run_id(parts[2]) and (server.root() / parts[2]).is_dir():
+                if (
+                    _is_run_id(parts[2])
+                    and (server.root() / parts[2]).is_dir()
+                    and server.session_in_scope(parts[2])
+                ):
                     self._json(200, changes(server.root() / parts[2]))
                 else:
                     self._json(404, {"error": "No such session"})
@@ -416,15 +455,15 @@ def make_handler(server: WebServer) -> type[http.server.BaseHTTPRequestHandler]:
     return Handler
 
 
-def web(argv: list[str], _ctx: ExtensionContext) -> int:
-    """``rio ext run web [PORT]``."""
+def web(argv: list[str], ctx: ExtensionContext) -> int:
+    """``rio ext run [--cwd DIR] web [PORT]``."""
     port = DEFAULT_PORT
     if len(argv) == 1 and argv[0].isdigit():
         port = int(argv[0])
     elif argv:
-        print("usage: rio ext run web [PORT]")
+        print("usage: rio ext run [--cwd DIR] web [PORT]")
         return 2
-    server = WebServer(port)
+    server = WebServer(port, cwd=ctx.cwd)
     print(f"Rio: {server.url}", flush=True)
     print(f"New chats run in {server.cwd}. Ctrl-C to stop.", flush=True)
     try:

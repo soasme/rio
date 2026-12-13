@@ -51,6 +51,8 @@ class Meter:
             self.input_tokens += inp
             self.output_tokens += _nonneg_int(usage, "output_tokens")
             self.context_tokens = inp or self.context_tokens
+        elif event.get("event") == "step_update" and isinstance(event.get("step_update"), dict):
+            self._ingest_agy_step(event["step_update"])
         raw_model = event.get("model")
         if isinstance(raw_model, str) and raw_model.strip():
             self.model = raw_model.strip()
@@ -72,6 +74,30 @@ class Meter:
             _nonneg_int(usage, "input_tokens")
             + _nonneg_int(usage, "cache_read_input_tokens")
             + _nonneg_int(usage, "cache_creation_input_tokens")
+        )
+        self.input_tokens += context
+        self.output_tokens += _nonneg_int(usage, "output_tokens")
+        self.context_tokens = context
+
+    def _ingest_agy_step(self, step: dict[str, Any]) -> None:
+        if step.get("step_type") != "agent_response" or step.get("state") != "DONE":
+            return
+        usage = step.get("usage")
+        step_index = step.get("step_index")
+        if (
+            not isinstance(usage, dict)
+            or not isinstance(step_index, int)
+            or isinstance(step_index, bool)
+        ):
+            return
+        step_id = f"agy:{step_index}"
+        if step_id in self._seen:
+            return
+        self._seen.add(step_id)
+        context = (
+            _nonneg_int(usage, "input_tokens")
+            + _nonneg_int(usage, "cache_read_tokens")
+            + _nonneg_int(usage, "cache_write_tokens")
         )
         self.input_tokens += context
         self.output_tokens += _nonneg_int(usage, "output_tokens")

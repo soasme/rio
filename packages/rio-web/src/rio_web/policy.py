@@ -63,6 +63,17 @@ def route(
     return "busy" if claimed else "start"
 
 
+def in_workspace(
+    same_cwd: bool, claimed: bool
+) -> Annotated[
+    bool,
+    # A session belongs to this page only if it ran in this directory or this page started it.
+    Ensures(lambda same_cwd, claimed, result: result == (same_cwd or claimed)),
+]:
+    """Whether one session is visible and actionable from this ``rio web`` instance."""
+    return same_cwd or claimed
+
+
 def _implies(a: bool, b: bool) -> bool:
     return (not a) or b
 
@@ -70,3 +81,4 @@ def _implies(a: bool, b: bool) -> bool:
 serves_model = Model(serves)
 may_post_model = Model(may_post)
 route_model = Model(route)
+in_workspace_model = Model(in_workspace)

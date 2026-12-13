@@ -16,6 +16,7 @@ to an agent that is not up; the claim is always released once the turn ends.
 Expected:
     access_model: PASS
     turns_model: PASS
+    workspace_model: PASS
 """
 
 from __future__ import annotations
@@ -38,7 +39,7 @@ from temporal_typing import (
     weak_fairness,
 )
 
-from rio_web.policy import may_post, route, serves
+from rio_web.policy import in_workspace, may_post, route, serves
 
 Origin = Literal["user", "foreign"]
 
@@ -165,5 +166,39 @@ class TurnsSpec(Protocol):
     ]: ...
 
 
+@spec(
+    init=Init(lambda s: s.other_dir_access == 0 and s.same_dir_access == 0),
+    no_other_dir_access=Invariant(lambda s: s.other_dir_access == 0),
+)
+class WorkspaceSpec(Protocol):
+    """Sessions from other directories are never listed, streamed, diffed, or sent to.
+
+    Only sessions whose ``cwd`` matches this server's workspace (or runs claimed by
+    this server, which always start in its workspace) pass ``in_workspace``.
+    """
+
+    other_dir_access: State[int]
+    same_dir_access: State[int]
+
+    def access(
+        self, same_cwd: bool, claimed: bool
+    ) -> Annotated[
+        None,
+        # A session from another directory is never claimed by this server.
+        Requires(lambda s, same_cwd, claimed: not claimed or same_cwd),
+        Action(
+            lambda s, same_cwd, claimed: (
+                prime(s.other_dir_access)
+                == s.other_dir_access
+                + (1 if not same_cwd and in_workspace(same_cwd, claimed) else 0)
+                and prime(s.same_dir_access)
+                == (1 if same_cwd and in_workspace(same_cwd, claimed) else s.same_dir_access)
+            )
+        ),
+        Modifies("other_dir_access", "same_dir_access"),
+    ]: ...
+
+
 access_model = Model(AccessSpec, check_deadlock=False)
 turns_model = Model(TurnsSpec, check_deadlock=False)
+workspace_model = Model(WorkspaceSpec, check_deadlock=False)
