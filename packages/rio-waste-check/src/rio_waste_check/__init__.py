@@ -1,4 +1,4 @@
-"""rio-review: record each run's calls and point out the work it wasted.
+"""rio-waste-check: record each run's calls and point out the work it wasted.
 
 While a run works, each ``python`` call (its code, whether it failed, how long it
 took, and a digest of its output) and each finished ``/cmd`` job is appended to
@@ -6,11 +6,11 @@ took, and a digest of its output) and each finished ``/cmd`` job is appended to
 themselves and Rio writes ``events.jsonl`` only for ``--format json``; this file
 is there for every run.
 
-``rio ext run review [RUN]`` reads it and names what a run could have skipped:
+``rio ext run waste-check [RUN]`` reads it and names what a run could have skipped:
 the same code run again for the same result, a file read again and again while
 nothing changed it, errors in a row, and a command that kept failing. With no
-RUN it reviews the latest run in the current directory. Enable with
-``"extensions": ["rio_review"]``.
+RUN it checks the latest run in the current directory. Enable with
+``"extensions": ["rio_waste_check"]``.
 """
 
 from __future__ import annotations
@@ -36,7 +36,7 @@ from rio.extensions import (
     ExtensionContext,
 )
 from rio.sessions import list_sessions, validate_run_id
-from rio_review.rules import streak, unchanged_reads
+from rio_waste_check.rules import streak, unchanged_reads
 
 EXTENSION_API_VERSION = 1
 __version__ = "0.1.0"
@@ -193,7 +193,11 @@ def report(run_id: str, calls: list[Call], cmds: list[Cmd]) -> str:
     if slowest is not None and slowest.seconds >= 30:
         head += f"; slowest: call {slowest.n}, {slowest.seconds:.1f}s"
     found = findings(calls, cmds)
-    body = "".join(f"- {f}\n" for f in found) if found else "Nothing wasted that rio-review sees.\n"
+    body = (
+        "".join(f"- {f}\n" for f in found)
+        if found
+        else "Nothing wasted that rio-waste-check sees.\n"
+    )
     return f"{head}\n{body}"
 
 
@@ -209,11 +213,11 @@ def latest(cwd: Path, root: Path) -> Path | None:
     return None
 
 
-def review(argv: list[str], ctx: ExtensionContext) -> int:
-    """``rio ext run review [RUN]``."""
+def waste_check(argv: list[str], ctx: ExtensionContext) -> int:
+    """``rio ext run waste-check [RUN]``."""
     root = runs_dir()
     if len(argv) > 1:
-        print("usage: rio ext run review [RUN]")
+        print("usage: rio ext run waste-check [RUN]")
         return 2
     if argv:
         try:
@@ -222,12 +226,12 @@ def review(argv: list[str], ctx: ExtensionContext) -> int:
             print(exc)
             return 2
         if not (run_dir / CALLS_FILE).is_file():
-            print(f"No calls recorded for {argv[0]}: was rio_review enabled for that run?")
+            print(f"No calls recorded for {argv[0]}: was rio_waste_check enabled for that run?")
             return 1
     else:
         found = latest(ctx.cwd, root)
         if found is None:
-            print(f"No run in {ctx.cwd} recorded calls: enable rio_review, then run.")
+            print(f"No run in {ctx.cwd} recorded calls: enable rio_waste_check, then run.")
             return 1
         run_dir = found
     calls, cmds = load(run_dir)
@@ -259,7 +263,7 @@ def setup(rio: ExtensionAPI) -> None:
             "seconds": seconds,
             "output": digest,
         }
-        with contextlib.suppress(OSError):  # a review is never worth failing the call
+        with contextlib.suppress(OSError):  # a waste check is never worth failing the call
             append(ctx.run_dir, entry)
 
     def after_cmd(event: AfterCmdEvent, ctx: ExtensionContext) -> None:
@@ -275,4 +279,4 @@ def setup(rio: ExtensionAPI) -> None:
     rio.on("before_python", before)
     rio.on("after_python", after)
     rio.on("after_cmd", after_cmd)
-    rio.register_command("review", review, description="Point out the work a run wasted")
+    rio.register_command("waste-check", waste_check, description="Point out the work a run wasted")

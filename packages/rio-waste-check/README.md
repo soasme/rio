@@ -1,12 +1,12 @@
-# rio-review
+# rio-waste-check
 
 A [Rio](https://github.com/soasme/rio) extension that records each run's calls and points out the work the run wasted.
 
 ```bash
-uv tool install rio --with rio-review
-rio ext enable rio_review
-rio ext run review          # the latest run in this directory
-rio ext run review RUN_ID
+uv tool install rio --with rio-waste-check
+rio ext enable rio_waste_check
+rio ext run waste-check          # the latest run in this directory
+rio ext run waste-check RUN_ID
 ```
 
 ```text
@@ -37,4 +37,4 @@ The result itself is not stored, only a digest of it with the status line's seco
 | Errors in a row | 3 or more failed calls in a row |
 | A failing command | One `/cmd` command fails 3 or more times |
 
-Re-reading a file after changing it, or re-running a command that then passes, is not counted. The counters are `rio_review.rules`, whose contracts Tanny checks; `RioAgent.lean` proves that a write resets the read count and that the count never exceeds the calls.
+Re-reading a file after changing it, or re-running a command that then passes, is not counted. The counters are `rio_waste_check.rules`, whose contracts Tanny checks; `RioAgent.lean` proves that a write resets the read count and that the count never exceeds the calls.

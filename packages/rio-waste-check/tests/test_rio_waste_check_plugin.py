@@ -7,11 +7,11 @@ from typing import Any
 
 import pytest
 
-import rio_review
+import rio_waste_check
 from rio import mcp
 from rio.extensions import AfterCmdEvent, ExtensionContext, ExtensionRuntime
 from rio.sessions import SessionRecord, write_session_meta
-from rio_review import CALLS_FILE, Call, Cmd, files, findings, load, report
+from rio_waste_check import CALLS_FILE, Call, Cmd, files, findings, load, report
 
 
 def _call(n: int, code: str, error: bool = False, output: str = "o", seconds: float = 0.1) -> Call:
@@ -62,7 +62,7 @@ def test_a_clean_run_reports_its_numbers_only() -> None:
     calls = [_call(1, "x = 1", seconds=2.0), _call(2, "y = 2", error=True, seconds=40.0)]
     assert report("abcdef123456", calls, []) == (
         "Run abcdef12: 2 python calls (1 failed, 42.0s), 0 commands; slowest: call 2, 40.0s\n"
-        "Nothing wasted that rio-review sees.\n"
+        "Nothing wasted that rio-waste-check sees.\n"
     )
 
 
@@ -79,11 +79,11 @@ def _python(server: mcp.Server, n: int, code: str) -> str:
     return reply["result"]["content"][0]["text"]
 
 
-def test_a_run_records_each_call_and_review_reads_them(
+def test_a_run_records_each_call_and_waste_check_reads_them(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     runs = tmp_path / "runs"
-    monkeypatch.setattr(rio_review, "runs_dir", lambda: runs)
+    monkeypatch.setattr(rio_waste_check, "runs_dir", lambda: runs)
     work = tmp_path / "work"
     work.mkdir()
     (work / "a.txt").write_text("hello\n")
@@ -91,7 +91,7 @@ def test_a_run_records_each_call_and_review_reads_them(
     run_dir.mkdir(parents=True)
     write_session_meta(run_dir, SessionRecord(run_id="run1", run_dir=run_dir, cwd=str(work)))
     rt = ExtensionRuntime()
-    rt.load_setup("rio_review", rio_review.setup)
+    rt.load_setup("rio_waste_check", rio_waste_check.setup)
     server = mcp.Server(work, run_dir / "out", extensions=rt)
     try:
         for n in (1, 2, 3):
@@ -122,19 +122,19 @@ def test_a_run_records_each_call_and_review_reads_them(
     assert len(calls) == 4 and cmds == [Cmd("pytest -q", "exited", 2)]
 
     other = ExtensionContext(cwd=work, run_dir=tmp_path, run_id="cli", mode="run", runtime=rt)
-    assert rt.run_command("review", [], other) == 0
+    assert rt.run_command("waste-check", [], other) == 0
     out = capsys.readouterr().out
     assert out.startswith("Run run1: 4 python calls (1 failed, ")
     assert "- Calls 1, 2 and 3 ran the same code for the same result" in out
     assert "- Read a.txt 3 times while nothing changed it (calls 1, 2 and 3)" in out
 
-    assert rt.run_command("review", ["run1"], other) == 0
-    assert rt.run_command("review", ["nope1"], other) == 1
-    assert rt.run_command("review", ["../x"], other) == 2
+    assert rt.run_command("waste-check", ["run1"], other) == 0
+    assert rt.run_command("waste-check", ["nope1"], other) == 1
+    assert rt.run_command("waste-check", ["../x"], other) == 2
     elsewhere = ExtensionContext(
         cwd=tmp_path, run_dir=tmp_path, run_id="cli", mode="run", runtime=rt
     )
-    assert rt.run_command("review", [], elsewhere) == 1
+    assert rt.run_command("waste-check", [], elsewhere) == 1
     assert "No run in" in capsys.readouterr().out
 
 
