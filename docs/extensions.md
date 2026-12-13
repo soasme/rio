@@ -15,7 +15,7 @@ Rio treats coding agent CLIs (Claude Code, Codex, Gemini CLI, Antigravity) as ba
 Rio discovers extensions in deterministic order strictly from user-owned sources:
 
 1. `~/.config/rio/extensions/*.py` (excluding names starting with `_` or `.`) and `~/.config/rio/extensions/<pkg>/__init__.py`, sorted lexicographically.
-2. Paths listed under `"extensions": [...]` in `~/.config/rio/config.json`.
+2. Paths listed under `"extensions": [...]` in `~/.config/rio/config.json`. `rio ext enable NAME` and `rio ext disable NAME` edit this list.
 3. Explicit `-e` / `--extension PATH` CLI flags (repeatable on `rio run`, `rio mcp`, `rio acp`, `rio ext`).
 
 An entry in `config.json` or `-e` may also name an installed top-level module, such as a plugin installed with `uv tool install rio --with rio-sandbox` and listed as `"rio_sandbox"`. Rio uses a module name only when no file or directory by that name exists, and searches `sys.path` without the current directory, so a repository cannot plant a module under that name.

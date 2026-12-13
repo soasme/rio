@@ -7,7 +7,7 @@ Rio validates its runtime contracts, protocol state machines, and grading invari
 [Temporal Typing](https://temporal-typing.julin.ai/) declares TLA+ state machines and function contracts directly in Python type annotations. Run Tanny from the repository root:
 
 ```bash
-uv run tanny check src/rio/tools.py specs
+uv run tanny check src/rio/tools.py src/rio/extensions/config.py specs
 ```
 
 Tanny explores every reachable state of all models without executing user code:
@@ -16,6 +16,7 @@ Tanny explores every reachable state of all models without executing user code:
 | --- | --- | --- |
 | `src/rio/tools.py::timeout_model` | `timeout_ok` | `1 <= timeout <= 86400` across all boundary integers |
 | `src/rio/tools.py::window_model` | `window` | Middle truncation slice bounds (`0 <= head <= tail <= size`, shown bytes `<= limit`, full file when `size <= limit`) |
+| `src/rio/extensions/config.py::toggled_model` | `toggled` (`rio ext enable\|disable`) | Enabling lists the extension exactly once, disabling removes every copy, and other entries keep their order |
 | `specs/codemode_call.py::codemode_call_model` | `rio.tools.run_code` | `std=False` always; mounts happen before exec; elapsed bounded by timeout; worker closed and `/tmp` removed on exit, kill, or crash; every call terminates |
 | `specs/rio_vfs.py::rio_vfs_model` | `rio.vfs.RioVfs` | Reading `/` or `/mnt/mcp/` never connects eagerly; only message files (`/cmd/clone`, `ctl`, `/net` control files, MCP and extension tools) are writable; a written message runs once |
 | `specs/cmd_jobs.py::cmd_jobs_model` | `rio.cmd.CmdManager` | Inferno `cmd(3)` commands bound elapsed by timeout, kill process groups on timeout, `kill`, or close, leave zero orphans, and always terminate |

@@ -10,7 +10,7 @@ check:
 	uv run --no-sync ty check
 	uv run --no-sync pytest
 	cd packages/rio-web/ui && pnpm install --frozen-lockfile && pnpm check
-	uv run --no-sync tanny check --root packages/rio-subagents/src --root packages/rio-web/src src/rio/tools.py specs packages/rio-sandbox/specs packages/rio-subagents/src/rio_subagents/lifecycle.py packages/rio-subagents/specs packages/rio-memory/specs packages/rio-web/src/rio_web/policy.py packages/rio-web/specs packages/rio-web/ui/src/turn.ts packages/rio-review/src/rio_review/rules.py
+	uv run --no-sync tanny check --root packages/rio-subagents/src --root packages/rio-web/src src/rio/tools.py src/rio/extensions/config.py specs packages/rio-sandbox/specs packages/rio-subagents/src/rio_subagents/lifecycle.py packages/rio-subagents/specs packages/rio-memory/specs packages/rio-web/src/rio_web/policy.py packages/rio-web/specs packages/rio-web/ui/src/turn.ts packages/rio-review/src/rio_review/rules.py
 	$(MAKE) build-docs
 	cd tests/lean && lake build
 

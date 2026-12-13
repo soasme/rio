@@ -8,7 +8,7 @@ A [Rio](https://github.com/soasme/rio) extension that gives each project notes a
 uv tool install rio --with rio-memory
 ```
 
-Enable it in `~/.config/rio/config.json` with `{"extensions": ["rio_memory"]}`, or per run with `rio run -e rio_memory "..."`.
+Enable it with `rio ext enable rio_memory`, or per run with `rio run -e rio_memory "..."`.
 
 ## `/mnt/memory`
 
