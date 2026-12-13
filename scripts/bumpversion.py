@@ -118,6 +118,9 @@ def prepare_release(root: Path, part: str) -> str:
     run_checked("uv", "run", "--no-sync", "ruff", "format", "--check", ".", cwd=root)
     run_checked("uv", "run", "--no-sync", "ty", "check", cwd=root)
     run_checked("uv", "run", "--no-sync", "pytest", cwd=root)
+    ui = root / "packages" / "rio-web" / "ui"
+    run_checked("pnpm", "install", "--frozen-lockfile", cwd=ui)
+    run_checked("pnpm", "check", cwd=ui)
     run_checked(
         "uv",
         "run",
@@ -136,6 +139,7 @@ def prepare_release(root: Path, part: str) -> str:
         "packages/rio-memory/specs",
         "packages/rio-web/src/rio_web/policy.py",
         "packages/rio-web/specs",
+        "packages/rio-web/ui/src/turn.ts",
         "packages/rio-review/src/rio_review/rules.py",
         cwd=root,
     )

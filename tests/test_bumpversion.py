@@ -46,6 +46,8 @@ def test_release_verifies_then_publishes(
         ("uv", "run", "--no-sync", "ruff", "format", "--check", "."),
         ("uv", "run", "--no-sync", "ty", "check"),
         ("uv", "run", "--no-sync", "pytest"),
+        ("pnpm", "install", "--frozen-lockfile"),
+        ("pnpm", "check"),
         (
             "uv",
             "run",
@@ -64,6 +66,7 @@ def test_release_verifies_then_publishes(
             "packages/rio-memory/specs",
             "packages/rio-web/src/rio_web/policy.py",
             "packages/rio-web/specs",
+            "packages/rio-web/ui/src/turn.ts",
             "packages/rio-review/src/rio_review/rules.py",
         ),
         ("lake", "build"),
@@ -76,10 +79,12 @@ def test_release_verifies_then_publishes(
             ("git", "push"),
             ("git", "push", "origin", "v1.2.4"),
         ]
-    assert commands[1:] == [
-        (command, clone / "tests" / "lean" if command == ("lake", "build") else clone)
-        for command in expected
-    ]
+    where = {
+        ("lake", "build"): clone / "tests" / "lean",
+        ("pnpm", "install", "--frozen-lockfile"): clone / "packages" / "rio-web" / "ui",
+        ("pnpm", "check"): clone / "packages" / "rio-web" / "ui",
+    }
+    assert commands[1:] == [(command, where.get(command, clone)) for command in expected]
     assert diff.call_args == call(
         "git", "diff", "--", "CHANGELOG.md", "pyproject.toml", "uv.lock", cwd=clone
     )

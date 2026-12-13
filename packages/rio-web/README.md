@@ -1,6 +1,6 @@
 # rio-web
 
-A [Rio](https://github.com/soasme/rio) extension: chat with Rio in a local web page. Start runs, watch them stream, reply, steer, and stop, from a laptop or a phone. One Python file serves one HTML page; there are no dependencies to install and no build step.
+A [Rio](https://github.com/soasme/rio) extension: chat with Rio in a local web page. Start runs, watch them stream, reply, steer, and stop, from a laptop or a phone. One Python file serves one prebuilt HTML page, so installing needs no Node and no build step.
 
 ## Install
 
@@ -36,6 +36,19 @@ The page logs each message it sends in the run directory (`web.jsonl`), because 
 
 - The server listens on `127.0.0.1` only. Each launch makes a new token; the printed link sets it as an `HttpOnly`, `SameSite=Strict` cookie and drops it from the URL.
 - Every request needs the cookie and the loopback `Host` header (no DNS rebinding). Every send or stop also needs the token in an `X-Rio-Token` header and this page's `Origin`, so another site cannot act through your browser.
-- The page's script and style run only with a fresh per-response nonce (`Content-Security-Policy: default-src 'none'; script-src 'nonce-…'`). Agent output is always inserted as text, never as HTML. Framing is denied and nothing is cached.
+- The page's script and style run only with a fresh per-response nonce (`Content-Security-Policy: default-src 'none'; script-src 'nonce-…'`). Agent output is always rendered as React text nodes, never as HTML. Framing is denied and nothing is cached.
 - These rules live in `rio_web.policy`. Tanny checks their contracts, and `specs/web.py` checks them against a foreign site, DNS rebinding, and two tabs sending to one session at once: at most one turn runs, and no message goes to an agent that is not reading yet.
 - To use it from a phone, reach the loopback port through something you already trust, such as `ssh -L 8765:127.0.0.1:8765 host` or a private network that forwards to `127.0.0.1`. Anyone with the link can run agents in that directory.
+
+## The page
+
+The page is a React app in TypeScript, under `ui/`, managed with pnpm. `pnpm build` compiles it with esbuild into `src/rio_web/app.html`: one file, with the script inlined under the server's nonce. That file is committed, so the wheel ships it and installing needs no Node.
+
+```
+cd packages/rio-web/ui
+pnpm install
+pnpm build    # rewrite src/rio_web/app.html
+pnpm check    # types, unit tests, and that app.html matches the sources
+```
+
+`ui/src/turn.ts` is a [Temporal Typing](https://github.com/soasme/temporal-typing) specification that the page also runs. Each turn's items go through its `Turn`: text that a step follows folds into the work line as narration, the last text is the answer, and Copy appears only once the turn ends. Its `mode` and `stops` contracts decide what the composer does and when Stop shows. `tanny check packages/rio-web/ui/src/turn.ts` checks all three.

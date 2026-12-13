@@ -1,0 +1,23 @@
+{
+  "name": "rio-web-ui",
+  "private": true,
+  "type": "module",
+  "description": "The rio-web page: React, built into rio_web/app.html.",
+  "scripts": {
+    "build": "node build.mjs",
+    "check": "tsc --noEmit && node build.mjs --test && node --test .test/*.test.mjs && node build.mjs --verify"
+  },
+  "dependencies": {
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "temporal-typing": "^0.12.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "esbuild": "^0.25.0",
+    "typescript": "~6.0.3"
+  },
+  "packageManager": "pnpm@11.5.1"
+}
