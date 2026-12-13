@@ -39,7 +39,7 @@ from rio.extensions import ExtensionAPI, ExtensionContext
 from rio.inbox import list_active_runs
 from rio.sessions import SESSION_EVENTS_FILE, SESSION_META_FILE, SessionRecord, list_sessions
 from rio.snapshots import SnapshotError, SnapshotStore
-from rio_web.chat import conversation, log_turn, title
+from rio_web.chat import TURNS_FILE, conversation, log_turn, title
 from rio_web.policy import may_post, route, serves
 
 EXTENSION_API_VERSION = 1
@@ -80,7 +80,7 @@ class Row:
         r = self.record
         return {
             "run_id": r.run_id,
-            "title": title(r.run_dir, r.task) or "(no task)",
+            "title": title(r.run_dir, r.task) or "Untitled",
             "agent": r.agent,
             "model": r.model,
             "cwd": r.cwd,
@@ -95,7 +95,13 @@ def rows(root: Path, now: float, claimed: set[str] | frozenset[str] = frozenset(
     """Sessions newest first, with those needing attention, then running ones, on top."""
     active = {run.run_id for run in list_active_runs(root)} | set(claimed)
     out = []
-    for record in list_sessions(root, limit=SESSIONS_SHOWN):
+    for record in list_sessions(root, limit=0):
+        # a run dir with neither is no session: `rio mcp` scratch, or a run that never started
+        meta, turns = record.run_dir / SESSION_META_FILE, record.run_dir / TURNS_FILE
+        if not (meta.exists() or turns.exists() or record.run_id in claimed):
+            continue
+        if len(out) == SESSIONS_SHOWN:
+            break
         try:
             last = (record.run_dir / SESSION_EVENTS_FILE).stat().st_mtime
         except OSError:

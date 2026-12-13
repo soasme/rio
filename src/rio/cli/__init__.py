@@ -9,6 +9,7 @@ import sys
 import time
 import uuid
 from collections.abc import Callable, Sequence
+from contextlib import suppress
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any, NoReturn, TextIO, get_args
@@ -988,6 +989,9 @@ def _ext_run(args: argparse.Namespace) -> None:
         code = runtime.run_command(args.command, list(args.cmd_args), ctx)
     except (ExtensionBlockedError, ExtensionError, ValueError, OSError) as exc:
         _die(exc)
+    finally:
+        with suppress(OSError):
+            home.rmdir()  # only if the command left nothing in it
     if code:
         raise SystemExit(code)
 

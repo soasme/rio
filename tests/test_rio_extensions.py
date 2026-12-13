@@ -714,3 +714,18 @@ def test_installed_module_names_load_but_never_from_cwd(
     (rio_home / "config.json").write_text(json.dumps({"extensions": ["rio_planted"]}))
     with pytest.raises(ExtensionError):
         discover_extension_paths(rio_home)
+
+
+def test_ext_run_leaves_no_empty_run_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    ext = tmp_path / "noop.py"
+    ext.write_text(
+        "def setup(rio):\n"
+        "    rio.register_command('noop', lambda args, ctx: 0)\n"
+        "    rio.register_command('keep', lambda args, ctx: (ctx.run_dir / 'x').touch())\n"
+    )
+    cli.app(["ext", "run", "-e", str(ext), "noop"])
+    runs = tmp_path / "state" / "rio" / "runs"
+    assert list(runs.iterdir()) == []
+    cli.app(["ext", "run", "-e", str(ext), "keep"])
+    assert [p.name for p in runs.iterdir() for p in p.iterdir()] == ["x"]
