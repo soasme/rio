@@ -138,6 +138,7 @@ class Server:
             extensions=extensions,
             ext_ctx=self.ext_ctx,
             notify=self._notify_cmd,
+            scratch_dir=self.inbox.run_dir / "scratch",
         )
         self.net_manager = NetManager()
         self.skills = SkillCatalog(cwd, roots=skills_dirs)

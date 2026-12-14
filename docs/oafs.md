@@ -89,7 +89,7 @@ Policy: cloud metadata and link-local addresses are blocked, `announce` binds to
 | `mcp/<server>/<tool>` | read: description and input schema; write `repr(args)`, read `repr(result)` |
 | `skills/` | Agent Skills as `<source>/<name>` with descriptions; files below are read-only, remote reads are SHA-256 verified |
 | `inbox` | like a plumber port: a read returns new messages (`[sender] body`), blocking until one arrives |
-| `scratch/` | bounded per-run scratch store (`<run_dir>/scratch/`, 256 KiB/file, 1 MiB total) that persists across `python` calls without modifying `cwd` |
+| `scratch/` | bounded per-run scratch store (`<run_dir>/scratch/`, 256 KiB/file, 1 MiB total) that persists across `python` calls without modifying `cwd`; exposed to `/cmd` jobs as `$RIO_SCRATCH` so scripts written to `/mnt/scratch/<name>.py` can be run with `python3 "$RIO_SCRATCH/<name>.py"` |
 | `ext/<tool>` | extension tools, called like MCP tools |
 | `<ns>/` | extension mounts |
 

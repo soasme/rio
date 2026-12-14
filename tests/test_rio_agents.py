@@ -60,6 +60,8 @@ def test_prompt_is_lean_and_defers_to_python_tool(tmp_path: Path) -> None:
     system = run(tmp_path).system
     assert str(tmp_path / "project") in system
     assert "Your tool is python" in system
+    assert "do not persist" in system
+    assert "/mnt/scratch/" in system
     assert "reply without calling a tool" in system
     assert "MCP servers" not in system
 

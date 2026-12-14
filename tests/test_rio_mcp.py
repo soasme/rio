@@ -64,10 +64,69 @@ def test_call_runs_in_cwd_and_keeps_full_output(tmp_path: Path) -> None:
 
 
 def test_stdlib_imports_are_blocked_with_hint(tmp_path: Path) -> None:
-    text = tools.run_code("import os", 5, tmp_path, tmp_path / "o.txt")
+    text = tools.run_code("import json", 5, tmp_path, tmp_path / "o.txt")
     assert "ModuleNotFoundError" in text
     assert tools.IMPORT_HINT in text
+    assert "$RIO_SCRATCH" in text
     assert "[exit 1, " in text
+
+
+def test_name_error_reminds_about_fresh_interpreter(tmp_path: Path) -> None:
+    text = tools.run_code("print(from_previous_call)", 5, tmp_path, tmp_path / "o.txt")
+    assert "NameError" in text
+    assert tools.NAME_ERROR_HINT in text
+    assert "[exit 1, " in text
+
+
+def test_python_tool_description_guides_orchestration_and_scratchpad() -> None:
+    desc = str(tools.PYTHON["description"])
+    assert "fresh interpreter" in desc
+    assert "do not persist" in desc
+    assert "/mnt/scratch/" in desc
+    assert "$RIO_SCRATCH" in desc
+
+
+def test_mcp_server_runs_scratch_script_via_cmd_with_python3(tmp_path: Path) -> None:
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    run_dir = tmp_path / "run"
+    [write_resp, run_resp] = rpc(
+        Server(ws, run_dir / "out"),
+        request(
+            1,
+            "tools/call",
+            {
+                "name": "python",
+                "arguments": {
+                    "code": (
+                        'open("/mnt/scratch/parse.py", "w").write('
+                        "\"import json\\nprint(json.dumps({'ok': 42}))\\n\")"
+                    )
+                },
+            },
+        ),
+        request(
+            2,
+            "tools/call",
+            {
+                "name": "python",
+                "arguments": {
+                    "code": (
+                        'f = open("/cmd/clone", "r+")\n'
+                        "f.write('exec python3 \"$RIO_SCRATCH/parse.py\"')\n"
+                        "n = f.read().strip()\n"
+                        'open(f"/cmd/{n}/wait").read()\n'
+                        'print(open(f"/cmd/{n}/data").read().strip())\n'
+                    )
+                },
+            },
+        ),
+    )
+    assert not write_resp["result"]["isError"]
+    assert not run_resp["result"]["isError"]
+    assert run_resp["result"]["content"][0]["text"].startswith('{"ok": 42}\n[exit 0, ')
+    assert (run_dir / "scratch" / "parse.py").is_file()
+    assert list(ws.iterdir()) == []
 
 
 def test_per_call_tmp_is_writable_and_ephemeral(tmp_path: Path) -> None:
