@@ -3,6 +3,14 @@
 const meta = document.querySelector<HTMLMetaElement>('meta[name="rio-token"]');
 const TOKEN = meta ? meta.content : "";
 
+export interface Meter {
+  started_at: number;
+  context_tokens: number | null;
+  tokens: number;
+  cost_usd: number | null;
+  cost_estimated: boolean;
+}
+
 export interface Session {
   run_id: string;
   title: string;
@@ -13,6 +21,7 @@ export interface Session {
   returncode: number | null;
   state: "running" | "quiet" | "failed" | "done" | "stopped";
   attention: boolean;
+  meter?: Meter | null;
 }
 
 export interface Sessions {

@@ -1,8 +1,9 @@
-"""Run meter: context size, tokens, cost, and elapsed time shown to the model.
+"""Run meter: live context size, tokens, cost, and elapsed time for UIs and tooling.
 
-``rio run`` feeds agent CLI events into a ``Meter`` and writes ``meter.json`` in the
-run dir. ``rio mcp`` reads it and appends one ``[meter]`` line to each ``python``
-result, so the model sees what its work costs and can manage it.
+``rio run`` and ``rio acp`` feed agent CLI events into a ``Meter`` and write
+``meter.json`` atomically in the run dir. UIs such as ``rio-web`` and tool-call
+event metadata read it in real time without injecting counters into model prompts
+or tool results.
 """
 
 from __future__ import annotations
@@ -132,37 +133,3 @@ def read_meter(run_dir: Path) -> dict[str, Any] | None:
         if isinstance(data, dict) and isinstance(data.get("started_at"), int | float):
             return data
     return None
-
-
-def _count(n: int) -> str:
-    if n >= 1_000_000:
-        return f"{n / 1_000_000:.1f}M"
-    if n >= 1_000:
-        return f"{n / 1_000:.1f}k"
-    return str(n)
-
-
-def _elapsed(seconds: float) -> str:
-    s = int(max(0.0, seconds))
-    if s < 60:
-        return f"{s}s"
-    if s < 3600:
-        return f"{s // 60}m{s % 60:02d}s"
-    return f"{s // 3600}h{s % 3600 // 60:02d}m"
-
-
-def format_meter(call_num: int, data: dict[str, Any], now: float | None = None) -> str:
-    """One line: call number, context size, tokens and cost so far, elapsed time."""
-    parts = [f"call {call_num}"]
-    context = data.get("context_tokens")
-    if isinstance(context, int) and context > 0:
-        parts.append(f"context {_count(context)}")
-    tokens = data.get("tokens")
-    if isinstance(tokens, int) and tokens > 0:
-        parts.append(f"{_count(tokens)} tokens")
-    cost = data.get("cost_usd")
-    if isinstance(cost, int | float) and not isinstance(cost, bool):
-        parts.append(f"{'~' if data.get('cost_estimated') else ''}${cost:.2f}")
-    current = time.time() if now is None else now
-    parts.append(_elapsed(current - float(data["started_at"])))
-    return f"[meter: {' | '.join(parts)}]"

@@ -333,8 +333,18 @@ def test_new_chat_runs_in_cwd_and_streams(
         ("user", "hello"),
         ("assistant", "echo: hello"),
     ]
+    from rio.meter import Meter
+
+    Meter(started_at=1.0, input_tokens=400, output_tokens=50, context_tokens=400).write(
+        root / run_id
+    )
+    meter_msg = next_data()
+    assert meter_msg["meter"]["tokens"] == 450
+    assert meter_msg["meter"]["context_tokens"] == 400
     runner.release.set()
-    assert next_data() == {"items": [], "running": False, "ours": False}
+    done = next_data()
+    assert done["items"] == [] and not done["running"] and not done["ours"]
+    assert done["meter"]["tokens"] == 450
     conn.close()
 
 

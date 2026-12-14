@@ -35,7 +35,7 @@ from rio.inbox import (
 )
 from rio.mcp_client import McpClient, McpServerConfig
 from rio.mcp_skills import SKILLS_EXTENSION, SkillCatalog
-from rio.meter import format_meter, read_meter
+from rio.meter import read_meter
 from rio.net import NetManager
 from rio.version import current_version
 from rio.vfs import RioVfs
@@ -271,14 +271,24 @@ class Server:
             kept.append(replace(event, body=processed.body))
         return kept
 
-    def _finish_tool_call(self, tool_call_id: str, text: str, error: bool) -> dict[str, Any]:
+    def _finish_tool_call(
+        self,
+        tool_call_id: str,
+        text: str,
+        error: bool,
+        *,
+        meter: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        raw_output: dict[str, Any] = {"text": text, "isError": error}
+        if meter is not None:
+            raw_output["meter"] = meter
         self._emit(
             {
                 "sessionUpdate": "tool_call_update",
                 "toolCallId": tool_call_id,
                 "status": "failed" if error else "completed",
                 "content": [{"type": "content", "content": {"type": "text", "text": text}}],
-                "rawOutput": {"text": text, "isError": error},
+                "rawOutput": raw_output,
             }
         )
         return {"content": [{"type": "text", "text": text}], "isError": error}
@@ -397,11 +407,7 @@ class Server:
                 text = "\n".join([*lines[:-1], notice, lines[-1]])
             else:
                 text = f"{text}\n{notice}" if text else notice
-        meter = read_meter(self.run_dir)
-        if meter is not None:
-            line = format_meter(call_num, meter)
-            text = f"{text}\n{line}" if text else line
-        return self._finish_tool_call(tool_call_id, text, error)
+        return self._finish_tool_call(tool_call_id, text, error, meter=read_meter(self.run_dir))
 
     def close(self) -> None:
         """Shut down extensions, kill jobs, and close MCP clients and inbox."""
