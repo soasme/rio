@@ -441,3 +441,98 @@ def test_runtime_docker_context_includes_all_wheel_force_includes(tmp_path: Path
             f"Missing wheel force-include in eval context: {src_rel}"
         )
     assert (context / "Dockerfile").is_file()
+
+
+def test_analyze_codemode_calls_detects_imports_and_cross_call_reuses() -> None:
+    from evals.metrics import analyze_codemode_calls
+
+    calls = [
+        ("def sh(cmd):\n    return cmd\ndata = [1, 2]\n", "[exit 0, 0.0s]"),
+        (
+            "import json\nprint(json.dumps([1]))\n",
+            'File "<codemode>", line 1\n'
+            "ModuleNotFoundError: No module named 'json'\n"
+            "[exit 1, 0.0s]",
+        ),
+        (
+            "print(sh('ls'))\n",
+            "File \"<codemode>\", line 1\nNameError: name 'sh' is not defined\n[exit 1, 0.0s]",
+        ),
+        (
+            "print(never_defined_typo)\n",
+            'File "<codemode>", line 1\n'
+            "NameError: name 'never_defined_typo' is not defined\n"
+            "[exit 1, 0.0s]",
+        ),
+        (
+            "try:\n    from pathlib import Path\nexcept Exception:\n    pass\n",
+            "[exit 0, 0.0s]",
+        ),
+    ]
+    stats = analyze_codemode_calls(calls)
+    assert stats["calls"] == 5
+    assert stats["import_calls"] == 2
+    assert stats["import_errors"] == 1
+    assert stats["name_errors"] == 2
+    assert stats["cross_call_reuses"] == 1
+    assert stats["import_violations"] == [
+        {"call": 2, "modules": ["json"]},
+        {"call": 5, "modules": ["pathlib"]},
+    ]
+    assert stats["reuse_violations"] == [{"call": 3, "names": ["sh"]}]
+
+
+def test_run_metrics_counts_codemode_errors_and_scratch_files(tmp_path: Path) -> None:
+    run_dir = tmp_path / "run1"
+    out_dir = run_dir / "out"
+    scratch = run_dir / "scratch"
+    out_dir.mkdir(parents=True)
+    scratch.mkdir(parents=True)
+    (out_dir / "0001.txt").write_text("x = 1\n")
+    (out_dir / "0002.txt").write_text("ModuleNotFoundError: No module named 'json'\n")
+    (out_dir / "0003.txt").write_text("NameError: name 'x' is not defined\n")
+    (scratch / "parse.py").write_text("import json\n")
+    (run_dir / "calls.jsonl").write_text(
+        "\n".join(
+            [
+                json.dumps({"kind": "python", "n": 1, "code": "x = 1\n"}),
+                json.dumps({"kind": "python", "n": 2, "code": "import json\n"}),
+                json.dumps({"kind": "python", "n": 3, "code": "print(x)\n"}),
+            ]
+        )
+        + "\n"
+    )
+    metrics = run_metrics(tmp_path)
+    assert metrics["executions"] == 3
+    assert metrics["import_errors"] == 1
+    assert metrics["name_errors"] == 1
+    assert metrics["import_calls"] == 1
+    assert metrics["cross_call_reuses"] == 1
+    assert metrics["scratch_files"] == 1
+
+
+def test_codemode_eval_scenarios_start_failing_and_summarize(tmp_path: Path) -> None:
+    from evals.codemode_eval import SCENARIOS, TrialReport, format_table, summarize
+
+    for name, scenario in SCENARIOS.items():
+        ws = tmp_path / name / "ws"
+        aux = tmp_path / name / "aux"
+        ws.mkdir(parents=True)
+        aux.mkdir(parents=True)
+        tasks, _ = scenario.setup(ws, aux)
+        assert tasks
+        passed, _ = scenario.grade(ws)
+        assert not passed, f"scenario {name} should fail before agent runs"
+
+    summary = summarize(
+        [
+            TrialReport("json-re-transform", 1, True, "ok", 10.0, 4, 1, 1, 0, 0, 1, [], []),
+            TrialReport("multi-step-refactor", 1, False, "err", 12.0, 6, 0, 0, 2, 1, 0, [], []),
+        ]
+    )
+    assert summary["calls"] == 10
+    assert summary["import_calls"] == 1
+    assert summary["cross_call_reuses"] == 1
+    assert summary["scratch_files"] == 1
+    table = format_table(summary)
+    assert "json-re-transform" in table and "TOTAL" in table

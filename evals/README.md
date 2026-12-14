@@ -22,6 +22,22 @@ uv run python -m evals.run --agent claude --model sonnet \
 
 Use `--case 010-log-diagnosis` to select a scenario. `--agent` picks the agent CLI
 (default `claude`); `--model` is passed to it.
+
+## Codemode discipline eval
+
+To measure how often an agent tries to import stdlib modules (`import json`, etc.) or reuse
+variables/functions across `python` blocks without running the full Docker suite:
+
+```sh
+uv run python -m evals.codemode_eval --agent claude --model sonnet --trials 3 \
+  --output .eval-results/codemode.json
+```
+
+This runs five targeted scenarios (nested JSON + regex, multi-step refactor, quoted CSV + dates,
+two-turn resume, and MCP + stdlib) with an `after_python` recorder extension and reports
+`import_calls`, `import_errors`, `cross_call_reuses` (AST-verified against prior calls'
+definitions), `name_errors`, and `scratch_files`. Pass `--compare BASELINE.json` to compare
+two revisions.
 Output directories must be new. Each run checkpoints every scheduled trial, including
 setup failures. A stopped batch remains `complete: false, valid: false`.
 
