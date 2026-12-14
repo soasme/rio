@@ -37,6 +37,7 @@ from rio.extensions.types import (
     ExtensionError,
     FinalOutputEvent,
     FlagDefinition,
+    RunDefaults,
     RunUiFinish,
     RunUiStart,
 )
@@ -298,6 +299,17 @@ def build_parser(
         "-a", "--agent", choices=list(AGENTS), default="claude", help="Default agent CLI."
     )
     ext_run.add_argument("-m", "--model", help="Default model name.")
+    ext_run.add_argument(
+        "-t",
+        "--thinking",
+        choices=thinking_choices,
+        help="Default reasoning effort level, passed to the agent CLI.",
+    )
+    ext_run.add_argument(
+        "--verify",
+        metavar="CMD",
+        help="Default shell command that must pass before a run finishes.",
+    )
     _add_mcp_config_arg(ext_run)
     _add_extension_arg(ext_run)
     _add_extension_flags(ext_run, extra_flags, output_format=output_format)
@@ -943,10 +955,23 @@ def _ext_toggle(args: argparse.Namespace) -> None:
 
 
 def _ext_run(args: argparse.Namespace) -> None:
+    try:
+        validate_agent_thinking(args.agent, args.thinking)
+    except ValueError as exc:
+        _die(exc)
     cwd = _resolve_cwd(args.cwd)
     runtime: ExtensionRuntime = args._ext_runtime
     ext_paths: list[Path] = getattr(args, "_ext_paths", [])
     flag_values = _extract_extension_flags(args, runtime)
+    run_defaults = RunDefaults(
+        agent=args.agent,
+        model=args.model,
+        thinking=args.thinking,
+        verify=args.verify,
+        mcp_configs=tuple(args.mcp_configs),
+        extensions=tuple(args.extensions),
+        extension_flags=dict(flag_values),
+    )
     ensure_private_dir(runs_dir())
     home = ensure_private_dir(runs_dir() / uuid.uuid4().hex)
 
@@ -955,6 +980,8 @@ def _ext_run(args: argparse.Namespace) -> None:
         task: str,
         agent: str = args.agent,
         model: str | None = args.model,
+        thinking: str | None = args.thinking,
+        verify: str | None = args.verify,
         cwd: Path = cwd,
         snapshot: bool = False,
         append_system: str = "",
@@ -964,6 +991,8 @@ def _ext_run(args: argparse.Namespace) -> None:
             task=task,
             agent=agent,
             model=model,
+            thinking=thinking,
+            verify=verify,
             cwd=cwd,
             output_format=output_format,
             snapshot=snapshot,
@@ -984,6 +1013,7 @@ def _ext_run(args: argparse.Namespace) -> None:
         mode="command",
         runtime=runtime,
         agent_runner=_run_sub_agent,
+        run_defaults=run_defaults,
     )
     try:
         code = runtime.run_command(args.command, list(args.cmd_args), ctx)

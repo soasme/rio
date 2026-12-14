@@ -962,6 +962,19 @@ class EventBus:
                 handler(payload)
 
 
+@dataclass(frozen=True)
+class RunDefaults:
+    """Agent run options inherited from the invoking CLI command (e.g. ``rio ext run``)."""
+
+    agent: str = "claude"
+    model: str | None = None
+    thinking: str | None = None
+    verify: str | None = None
+    mcp_configs: tuple[Path, ...] = ()
+    extensions: tuple[Path, ...] = ()
+    extension_flags: dict[str, bool | str] = field(default_factory=dict)
+
+
 AgentRunner = Callable[..., AgentRunResult]
 
 
@@ -980,12 +993,14 @@ class ExtensionContext:
         agent_runner: AgentRunner | None = None,
         snapshots_root: Path | None = None,
         flag_overrides: Mapping[str, bool | str] | None = None,
+        run_defaults: RunDefaults | None = None,
     ) -> None:
         self.cwd = cwd.resolve()
         self.run_dir = run_dir.resolve()
         self.run_id = run_id
         self.mode = mode
         self._runtime = runtime
+        self.run_defaults: RunDefaults = run_defaults if run_defaults is not None else RunDefaults()
         self._inbox = inbox
         self._agent_runner = agent_runner
         self._snapshots_root = snapshots_root

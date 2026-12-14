@@ -413,14 +413,29 @@ def test_sessions_scoped_to_server_cwd(server: WebServer) -> None:
     assert _req(server, "POST", "/api/send", {"text": "hi", "run_id": "other1"})[0] == 404
 
 
-def test_web_command_uses_ctx_cwd(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_web_command_uses_ctx_cwd_and_defaults(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     target = tmp_path / "target"
     target.mkdir()
-    seen: list[tuple[int, Path | None]] = []
+    mcp_cfg = tmp_path / "mcp.json"
+    defaults = rio.RunDefaults(
+        agent="codex",
+        model="gpt-5.4",
+        thinking="high",
+        verify="pytest -q",
+        mcp_configs=(mcp_cfg,),
+    )
+    seen: list[tuple[int, Path | None, rio.RunDefaults | None]] = []
 
     class _FakeServer:
-        def __init__(self, port: int, cwd: Path | None = None) -> None:
-            seen.append((port, cwd))
+        def __init__(
+            self,
+            port: int,
+            cwd: Path | None = None,
+            defaults: rio.RunDefaults | None = None,
+        ) -> None:
+            seen.append((port, cwd, defaults))
             self.cwd = (cwd or Path.cwd()).resolve()
             self.url = f"http://127.0.0.1:{port}/?t=tok"
             self.stopping = threading.Event()
@@ -438,9 +453,129 @@ def test_web_command_uses_ctx_cwd(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
         run_id="r1",
         mode="command",
         runtime=rio.ExtensionRuntime(),
+        run_defaults=defaults,
     )
     assert rio_web.web(["9001"], ctx) == 0
-    assert seen == [(9001, target)]
+    assert seen == [(9001, target, defaults)]
+
+
+def test_web_forwards_run_defaults_to_new_and_resumed_turns(
+    root: Path, runner: FakeRunner, tmp_path: Path
+) -> None:
+    mcp_cfg = tmp_path / "mcp.json"
+    ext_file = tmp_path / "ext.py"
+    defaults = rio.RunDefaults(
+        agent="codex",
+        model="gpt-5.4",
+        thinking="high",
+        verify="pytest -q",
+        mcp_configs=(mcp_cfg,),
+        extensions=(ext_file,),
+        extension_flags={"strict": True},
+    )
+    srv = WebServer(0, root=lambda: root, cwd=tmp_path, runner=runner, defaults=defaults)
+    thread = threading.Thread(target=srv.serve_forever, daemon=True)
+    thread.start()
+    try:
+        # /api/sessions exposes default agent/model with default agent first
+        code, _, body = _req(srv, "GET", "/api/sessions")
+        listing = json.loads(body)
+        assert code == 200
+        assert listing["default_agent"] == "codex"
+        assert listing["default_model"] == "gpt-5.4"
+        assert listing["agents"][0] == "codex"
+
+        # New chat forwards all run defaults (and uses default agent when omitted)
+        code, _, body = _req(srv, "POST", "/api/send", {"text": "check it"})
+        assert code == 200
+        _until(lambda: len(runner.calls) == 1)
+        _, kw = runner.calls[0]
+        assert kw["agent"] == "codex"
+        assert kw["thinking"] == "high"
+        assert kw["verify"] == "pytest -q"
+        assert kw["mcp_configs"] == (mcp_cfg,)
+        assert kw["extensions"] == (ext_file,)
+        assert kw["extension_flags"] == {"strict": True}
+
+        # Choosing gemini skips unsupported thinking rather than failing
+        code, _, body = _req(srv, "POST", "/api/send", {"text": "hi gemini", "agent": "gemini"})
+        assert code == 200
+        _until(lambda: len(runner.calls) == 2)
+        _, gkw = runner.calls[1]
+        assert gkw["agent"] == "gemini"
+        assert "thinking" not in gkw
+        assert gkw["mcp_configs"] == (mcp_cfg,)
+
+        # Resuming an existing claude chat also forwards mcp_configs, extensions, verify, thinking
+        code, _, body = _req(srv, "POST", "/api/send", {"text": "follow up", "run_id": "done1"})
+        assert code == 200
+        _until(lambda: len(runner.calls) == 3)
+        _, rkw = runner.calls[2]
+        assert rkw["resume"] == "done1"
+        assert rkw["thinking"] == "high"
+        assert rkw["verify"] == "pytest -q"
+        assert rkw["mcp_configs"] == (mcp_cfg,)
+        assert rkw["extensions"] == (ext_file,)
+        assert rkw["extension_flags"] == {"strict": True}
+    finally:
+        srv.stopping.set()
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_ext_run_cli_populates_run_defaults(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from rio.cli import app
+
+    mcp_cfg = tmp_path / "mcp.json"
+    mcp_cfg.write_text('{"mcpServers": {}}')
+    ext_file = tmp_path / "capture_ext.py"
+    captured: list[rio.RunDefaults] = []
+
+    ext_file.write_text(
+        "from rio.extensions import ExtensionAPI, ExtensionContext\n"
+        "def setup(rio: ExtensionAPI) -> None:\n"
+        "    rio.register_command('probe', lambda _argv, ctx: 0, description='probe')\n"
+    )
+    orig_run_command = rio.ExtensionRuntime.run_command
+
+    def _spy(
+        self: rio.ExtensionRuntime, name: str, argv: list[str], ctx: rio.ExtensionContext
+    ) -> int:
+        captured.append(ctx.run_defaults)
+        return orig_run_command(self, name, argv, ctx)
+
+    monkeypatch.setattr(rio.ExtensionRuntime, "run_command", _spy)
+    app(
+        [
+            "ext",
+            "run",
+            "probe",
+            "--cwd",
+            str(tmp_path),
+            "-a",
+            "codex",
+            "-m",
+            "gpt-5.4",
+            "-t",
+            "high",
+            "--verify",
+            "pytest -q",
+            "--mcp-config",
+            str(mcp_cfg),
+            "-e",
+            str(ext_file),
+        ]
+    )
+    assert len(captured) == 1
+    d = captured[0]
+    assert d.agent == "codex"
+    assert d.model == "gpt-5.4"
+    assert d.thinking == "high"
+    assert d.verify == "pytest -q"
+    assert d.mcp_configs == (mcp_cfg,)
+    assert d.extensions == (ext_file,)
 
 
 def test_changes_show_what_the_turn_changed(
