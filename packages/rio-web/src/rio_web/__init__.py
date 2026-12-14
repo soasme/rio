@@ -35,7 +35,7 @@ from urllib.parse import urlsplit
 import rio
 from rio.agents import AGENT_SPECS
 from rio.api import RunResult, runs_dir
-from rio.extensions import ExtensionAPI, ExtensionContext
+from rio.extensions import ExtensionAPI, ExtensionContext, RunDefaults
 from rio.inbox import list_active_runs
 from rio.meter import read_meter
 from rio.sessions import SESSION_EVENTS_FILE, SESSION_META_FILE, SessionRecord, list_sessions
@@ -171,11 +171,13 @@ class WebServer(http.server.ThreadingHTTPServer):
         root: Callable[[], Path] = runs_dir,
         cwd: Path | None = None,
         runner: Runner | None = None,
+        defaults: RunDefaults | None = None,
     ) -> None:
         self.token = secrets.token_urlsafe(24)
         self.root = root
         self.cwd = (cwd or Path.cwd()).resolve()
         self.runner = runner if runner is not None else rio.run
+        self.defaults = defaults if defaults is not None else RunDefaults()
         self.stopping = threading.Event()
         self._lock = threading.Lock()
         self._turns: dict[str, threading.Event] = {}  # run_id -> cancel, while a turn runs
@@ -231,6 +233,22 @@ class WebServer(http.server.ThreadingHTTPServer):
         ).start()
         return {"run_id": run_id, "route": "start"}
 
+    def _session_agent(self, run_id: str) -> str | None:
+        try:
+            data = json.loads((self.root() / run_id / SESSION_META_FILE).read_text())
+        except (OSError, ValueError):
+            return None
+        agent = data.get("agent") if isinstance(data, dict) else None
+        return agent if isinstance(agent, str) else None
+
+    def _thinking_for(self, agent: str | None) -> str | None:
+        thinking = self.defaults.thinking
+        if not thinking:
+            return None
+        if agent is not None and agent in AGENT_SPECS:
+            return thinking if thinking in AGENT_SPECS[agent].thinking_levels else None
+        return thinking
+
     def _turn(
         self,
         run_id: str,
@@ -241,6 +259,19 @@ class WebServer(http.server.ThreadingHTTPServer):
         cancel: threading.Event,
     ) -> None:
         root = self.root()
+        extra: dict[str, Any] = {}
+        if self.defaults.mcp_configs:
+            extra["mcp_configs"] = self.defaults.mcp_configs
+        if self.defaults.extensions:
+            extra["extensions"] = self.defaults.extensions
+        if self.defaults.extension_flags:
+            extra["extension_flags"] = self.defaults.extension_flags
+        if self.defaults.verify:
+            extra["verify"] = self.defaults.verify
+        target_agent = agent if new else self._session_agent(run_id)
+        thinking = self._thinking_for(target_agent)
+        if thinking is not None:
+            extra["thinking"] = thinking
         try:
             if new:
                 self.runner(
@@ -253,6 +284,7 @@ class WebServer(http.server.ThreadingHTTPServer):
                     run_id=run_id,
                     runs_root=root,
                     cancel=cancel,
+                    **extra,
                 )
             else:
                 self.runner(
@@ -262,6 +294,7 @@ class WebServer(http.server.ThreadingHTTPServer):
                     snapshot=True,
                     runs_root=root,
                     cancel=cancel,
+                    **extra,
                 )
         except Exception as exc:  # show every failure in the chat
             log_turn(root / run_id, "error", f"rio-web: {exc}")
@@ -348,6 +381,9 @@ def make_handler(server: WebServer) -> type[http.server.BaseHTTPRequestHandler]:
                 self._send(200, page, "text/html; charset=utf-8", {"Content-Security-Policy": csp})
             elif parts == ["api", "sessions"]:
                 claimed = server.claimed()
+                default_agent = (
+                    server.defaults.agent if server.defaults.agent in AGENT_SPECS else "claude"
+                )
                 self._json(
                     200,
                     {
@@ -356,7 +392,9 @@ def make_handler(server: WebServer) -> type[http.server.BaseHTTPRequestHandler]:
                             for r in rows(server.root(), time.time(), claimed, cwd=server.cwd)
                         ],
                         "cwd": str(server.cwd),
-                        "agents": ["claude", *sorted(set(AGENT_SPECS) - {"claude"})],
+                        "agents": [default_agent, *sorted(set(AGENT_SPECS) - {default_agent})],
+                        "default_agent": default_agent,
+                        "default_model": server.defaults.model,
                     },
                 )
             elif len(parts) == 4 and parts[:2] == ["api", "s"] and parts[3] == "stream":
@@ -445,7 +483,7 @@ def make_handler(server: WebServer) -> type[http.server.BaseHTTPRequestHandler]:
             try:
                 if path == "/api/send":
                     text = body.get("text")
-                    agent = body.get("agent") or "claude"
+                    agent = body.get("agent") or server.defaults.agent
                     model = body.get("model") or None
                     if not isinstance(text, str) or not text.strip():
                         raise ValueError("Write a message first")
@@ -466,14 +504,17 @@ def make_handler(server: WebServer) -> type[http.server.BaseHTTPRequestHandler]:
 
 
 def web(argv: list[str], ctx: ExtensionContext) -> int:
-    """``rio ext run [--cwd DIR] web [PORT]``."""
+    """``rio ext run [RUN_OPTS] web [PORT]``."""
     port = DEFAULT_PORT
     if len(argv) == 1 and argv[0].isdigit():
         port = int(argv[0])
     elif argv:
-        print("usage: rio ext run [--cwd DIR] web [PORT]")
+        print(
+            "usage: rio ext run [--cwd DIR] [--mcp-config PATH] [-a AGENT] [-m MODEL] "
+            "[-t LEVEL] [--verify CMD] web [PORT]"
+        )
         return 2
-    server = WebServer(port, cwd=ctx.cwd)
+    server = WebServer(port, cwd=ctx.cwd, defaults=ctx.run_defaults)
     print(f"Rio: {server.url}", flush=True)
     print(f"New chats run in {server.cwd}. Ctrl-C to stop.", flush=True)
     try:

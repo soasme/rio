@@ -213,6 +213,7 @@ export function App() {
   const scroller = useRef<HTMLDivElement>(null);
   const box = useRef<HTMLTextAreaElement>(null);
   const stick = useRef(true);
+  const modelInit = useRef(false);
 
   const turns = useMemo(() => fold(items, running), [items, running]);
   const composer = mode(run !== null, running);
@@ -223,7 +224,11 @@ export function App() {
       setSessions(d.sessions);
       setCwd(d.cwd);
       setAgents(d.agents);
-      setAgent((a) => a || d.agents[0] || "");
+      setAgent((a) => a || d.default_agent || d.agents[0] || "");
+      if (!modelInit.current) {
+        modelInit.current = true;
+        if (d.default_model) setModel(d.default_model);
+      }
     } catch (e) {
       setNote((e as Error).message);
     }

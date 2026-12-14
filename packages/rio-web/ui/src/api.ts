@@ -28,6 +28,8 @@ export interface Sessions {
   sessions: Session[];
   cwd: string;
   agents: string[];
+  default_agent?: string;
+  default_model?: string | null;
 }
 
 export interface Changes {

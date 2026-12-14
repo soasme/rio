@@ -11,9 +11,11 @@ uv tool install rio --with rio-web
 Enable it with `rio ext enable rio_web`, then, in the project to work on:
 
 ```bash
-rio ext run web            # or: rio ext run --cwd /path/to/repo web 9000
+rio ext run web            # or: rio ext run --cwd /path/to/repo --mcp-config mcp.json -a codex -m gpt-5.4 -t high web 9000
 # Rio: http://127.0.0.1:8765/?t=...
 ```
+
+`rio ext run` options (`--cwd`, `--mcp-config`, `-e`/`--extension`, `-a`/`--agent`, `-m`/`--model`, `-t`/`--thinking`, `--verify`, and extension flags) are forwarded to turns started from the page, and `-a`/`-m` prefill the composer defaults.
 
 ## The page
 

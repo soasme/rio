@@ -112,7 +112,7 @@ a path is saved as an absolute path, anything else as an installed module name.
 
 ```text
 rio ext list [--format compact|json] [-e PATH]...
-rio ext run COMMAND [-e PATH]... [--cwd PATH] [-a AGENT] [-m MODEL] [ARGS...]
+rio ext run COMMAND [-e PATH]... [--cwd PATH] [-a AGENT] [-m MODEL] [-t LEVEL] [--verify CMD] [--mcp-config PATH]... [ARGS...]
 rio ext enable NAME       # installed module (rio_web), file, or package dir
 rio ext disable NAME
 ```
