@@ -148,6 +148,24 @@ def test_fuzzy_vfs_error_suggestions_and_scratch_store(tmp_path: Path) -> None:
         )
         assert r.ok, r.text
         assert r.output.strip() == "scratch-ok"
+
+        # A full Python 3 script written to /mnt/scratch/ runs via /cmd using $RIO_SCRATCH.
+        s_write = session.exec(
+            'open("/mnt/scratch/job.py", "w").write('
+            "\"import json\\nprint(json.dumps({'from': 'scratch'}))\\n\")",
+            timeout_s=10,
+        )
+        assert s_write.ok, s_write.text
+        s_run = session.exec(
+            'f = open("/cmd/clone", "r+")\n'
+            "f.write('exec python3 \"$RIO_SCRATCH/job.py\"')\n"
+            "n = f.read().strip()\n"
+            'open(f"/cmd/{n}/wait").read()\n'
+            'print(open(f"/cmd/{n}/data").read().strip())\n',
+            timeout_s=10,
+        )
+        assert s_run.ok, s_run.text
+        assert s_run.output.strip() == '{"from": "scratch"}'
         assert list(tmp_path.iterdir()) == []
 
 

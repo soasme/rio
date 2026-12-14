@@ -819,6 +819,7 @@ class Session:
             notify=lambda sender, body, data: inbox.push(
                 source="system", kind="notify", sender=sender, body=body, data=data
             ),
+            scratch_dir=self.run_dir / "scratch",
         )
         self.net_manager = NetManager(policy=net_policy)
         self.skills = SkillCatalog(self.cwd, roots=skills_dirs)

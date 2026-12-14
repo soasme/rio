@@ -161,9 +161,11 @@ class CmdManager:
         extensions: ExtensionRuntime | None = None,
         ext_ctx: ExtensionContext | None = None,
         notify: Notify | None = None,
+        scratch_dir: Path | None = None,
     ) -> None:
         self.cwd = cwd.resolve()
         self.out_dir = out_dir.resolve()
+        self.scratch_dir: Path | None = scratch_dir.resolve() if scratch_dir is not None else None
         self.env_policy = env_policy if env_policy is not None else load_env_policy()
         self.extensions = extensions
         self.ext_ctx = ext_ctx
@@ -279,6 +281,8 @@ class CmdManager:
             else os.environ
         )
         filtered_env = filter_env(raw_env, self.env_policy)
+        if self.scratch_dir is not None and (backend is None or backend.env is None):
+            filtered_env["RIO_SCRATCH"] = str(self.scratch_dir)
         rel_cwd = "" if info.wdir == self.cwd else info.wdir.relative_to(self.cwd).as_posix()
         out_file: Any = None
         err_file: Any = None

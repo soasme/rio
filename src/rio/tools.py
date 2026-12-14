@@ -41,7 +41,13 @@ MAX_TIMEOUT_S = 86_400
 MAX_OUTPUT_BYTES = 40_000
 
 IMPORT_HINT = (
-    "Small Python provides core Python 3 language features and builtins only (no stdlib imports)."
+    "Small Python provides core Python 3 language features and builtins only (no stdlib imports). "
+    "Use python to orchestrate files, /cmd, and /mnt services; for stdlib or full Python 3, "
+    'write a script to /mnt/scratch/<name>.py and run `python3 "$RIO_SCRATCH/<name>.py"` via /cmd.'
+)
+NAME_ERROR_HINT = (
+    "Each python call starts a fresh interpreter; variables and functions from earlier calls "
+    "do not persist. Redefine helpers inline, or store reusable scripts and state in /mnt/scratch/."
 )
 
 # Closure-wrapped `open()` bootstrap: leaves zero custom globals in the runtime.
@@ -326,12 +332,17 @@ def list_dir(path: str, cwd: Path, scratch: Path) -> str:
 PYTHON = {
     "name": "python",
     "description": (
-        "Run Python 3 code in Small Python: core language and builtins, no imports. "
+        "Orchestrate files, /cmd commands, and /mnt MCP services with Small Python "
+        "(core Python 3 and builtins only, no imports). Each call starts a fresh "
+        "interpreter: variables and functions do not persist across calls. For full "
+        "Python 3 or stdlib (json, re, os, etc.), write a script to /mnt/scratch/<name>.py "
+        'and run `python3 "$RIO_SCRATCH/<name>.py"` via /cmd. '
         "Everything is a file, as in Plan 9: open() reaches the workspace, a per-call /tmp, "
         "and /dev (cons(3)), /env (env(3)), /cmd (Inferno cmd(3)), /net (ip(3)), and /mnt "
-        "(MCP tools, skills, inbox). Reading a directory lists it. A write is one message; "
-        "reading the same open file returns the reply. Execution stops after timeout_s "
-        "seconds (default 120); long output shows its head and tail and the full-output path."
+        "(MCP tools, skills, inbox, persistent scratch/). Reading a directory lists it. "
+        "A write is one message; reading the same open file returns the reply. "
+        "Execution stops after timeout_s seconds (default 120); long output shows its "
+        "head and tail and the full-output path."
     ),
     "inputSchema": {
         "type": "object",
@@ -462,7 +473,15 @@ def exec_code(
 
         client = mcp_client if mcp_client is not None else _McpClient({})
         owned_cmd = cmd_manager is None
-        cmds = cmd_manager if cmd_manager is not None else _CmdManager(cwd, out.parent)
+        cmds = (
+            cmd_manager
+            if cmd_manager is not None
+            else _CmdManager(
+                cwd,
+                out.parent,
+                scratch_dir=inbox.run_dir / "scratch" if inbox is not None else None,
+            )
+        )
         owned_net = True
         nets = _NetManager()
         vfs = _RioVfs(
@@ -641,6 +660,8 @@ def _handle_engine_error(exc: small_python.Error, write: Any) -> int:
     write(f"{location}{exc}\n")
     if exc.type in ("ImportError", "ModuleNotFoundError"):
         write(f"{IMPORT_HINT}\n")
+    elif exc.type == "NameError":
+        write(f"{NAME_ERROR_HINT}\n")
     return 1
 
 
