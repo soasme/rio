@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Any
 
 from rio.mcp import Server
-from rio.meter import METER_FILE, Meter, format_meter, read_meter
+from rio.meter import METER_FILE, Meter, read_meter
 
 
 def assistant(msg_id: str, inp: int, cached: int, out: int) -> dict[str, Any]:
@@ -72,20 +72,6 @@ def test_agy_steps_count_once_and_track_context() -> None:
     assert data["tokens"] == 1200 + 50 + 1600 + 30
 
 
-def test_format_omits_unknown_fields() -> None:
-    assert format_meter(1, {"started_at": 100.0}, now=105.0) == "[meter: call 1 | 5s]"
-    data = {
-        "started_at": 0.0,
-        "context_tokens": 41_200,
-        "tokens": 1_250_000,
-        "cost_usd": 0.4213,
-        "cost_estimated": True,
-    }
-    assert format_meter(3, data, now=133.0) == (
-        "[meter: call 3 | context 41.2k | 1.2M tokens | ~$0.42 | 2m13s]"
-    )
-
-
 def test_write_and_read_round_trip(tmp_path: Path) -> None:
     Meter(started_at=7.0).write(tmp_path)
     assert read_meter(tmp_path) == {
@@ -119,20 +105,28 @@ def call(server: Server) -> str:
     return response["result"]["content"][0]["text"]
 
 
-def test_python_result_ends_with_meter_inside_a_run(tmp_path: Path) -> None:
-    Meter().write(tmp_path)
-    server = Server(tmp_path, tmp_path / "out")
+def test_python_result_omits_meter_and_attaches_metadata(tmp_path: Path) -> None:
+    Meter(started_at=10.0, input_tokens=500, output_tokens=50, context_tokens=500).write(tmp_path)
+    events: list[dict[str, Any]] = []
+    server = Server(tmp_path, tmp_path / "out", on_event=events.append)
     try:
-        lines = call(server).splitlines()
+        text = call(server)
     finally:
         server.close()
-    assert lines[-2].startswith("[exit 0")
-    assert lines[-1].startswith("[meter: call 1 | ")
+    assert "[meter:" not in text
+    assert text.splitlines()[-1].startswith("[exit 0")
+    updates = [ev for ev in events if ev.get("sessionUpdate") == "tool_call_update"]
+    assert len(updates) == 1
+    assert updates[0]["rawOutput"]["meter"]["tokens"] == 550
+    assert updates[0]["rawOutput"]["meter"]["context_tokens"] == 500
 
 
-def test_standalone_mcp_has_no_meter(tmp_path: Path) -> None:
-    server = Server(tmp_path, tmp_path / "out")
+def test_standalone_mcp_has_no_meter_metadata(tmp_path: Path) -> None:
+    events: list[dict[str, Any]] = []
+    server = Server(tmp_path, tmp_path / "out", on_event=events.append)
     try:
         assert "[meter:" not in call(server)
     finally:
         server.close()
+    updates = [ev for ev in events if ev.get("sessionUpdate") == "tool_call_update"]
+    assert "meter" not in updates[0]["rawOutput"]

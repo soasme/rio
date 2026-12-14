@@ -1,7 +1,7 @@
 /** The rio-web page: sessions on the side, the chat, and the composer. */
 
 import { type KeyboardEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { api, type Changes, type Session, type Sessions } from "./api";
+import { api, type Changes, type Meter, type Session, type Sessions } from "./api";
 import { type FileDiff, parseDiff } from "./diff";
 import { Markdown } from "./markdown";
 import { describe, type Item, fold, type Step, type TurnView, workLine } from "./thread";
@@ -169,6 +169,27 @@ function FileBlock({ f, open }: { f: FileDiff; open: boolean }) {
   );
 }
 
+function compactCount(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
+  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}k`;
+  return String(n);
+}
+
+function formatMeterParts(meter: Meter | null | undefined): string[] {
+  if (!meter) return [];
+  const parts: string[] = [];
+  if (typeof meter.context_tokens === "number" && meter.context_tokens > 0) {
+    parts.push(`ctx ${compactCount(meter.context_tokens)}`);
+  }
+  if (typeof meter.tokens === "number" && meter.tokens > 0) {
+    parts.push(`${compactCount(meter.tokens)} tok`);
+  }
+  if (typeof meter.cost_usd === "number") {
+    parts.push(`${meter.cost_estimated ? "~" : ""}$${meter.cost_usd.toFixed(2)}`);
+  }
+  return parts;
+}
+
 export function App() {
   const [sessions, setSessions] = useState<Session[]>([]);
   const [cwd, setCwd] = useState("");
@@ -177,6 +198,7 @@ export function App() {
   const [items, setItems] = useState<Item[]>([]);
   const [running, setRunning] = useState(false);
   const [ours, setOurs] = useState(false);
+  const [meter, setMeter] = useState<Meter | null>(null);
   const [changes, setChanges] = useState<Changes | null>(null);
   const [diffOpen, setDiffOpen] = useState(false);
   const [sideOpen, setSideOpen] = useState(false);
@@ -237,6 +259,7 @@ export function App() {
     setItems([]);
     setRunning(false);
     setOurs(false);
+    setMeter(null);
     setChanges(null);
     setDiffOpen(false);
     setSideOpen(false);
@@ -259,13 +282,14 @@ export function App() {
     // The browser retries a dropped stream by itself; a refused one stays closed.
     es.onerror = () => setLost(es.readyState === EventSource.CLOSED);
     es.onmessage = (e) => {
-      const d = JSON.parse(e.data) as { items: Item[]; running: boolean; ours: boolean };
+      const d = JSON.parse(e.data) as { items: Item[]; running: boolean; ours: boolean; meter?: Meter | null };
       const first = fresh;
       fresh = false;
       if (first) setItems(d.items);
       else if (d.items.length) setItems((prev) => [...prev, ...d.items]);
       setOurs(d.ours);
       setRunning(d.running);
+      if ("meter" in d) setMeter(d.meter ?? null);
     };
     es.addEventListener("gone", () => {
       es.close();
@@ -434,7 +458,13 @@ export function App() {
             <Icon d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
           </button>
           <div id="title">{run ? (session?.title ?? run.slice(0, 8)) : "New chat"}</div>
-          <div id="meta">{session ? [session.agent, session.model].filter(Boolean).join(" · ") : ""}</div>
+          <div id="meta">
+            {session
+              ? [session.agent, session.model, ...formatMeterParts(meter ?? session.meter)]
+                  .filter(Boolean)
+                  .join(" · ")
+              : ""}
+          </div>
           {files.length > 0 && (
             <button
               id="chg"

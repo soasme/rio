@@ -37,6 +37,7 @@ from rio.agents import AGENT_SPECS
 from rio.api import RunResult, runs_dir
 from rio.extensions import ExtensionAPI, ExtensionContext
 from rio.inbox import list_active_runs
+from rio.meter import read_meter
 from rio.sessions import SESSION_EVENTS_FILE, SESSION_META_FILE, SessionRecord, list_sessions
 from rio.snapshots import SnapshotError, SnapshotStore
 from rio_web.chat import TURNS_FILE, conversation, log_turn, title
@@ -88,6 +89,7 @@ class Row:
             "returncode": r.returncode,
             "state": self.state,
             "attention": self.state in ("quiet", "failed"),
+            "meter": read_meter(r.run_dir),
         }
 
 
@@ -386,6 +388,7 @@ def make_handler(server: WebServer) -> type[http.server.BaseHTTPRequestHandler]:
             self.end_headers()
             events = turns = 0
             last_running: bool | None = None
+            last_meter: dict[str, Any] | None = None
             beat = time.monotonic()
             while not server.stopping.is_set():
                 if not run_dir.is_dir():  # run.json alone blinks out as a run closes
@@ -394,12 +397,19 @@ def make_handler(server: WebServer) -> type[http.server.BaseHTTPRequestHandler]:
                 new, events, turns = conversation(run_dir, events, turns)
                 ours = run_id in server.claimed()
                 running = ours or server.is_active(run_id)
+                meter = read_meter(run_dir)
                 try:
-                    if new or running != last_running:
-                        payload = {"items": new, "running": running, "ours": ours}
+                    if new or running != last_running or meter != last_meter:
+                        payload = {
+                            "items": new,
+                            "running": running,
+                            "ours": ours,
+                            "meter": meter,
+                        }
                         self.wfile.write(f"data: {json.dumps(payload)}\n\n".encode())
                         self.wfile.flush()
                         last_running = running
+                        last_meter = meter
                         beat = time.monotonic()
                     elif time.monotonic() - beat > 15:
                         self.wfile.write(b": keepalive\n\n")

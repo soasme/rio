@@ -63,22 +63,21 @@ theorem one_file_per_call (calls : Nat) : (outputFiles calls).length = calls := 
 theorem files_are_distinct (calls : Nat) : (outputFiles calls).Nodup := by
   simpa [outputFiles] using List.nodup_range' (s := 1) (n := calls)
 
-/-- A `python` result ends with one meter line inside a run (`meter.json` present)
-    and is unchanged outside one; the call's own lines keep their order. -/
-def withMeter (result : List String) : Option String → List String
-  | none => result
-  | some line => result ++ [line]
+/-- Run meter lives in out-of-band metadata (`meter.json` / `rawOutput`), never
+    appended to the `python` tool result text shown to the model. -/
+structure ToolUpdate where
+  text : List String
+  meter : Option String
+  deriving DecidableEq
 
-theorem standalone_result_is_unchanged (result : List String) :
-    withMeter result none = result := rfl
+def finishToolCall (result : List String) (meter : Option String) : ToolUpdate :=
+  { text := result, meter := meter }
 
-theorem meter_is_the_last_line (result : List String) (line : String) :
-    (withMeter result (some line)).getLast? = some line := by
-  simp [withMeter]
+theorem meter_never_alters_tool_result (result : List String) (meter : Option String) :
+    (finishToolCall result meter).text = result := rfl
 
-theorem meter_keeps_the_result (result : List String) (line : String) :
-    (withMeter result (some line)).take result.length = result := by
-  simp [withMeter]
+theorem meter_attaches_as_metadata (result : List String) (m : String) :
+    (finishToolCall result (some m)).meter = some m := rfl
 
 /-- The watchdog stops a CLI only when it is on, no call runs, and the idle limit passed. -/
 def shouldStop (busy : Bool) (idle limit : Nat) : Bool :=
