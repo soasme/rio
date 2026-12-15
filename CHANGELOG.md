@@ -1,3 +1,10 @@
+# 0.20.1
+
+* feat(evals): add codemode discipline metrics and live evaluation suite ([#268](https://github.com/soasme/rio/pull/268))
+* feat(rio-web): forward rio ext run defaults (--mcp-config, -e, -a, -m, -t, --verify) ([#267](https://github.com/soasme/rio/pull/267))
+* refactor(meter): move run meter out of model output into event and rio-web metadata ([#266](https://github.com/soasme/rio/pull/266))
+* fix(codemode): clarify stateless runtime, hints, and RIO_SCRATCH bridge ([#265](https://github.com/soasme/rio/pull/265))
+
 # 0.20.0
 
 * refactor(rio-waste-check): rename rio-review to rio-waste-check ([#264](https://github.com/soasme/rio/pull/264))
