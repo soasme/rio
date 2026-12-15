@@ -1,0 +1,111 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 364" width="960" height="364" role="img" aria-label="Rio architecture: your agent CLI connects over MCP to Rio's single Small Python tool, which accesses the workspace and Plan 9 OAFS v1 through open().">
+  <title>Rio architecture overview</title>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M1 1.5L8.5 5L1 8.5Z" fill="#38b2c4"/>
+    </marker>
+  </defs>
+
+  <!-- Column 1: Agent CLIs & Surfaces -->
+  <rect x="12" y="14" width="244" height="336" rx="12" fill="#161b22" stroke="#30363d" stroke-width="1.5"/>
+  <text x="30" y="42" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="700" letter-spacing="1" fill="#38b2c4">01 · AGENT CLIS</text>
+  <text x="30" y="62" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" fill="#a8a29e">Existing logins · no API keys</text>
+
+  <!-- Agent chips -->
+  <rect x="28" y="80" width="212" height="34" rx="7" fill="#0d1117" stroke="#30363d" stroke-width="1"/>
+  <text x="42" y="102" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="600" fill="#f5f5f4">Claude Code</text>
+  <text x="226" y="101" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11.5" fill="#8b949e">-a claude</text>
+
+  <rect x="28" y="122" width="212" height="34" rx="7" fill="#0d1117" stroke="#30363d" stroke-width="1"/>
+  <text x="42" y="144" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="600" fill="#f5f5f4">Codex CLI</text>
+  <text x="226" y="143" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11.5" fill="#8b949e">-a codex</text>
+
+  <rect x="28" y="164" width="212" height="34" rx="7" fill="#0d1117" stroke="#30363d" stroke-width="1"/>
+  <text x="42" y="186" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="600" fill="#f5f5f4">Gemini CLI</text>
+  <text x="226" y="185" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11.5" fill="#8b949e">-a gemini</text>
+
+  <rect x="28" y="206" width="212" height="34" rx="7" fill="#0d1117" stroke="#30363d" stroke-width="1"/>
+  <text x="42" y="228" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="600" fill="#f5f5f4">Antigravity</text>
+  <text x="226" y="227" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11.5" fill="#8b949e">-a agy</text>
+
+  <!-- Surfaces sub-band -->
+  <line x1="28" y1="256" x2="240" y2="256" stroke="#30363d" stroke-width="1"/>
+  <text x="30" y="274" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.5" font-weight="600" letter-spacing="0.8" fill="#8b949e">SURFACES</text>
+
+  <rect x="28" y="284" width="102" height="24" rx="5" fill="#0d1117" stroke="#30363d" stroke-width="1"/>
+  <text x="79" y="300" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11.5" fill="#d6d3d1">rio run</text>
+
+  <rect x="138" y="284" width="102" height="24" rx="5" fill="#0d1117" stroke="#30363d" stroke-width="1"/>
+  <text x="189" y="300" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11.5" fill="#d6d3d1">rio-web</text>
+
+  <rect x="28" y="314" width="102" height="24" rx="5" fill="#0d1117" stroke="#30363d" stroke-width="1"/>
+  <text x="79" y="330" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11.5" fill="#d6d3d1">rio acp</text>
+
+  <rect x="138" y="314" width="102" height="24" rx="5" fill="#0d1117" stroke="#30363d" stroke-width="1"/>
+  <text x="189" y="330" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11.5" fill="#d6d3d1">rio mcp</text>
+
+  <!-- Connector 1 -->
+  <line x1="262" y1="182" x2="318" y2="182" stroke="#38b2c4" stroke-width="2" marker-end="url(#arrow)"/>
+  <text x="291" y="170" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="700" fill="#38b2c4">MCP</text>
+  <text x="291" y="199" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" fill="#a8a29e">python</text>
+
+  <!-- Column 2: Rio Harness (accented) -->
+  <rect x="326" y="14" width="276" height="336" rx="12" fill="#0d2228" fill-opacity="0.75" stroke="#38b2c4" stroke-width="2"/>
+  <text x="346" y="42" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="700" letter-spacing="1" fill="#38b2c4">02 · RIO HARNESS</text>
+  <text x="346" y="62" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" fill="#d6d3d1">Minimal model-facing surface</text>
+
+  <!-- Spec block 1 -->
+  <rect x="344" y="80" width="240" height="58" rx="8" fill="#0d1117" stroke="#1e4e5a" stroke-width="1.2"/>
+  <text x="358" y="103" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="700" fill="#f5f5f4">~200-word runtime prompt</text>
+  <text x="358" y="123" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" fill="#a8a29e">Describes OAFS; no workflow scripts</text>
+
+  <!-- Spec block 2 -->
+  <rect x="344" y="148" width="240" height="62" rx="8" fill="#0d1117" stroke="#1e4e5a" stroke-width="1.2"/>
+  <text x="358" y="171" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="700" fill="#f5f5f4">Small Python (<tspan font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12.5" fill="#38b2c4">std=False</tspan>)</text>
+  <text x="358" y="192" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" fill="#a8a29e">Fresh worker per call · builtins only</text>
+
+  <!-- Spec block 3 -->
+  <rect x="344" y="220" width="240" height="62" rx="8" fill="#0d1117" stroke="#1e4e5a" stroke-width="1.2"/>
+  <text x="358" y="243" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="700" fill="#f5f5f4">One boundary: <tspan font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12.5" fill="#38b2c4">open()</tspan></text>
+  <text x="358" y="264" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" fill="#a8a29e">Policy, hooks, and timeouts run here</text>
+
+  <!-- Footer band -->
+  <rect x="344" y="294" width="240" height="44" rx="7" fill="#102f38" stroke="#1e4e5a" stroke-width="1"/>
+  <text x="464" y="312" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="600" fill="#67d3e3">hooks · watchdog · --verify</text>
+  <text x="464" y="329" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" fill="#d6d3d1">inbox steering · git-ref snapshots</text>
+
+  <!-- Connector 2 -->
+  <line x1="608" y1="182" x2="664" y2="182" stroke="#38b2c4" stroke-width="2" marker-end="url(#arrow)"/>
+  <text x="637" y="170" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="700" fill="#38b2c4">open()</text>
+  <text x="637" y="199" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" fill="#a8a29e">Plan 9</text>
+
+  <!-- Column 3: Plan 9 OAFS v1 -->
+  <rect x="672" y="14" width="276" height="336" rx="12" fill="#161b22" stroke="#30363d" stroke-width="1.5"/>
+  <text x="690" y="42" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="700" letter-spacing="1" fill="#38b2c4">03 · OAFS v1 (/)</text>
+  <text x="690" y="62" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" fill="#a8a29e">Everything is a file</text>
+
+  <!-- OAFS rows -->
+  <rect x="688" y="80" width="244" height="36" rx="7" fill="#0d1117" stroke="#30363d" stroke-width="1"/>
+  <text x="702" y="103" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12.5" font-weight="700" fill="#38b2c4">./</text>
+  <text x="756" y="103" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" fill="#e7e5e4">Workspace files &amp; dirs</text>
+
+  <rect x="688" y="124" width="244" height="36" rx="7" fill="#0d1117" stroke="#30363d" stroke-width="1"/>
+  <text x="702" y="147" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12.5" font-weight="700" fill="#38b2c4">/cmd</text>
+  <text x="756" y="147" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" fill="#e7e5e4">Inferno cmd(3) + rio-sandbox</text>
+
+  <rect x="688" y="168" width="244" height="36" rx="7" fill="#0d1117" stroke="#30363d" stroke-width="1"/>
+  <text x="702" y="191" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12.5" font-weight="700" fill="#38b2c4">/net</text>
+  <text x="756" y="191" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" fill="#e7e5e4">ip(3) / ndb(8) policy-gated</text>
+
+  <rect x="688" y="212" width="244" height="36" rx="7" fill="#0d1117" stroke="#30363d" stroke-width="1"/>
+  <text x="702" y="235" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12.5" font-weight="700" fill="#38b2c4">/mnt</text>
+  <text x="756" y="235" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" fill="#e7e5e4">mcp/ · skills/ · inbox · scratch/</text>
+
+  <rect x="688" y="256" width="244" height="36" rx="7" fill="#0d1117" stroke="#30363d" stroke-width="1"/>
+  <text x="702" y="279" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12.5" font-weight="700" fill="#38b2c4">/dev</text>
+  <text x="756" y="279" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" fill="#e7e5e4">cons(3) · /env (filtered) · /tmp</text>
+
+  <!-- Plugin mounts footer -->
+  <rect x="688" y="302" width="244" height="36" rx="7" fill="#0d1117" stroke="#30363d" stroke-width="1"/>
+  <text x="810" y="324" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" fill="#a8a29e">plugins: /mnt/agents · /mnt/memory</text>
+</svg>
