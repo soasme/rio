@@ -1,0 +1,21 @@
+{
+  "name": "Rio",
+  "short_name": "Rio",
+  "description": "Run coding agent CLIs headless with Small Python codemode over MCP, MCP extensions, and ACP v1.",
+  "start_url": "./",
+  "display": "browser",
+  "background_color": "#ffffff",
+  "theme_color": "#0e7490",
+  "icons": [
+    {
+      "src": "./assets/logo.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    },
+    {
+      "src": "./assets/apple-touch-icon.png",
+      "sizes": "180x180",
+      "type": "image/png"
+    }
+  ]
+}
