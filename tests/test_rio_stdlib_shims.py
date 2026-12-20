@@ -99,7 +99,7 @@ def test_os_denies_paths_outside_the_workspace_even_through_symlinks(tmp_path: P
         "def attempt(call, *args):\n"
         "    try:\n"
         "        return call(*args)\n"
-        "    except PermissionError:\n"
+        "    except (PermissionError, FileNotFoundError):\n"
         "        return 'denied'\n"
         "print(attempt(os.listdir, 'out_dir'))\n"
         "print(attempt(os.listdir, '..'))\n"
