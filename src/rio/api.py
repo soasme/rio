@@ -56,7 +56,7 @@ from rio.inbox import (
     run_is_active,
     send_steering,
 )
-from rio.mcp_client import McpClient, McpServerConfig, load_servers
+from rio.mcp_client import McpClient, McpServerConfig, load_servers, project_mcp_configs
 from rio.mcp_skills import SkillCatalog
 from rio.meter import Meter
 from rio.net import NetManager, NetPolicy
@@ -418,7 +418,7 @@ def run(
 
     flag_values: dict[str, bool | str] = dict(extension_flags or {})
     resolved_mcp_configs = [Path(p).expanduser().resolve() for p in mcp_configs]
-    configured_servers = load_servers(extra_configs=resolved_mcp_configs)
+    configured_servers = load_servers(extra_configs=resolved_mcp_configs, cwd=resolved_cwd)
     ext_servers = runtime.mcp_servers() if runtime is not None else {}
     all_mcp_names = sorted(configured_servers.keys() | ext_servers.keys())
     direct_tools = [t["name"] for t in runtime.direct_mcp_tools()] if runtime is not None else []
@@ -798,8 +798,9 @@ class Session:
         merged_servers: dict[str, McpServerConfig] = {}
         if rt is not None:
             merged_servers.update(rt.mcp_servers())
-        if mcp_configs:
-            merged_servers.update(load_servers(extra_configs=mcp_configs))
+        project_configs = project_mcp_configs(self.cwd, mcp_configs)
+        if project_configs:
+            merged_servers.update(load_servers(extra_configs=project_configs))
         if mcp_servers is not None:
             merged_servers.update(mcp_servers)
 

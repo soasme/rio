@@ -7,10 +7,10 @@ Supports:
 - ``io.modelcontextprotocol/skills`` (``skills/list``, ``skills/get``, digest-verified reads,
   and gated ``resources/directory/read``)
 
-Configured servers come strictly from the user's own ``~/.config/rio/mcp.json`` (never
-automatically from a repository). Per-session servers from ACP travel over a
-private token-authenticated Unix domain socket with literal values (no env
-expansion) and cannot collide with configured server names.
+Configured servers come from the user's own ``~/.config/rio/mcp.json`` and
+``<cwd>/.mcp.json``. Per-session servers from ACP travel over a private
+token-authenticated Unix domain socket with literal values (no env expansion) and
+cannot collide with configured server names.
 """
 
 from __future__ import annotations
@@ -254,19 +254,29 @@ def _read_config_file(path: Path, *, literal: bool) -> dict[str, McpServerConfig
     return _parse_servers_dict(raw, literal=literal, source=str(path))
 
 
+def project_mcp_configs(cwd: Path, explicit: Sequence[Path | str] = ()) -> list[Path | str]:
+    """Return ``explicit`` configs, or ``<cwd>/.mcp.json`` when none are given and it exists."""
+    if explicit:
+        return list(explicit)
+    project = cwd / ".mcp.json"
+    return [project] if project.is_file() else []
+
+
 def load_servers(
     home: Path | None = None,
     *,
     session_servers: dict[str, McpServerConfig] | None = None,
     extra_configs: Sequence[Path | str] = (),
+    cwd: Path | None = None,
 ) -> dict[str, McpServerConfig]:
-    """Load MCP servers from ``~/.config/rio/mcp.json``, explicit ``extra_configs``,
-    and optional ACP session servers.
+    """Load MCP servers from ``~/.config/rio/mcp.json``, project configs, and optional
+    ACP session servers.
 
-    Never auto-loads ``<cwd>/.mcp.json`` from an untrusted repository; repository
-    files are loaded only when explicitly passed via ``extra_configs`` (``--mcp-config``).
-    Collisions across sources are rejected fail-closed.
+    With ``cwd``, ``<cwd>/.mcp.json`` is loaded unless ``extra_configs`` (``--mcp-config``)
+    names the configs to use instead. Collisions across sources are rejected fail-closed.
     """
+    if cwd is not None:
+        extra_configs = project_mcp_configs(cwd, extra_configs)
     rio_home = home or config_dir()
     servers: dict[str, McpServerConfig] = {}
     seen_paths: set[Path] = set()

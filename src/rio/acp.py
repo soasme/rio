@@ -882,7 +882,7 @@ class Server:
             raise RpcError(-32602, "cwd must be an existing absolute directory.")
         cwd = cwd.resolve()
         client_servers = parse_mcp_servers(params.get("mcpServers"))
-        configured = load_servers(self.rio_home, extra_configs=self.mcp_configs)
+        configured = load_servers(self.rio_home, extra_configs=self.mcp_configs, cwd=cwd)
         overlap = sorted(configured.keys() & client_servers.keys())
         if overlap:
             raise RpcError(-32602, f"MCP server name collision with configured servers: {overlap}.")

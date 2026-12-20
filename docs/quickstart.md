@@ -51,7 +51,7 @@ When given a single existing `.md` file path, Rio reads its contents as the task
 
 ## Connect an external MCP server
 
-To expose external tools or skills inside Small Python codemode, add `~/.config/rio/mcp.json` (repository `.mcp.json` files are never auto-loaded):
+To expose external tools or skills inside Small Python codemode, add `~/.config/rio/mcp.json` (`<cwd>/.mcp.json` is also loaded):
 
 ```json
 {

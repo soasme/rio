@@ -125,7 +125,7 @@ ACP reserves un-prefixed method names, so Rio's extension method starts with `_`
 
 Clients may pass `mcpServers` in `session/new` using either **stdio** (`name`, `command`, `args`, `env`) or **Streamable HTTP** (`type: "http"`, `name`, `url`, `headers`), where `env` and `headers` are arrays of `{"name": "...", "value": "..."}` pairs.
 
-- Duplicate names or collisions with `~/.config/rio/mcp.json` are rejected with `-32602` (`<cwd>/.mcp.json` is never loaded).
+- Duplicate names or collisions with `~/.config/rio/mcp.json` are rejected with `-32602` (a session's `<cwd>/.mcp.json` is loaded unless `--mcp-config` is given).
 - Duplicate `env` or `headers` keys, invalid RFC 7230 HTTP header names, `\r`/`\n`/NUL control bytes, and URLs with userinfo, fragments, or port `0` are rejected with `-32602`.
 - Values stay literal (never expanded from host environment variables).
 - Session server definitions stay in memory and are delivered to `rio mcp` over a private `0600` Unix domain socket authenticated by `RIO_MCP_SOCKET_TOKEN` (which `/cmd/` strips by default); the socket is removed when `rio acp` closes.
