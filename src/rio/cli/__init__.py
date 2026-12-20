@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 import time
 import uuid
@@ -354,12 +355,12 @@ def build_parser(
         description="Deliver human or peer-agent steering to an active Rio run's inbox.",
     )
     steer_parser.add_argument(
-        "message", nargs="*", metavar="MESSAGE", help="Steering or notification text."
+        "message",
+        nargs="*",
+        metavar="[SESSION_ID] MESSAGE",
+        help="Optional session ID or 8+ hex ID prefix, then the steering or notification text.",
     )
     steer_parser.add_argument("--list", action="store_true", help="List active Rio runs.")
-    steer_parser.add_argument(
-        "--run", dest="run_id", help="Target run ID (defaults to active cwd)."
-    )
     steer_parser.add_argument("--cwd", type=Path, help="Match active run by working directory.")
     steer_parser.add_argument(
         "--from", dest="sender", default="human", help="Sender label (default: human)."
@@ -1083,6 +1084,16 @@ def _snapshot_restore(args: argparse.Namespace) -> None:
     )
 
 
+def _steer_session(word: str, root: Path) -> str | None:
+    """Return the session ID that ``word`` names, or None when ``word`` is message text."""
+    if not (root / word).is_dir() and not re.fullmatch(r"[0-9a-f]{8,}", word):
+        return None
+    try:
+        return resolve_session(word, root=root).name
+    except FileNotFoundError:
+        return None
+
+
 def _steer(args: argparse.Namespace) -> None:
     fmt: OutputFormat = args.format
     root = runs_dir()
@@ -1097,10 +1108,13 @@ def _steer(args: argparse.Namespace) -> None:
         for item in active:
             print(f"{item.run_id}\tpid={item.pid}\t{item.cwd}\t{item.started_at}")
         return
-    body = " ".join(args.message).strip()
+    words: list[str] = list(args.message)
+    target_id = _steer_session(words[0], root) if words else None
+    if target_id:
+        words = words[1:]
+    body = " ".join(words).strip()
     if not body:
         args.parser.error("a steering message is required (or pass --list)")
-    target_id: str | None = args.run_id
     if not target_id:
         cwd = _resolve_cwd(args.cwd, output_format=fmt)
         found = resolve_run_by_cwd(root, cwd)

@@ -6,7 +6,7 @@ rio mcp [--cwd PATH] [--out PATH] [--mcp-socket PATH] [--mcp-config PATH]... [-e
 rio acp [-a AGENT] [-m MODEL] [-t LEVEL] [--mcp-config PATH]... [-e EXT]...
 rio ext {list,run} ...
 rio snapshot {create,list,restore} ...
-rio steer [--list | --run RUN_ID | --cwd PATH] [--format compact|json] MESSAGE...
+rio steer [--list | --cwd PATH] [--format compact|json] [SESSION_ID] MESSAGE...
 rio session [SESSION_ID] [--list] [--limit N] [--format compact|json]
 rio version [--format compact|json]
 ```
@@ -148,11 +148,11 @@ on its next `python` tool result, or by reading `/mnt/inbox`.
 
 ```text
 rio steer --list [--format compact|json]
-rio steer [--run RUN_ID | --cwd PATH] [--from SENDER] [--source human|agent|system] \
-          [--kind steer|notify] [--priority normal|high|interrupt] [--format compact|json] MESSAGE...
+rio steer [--cwd PATH] [--from SENDER] [--source human|agent|system] \
+          [--kind steer|notify] [--priority normal|high|interrupt] [--format compact|json] [SESSION_ID] MESSAGE...
 ```
 
-When `--run` is omitted, Rio matches the active run whose working directory equals `--cwd`
+When `SESSION_ID` is omitted, Rio matches the active run whose working directory equals `--cwd`
 (defaulting to the current directory). A message for a run that is not running (for
 example an ACP session between turns) is queued in its Maildir and delivered on its next
 turn; `rio steer` says so instead of `Steered`.
@@ -160,7 +160,7 @@ turn; `rio steer` says so instead of `Steered`.
 | Option | Description |
 | --- | --- |
 | `--list` | List active Rio runs (`run_id`, `pid`, `cwd`, `started_at`). |
-| `--run RUN_ID` | Target a specific run ID under `~/.local/state/rio/runs/`. |
+| `SESSION_ID` | First argument: a session ID from `rio session --list`, or an ID prefix of 8 or more hex digits. Any other first word starts the message. |
 | `--cwd PATH` | Match the most recent active run in `PATH` (default: current directory). |
 | `--from SENDER` | Sender label (default: `human`). |
 | `--source human\|agent\|system` | Event source (default: `human`). |

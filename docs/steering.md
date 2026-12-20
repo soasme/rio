@@ -6,7 +6,7 @@ Rio routes human steering, ACP editor steering, and live external MCP server not
 
 | Source | How events arrive |
 | --- | --- |
-| Human CLI | `rio steer "Focus on parser tests"` (targets the active run for `cwd`, or `--run <id>`) |
+| Human CLI | `rio steer "Focus on parser tests"` (targets the active run for `cwd`) or `rio steer <session id> "Focus on parser tests"` |
 | ACP editor | `_rio/steer` JSON-RPC request or notification over `rio acp` |
 | External MCP server | Live stdio or Streamable HTTP SSE notifications (`notifications/message`, `notifications/resources/updated`, `notifications/tools/list_changed`, `notifications/progress`, `notifications/rio/steer`) |
 | Extensions | `ctx.steer(body, sender=..., priority=...)` inside any extension handler |

@@ -226,7 +226,7 @@ def test_cli_subcommands_support_json_and_compact_formats(
         active = json.loads(capsys.readouterr().out)
         assert [r["run_id"] for r in active["runs"]] == ["run-1"]
 
-        app(["steer", "--run", "run-1", "--format=json", "focus", "on", "tests"])
+        app(["steer", "--format=json", "run-1", "focus", "on", "tests"])
         steered = json.loads(capsys.readouterr().out)
         assert steered == {"run_id": "run-1", "live": True, "status": "steered"}
     finally:

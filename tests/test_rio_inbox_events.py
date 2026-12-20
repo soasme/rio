@@ -171,6 +171,36 @@ def test_mcp_client_http_sse_notification_dispatched(tmp_path: Path) -> None:
         httpd.shutdown()
 
 
+def test_steer_cli_takes_a_session_id_or_prefix_before_the_message(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    home = tmp_path / "home"
+    runs_root = home / ".rio" / "runs"
+    work = tmp_path / "project"
+    work.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    session_id = "ab12cd34" + "0" * 24
+
+    inbox = EventInbox(runs_root / session_id, work, register=True)
+    try:
+        app(["steer", session_id, "use", "the", "cache"])
+        assert f"Steered {session_id}" in capsys.readouterr().out
+        app(["steer", session_id[:8], "and", "retry"])
+        assert f"Steered {session_id}" in capsys.readouterr().out
+        # A first word that is no session, even a hex one such as "add", is message text.
+        app(["steer", "--cwd", str(work), "add", "tests"])
+        assert f"Steered {session_id}" in capsys.readouterr().out
+        assert [e.body for e in inbox.drain_undelivered()] == [
+            "use the cache",
+            "and retry",
+            "add tests",
+        ]
+        with pytest.raises(SystemExit):
+            app(["steer", session_id])
+    finally:
+        inbox.close()
+
+
 def test_human_steer_cli_piggybacks_once_and_inbox_reads_new(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
