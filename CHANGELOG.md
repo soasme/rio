@@ -1,3 +1,10 @@
+# 0.21.0
+
+* feat(codemode): provide small json, os, os.path, and sys modules ([#272](https://github.com/soasme/rio/pull/272))
+* feat(steer): take the session ID as the first argument of rio steer ([#271](https://github.com/soasme/rio/pull/271))
+* feat(mcp): load <cwd>/.mcp.json by default; --mcp-config replaces it ([#270](https://github.com/soasme/rio/pull/270))
+* docs(readme): add light/dark header and architecture visuals, comparison table, and security/verification sections ([#269](https://github.com/soasme/rio/pull/269))
+
 # 0.20.1
 
 * feat(evals): add codemode discipline metrics and live evaluation suite ([#268](https://github.com/soasme/rio/pull/268))
