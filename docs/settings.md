@@ -1,6 +1,6 @@
 # Configuration
 
-Rio configures external MCP servers and subprocess environment policies strictly from user-owned files under `~/.config/rio/` (or explicit ACP client requests). Repository files such as `<cwd>/.mcp.json` are never auto-loaded, so opening an untrusted checkout cannot execute commands or inject MCP servers.
+Rio configures subprocess environment policies strictly from user-owned files under `~/.config/rio/`. External MCP servers come from `~/.config/rio/mcp.json`, `<cwd>/.mcp.json` (or the `--mcp-config` files instead of it), and ACP client requests. An MCP server config can run commands, so open an untrusted checkout only in a container or VM.
 
 ## MCP Servers (`~/.config/rio/mcp.json`)
 

@@ -95,7 +95,7 @@ def test_run_server_forwards_mcp_config_flags(tmp_path: Path) -> None:
     assert pairs == [str(cfg1), str(cfg2)]
 
 
-def test_session_with_explicit_mcp_config_calls_server_via_oafs(tmp_path: Path) -> None:
+def test_session_with_mcp_config_calls_server_via_oafs(tmp_path: Path) -> None:
     srv_py = tmp_path / "srv.py"
     srv_py.write_text(ECHO_MCP_SERVER, encoding="utf-8")
     cfg = _write_mcp_config(
@@ -103,11 +103,11 @@ def test_session_with_explicit_mcp_config_calls_server_via_oafs(tmp_path: Path) 
         {"echo": {"command": sys.executable, "args": [str(srv_py)]}},
     )
 
-    # Without mcp_configs, repo .mcp.json is NOT auto-loaded.
+    # Without mcp_configs, <cwd>/.mcp.json is auto-loaded.
     with rio.Session(cwd=tmp_path) as s_default:
         res = s_default.exec('print(open("/mnt/mcp/").read())\n', timeout_s=10)
         assert res.ok
-        assert "echo/" not in res.output
+        assert "echo/" in res.output
 
     # With explicit mcp_configs, the server is mounted under /mnt/mcp/echo/.
     with rio.Session(cwd=tmp_path, mcp_configs=[cfg]) as s_explicit:

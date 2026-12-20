@@ -149,7 +149,7 @@ def _add_mcp_config_arg(parser: argparse.ArgumentParser) -> None:
         action="append",
         type=Path,
         default=[],
-        help="Load an explicit MCP server config JSON file (repeatable).",
+        help="Load this MCP server config JSON file instead of <cwd>/.mcp.json (repeatable).",
     )
 
 
@@ -779,7 +779,9 @@ def _mcp(args: argparse.Namespace) -> None:
     sock_path: Path | None = args.mcp_socket
     try:
         session_servers = fetch_session_servers(sock_path, token) if sock_path is not None else None
-        servers = load_servers(session_servers=session_servers, extra_configs=args.mcp_configs)
+        servers = load_servers(
+            session_servers=session_servers, extra_configs=args.mcp_configs, cwd=cwd
+        )
         runtime, _paths = _load_runtime(args.extensions)
         raw_flags = os.environ.get("RIO_EXT_FLAGS")
         if raw_flags:

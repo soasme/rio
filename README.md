@@ -176,7 +176,7 @@ Enable any installed plugin permanently with `rio ext enable <module>` or per ru
 
 ## Security
 
-- **Repository files are untrusted.** Rio never auto-loads repo `.mcp.json`, repo hooks, or repo extensions. Explicit project MCP configs require `--mcp-config PATH`.
+- **Repository files are untrusted.** Rio loads `<cwd>/.mcp.json` (replaced by `--mcp-config PATH` when given), but never auto-loads repo hooks or repo extensions. An MCP server config can run commands, so use a container or VM for untrusted checkouts.
 - **Single secret filter.** `/env` and `/cmd` share one `env_policy` filter that strips secret-like variables by default.
 - **Policy-gated networking.** `/net` blocks cloud metadata and link-local ranges, binds `announce` to loopback, and enforces `net_policy` allow/deny lists.
 - **Optional OS sandboxing.** [`rio-sandbox`](packages/rio-sandbox/README.md) runs `/cmd` fail-closed inside Seatbelt or bubblewrap, restricts writes and secret paths (`~/.ssh`, `~/.aws`, keychains, Rio config), filters outbound hosts through a host-side proxy, and injects HTTPS secrets without exposing their values to the sandbox.

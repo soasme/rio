@@ -63,9 +63,9 @@ file replaces any admin system settings for that run.
 
 ## External MCP servers and extensions
 
-External MCP servers are configured strictly in user-owned `~/.config/rio/mcp.json` using
-the standard `mcpServers` object (`${VAR}` expands from the host environment; repository
-`<cwd>/.mcp.json` files are never auto-loaded). HTTP servers may include an `oauth` object
+External MCP servers are configured in user-owned `~/.config/rio/mcp.json` and in
+`<cwd>/.mcp.json` (or the `--mcp-config` files instead of it) using the standard
+`mcpServers` object (`${VAR}` expands from the host environment in `~/.config/rio/mcp.json`). HTTP servers may include an `oauth` object
 (`clientId` plus `clientSecret` or `privateKeyFile`) for the MCP OAuth Client
 Credentials extension. Over `rio acp`, clients may also supply per-session stdio
 or Streamable HTTP servers in `session/new` (`mcpServers`); their environment values
@@ -107,7 +107,7 @@ the same run dir. A new `rio mcp` numbers output files after the highest one alr
 
 Small Python runs each call in its own worker process with `std=False` and mounts
 only `cwd`, a fresh per-call `/tmp`, and `/` (no shell/bash tool). Untrusted
-repository files (`<cwd>/.mcp.json`, `<cwd>/.rio/extensions/`, `<cwd>/.git/config`)
+repository files (`<cwd>/.rio/extensions/`, `<cwd>/.git/config`)
 are never auto-loaded or executed by Rio's loader or snapshot store; `/cmd/`
 subprocesses drop `*KEY*`, `*SECRET*`, and `*TOKEN*` environment variables by default
 (configurable only via `~/.config/rio/config.json`); and extension `before_*` guards fail

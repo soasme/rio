@@ -31,7 +31,7 @@ arguments are joined.
 | `--cwd PATH` | Project directory; defaults to the current directory. |
 | `--snapshot` | Capture a git-safe out-of-repo workspace snapshot before running (also enabled via `"snapshots": true` in `~/.config/rio/config.json`). |
 | `--format compact\|json` | Output format; defaults to `compact`. With `json`, Rio enables the agent CLI's streaming JSON/NDJSON flag, forwards every JSON event line on stdout (wrapping stray plain text as `{"type":"rio.stdout","text":...}`), and appends a final `{"type":"rio.run",...}` summary line (or `{"type":"rio.error",...}` on launch error) instead of printing `Run: DIR` on stderr. |
-| `--mcp-config PATH` | Load an explicit MCP server config JSON file (repeatable; e.g. `--mcp-config .mcp.json`). Fails closed on missing files or name collisions with `~/.config/rio/mcp.json`. |
+| `--mcp-config PATH` | Load this MCP server config JSON file instead of `<cwd>/.mcp.json`, which is loaded by default (repeatable). Fails closed on missing files or name collisions with `~/.config/rio/mcp.json`. |
 | `-e`, `--extension PATH` | Load a Rio extension file or package directory (repeatable; custom extension flags registered via `rio.register_flag()` are accepted directly on `rio run`). |
 
 In default human mode (`--format compact` when stderr is a terminal and `TERM` is
