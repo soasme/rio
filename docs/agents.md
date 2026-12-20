@@ -16,7 +16,7 @@ Rio does not bundle an LLM HTTP client or manage model credentials. Instead, it 
 Rio sends a minimal Plan 9-style [OAFS v1](oafs.md) system prompt telling the model how the runtime behaves without prescribing harness-specific rules or workflows:
 
 - Use the `python` tool from the `rio` MCP server.
-- Write code using only core Python 3 language features and builtins (no standard library imports).
+- Write code using only core Python 3 language features and builtins (plus small `json`, `os`, `os.path`, and `sys` modules).
 - The `python` tool description carries the rules: everything is a file as in Plan 9, reading a directory lists it, a write is one message whose reply is read back.
 - When external MCP servers are configured, their names are noted under `/mnt/mcp/`.
 - Reply without calling a tool to end the task.

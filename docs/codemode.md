@@ -6,9 +6,9 @@ Instead of giving the model a raw shell (`bash`), Rio exposes one MCP tool: **`p
 
 Each `python` call runs in a fresh, isolated Small Python worker process configured with `std=False` and **zero custom globals**. Use `python` to orchestrate files, `/cmd` commands, and `/mnt` MCP services:
 
-- **Core Python 3 + builtins only**: no `os`, `sys`, `subprocess`, `socket`, `json`, or other standard library imports, and no custom host functions in `globals()`.
+- **Core Python 3 + builtins + four small modules**: `json` (`dumps`, `loads`, `dump`, `load`, `JSONDecodeError`), `os` (`getcwd`, `listdir`, `walk`, `sep`), `os.path` (`join`, `split`, `dirname`, `basename`, `splitext`, `exists`, `isfile`, `isdir`, `getsize`), and `sys` (`argv`, `exit`, `stdout`, `stderr`). They read files through `open()` and have no process, environment, or network access. Paths outside `cwd` and `/tmp` follow `open()`: `listdir` and `getsize` raise `PermissionError`, and `exists`, `isfile`, `isdir` return `False`. `os.path.islink` is also available, and `walk` skips unreadable directories and does not follow symlinks. Other standard library imports fail, and there are no custom host functions in `globals()`.
 - **Stateless across calls**: every `python` call starts a fresh interpreter — variables and functions defined in one call do not exist in the next. Persist data or reusable scripts in `/mnt/scratch/`.
-- **Full Python 3 via `/mnt/scratch/` + `/cmd`**: when a task needs stdlib (`json`, `re`, `os`, etc.) or third-party libraries, write a script to `/mnt/scratch/<name>.py` and run `python3 "$RIO_SCRATCH/<name>.py"` through `/cmd`.
+- **Full Python 3 via `/mnt/scratch/` + `/cmd`**: when a task needs other stdlib (`re`, `csv`, `datetime`, etc.) or third-party libraries, write a script to `/mnt/scratch/<name>.py` and run `python3 "$RIO_SCRATCH/<name>.py"` through `/cmd`.
 - **One capability boundary (`open()`)**: `open()` accesses files in `cwd`, a fresh per-call `/tmp` scratch directory, and Rio's virtual `/` namespace for progressive disclosure and MCP RPC.
 - **Ephemeral scratch space**: `/tmp` is automatically removed when the call finishes, fails, or times out.
 - **Model-chosen timeout**: every call chooses its own `timeout_s` (`1` to `86400`, default `120`). The timeout also bounds blocking reads such as `/cmd/n/wait`, `/mnt/inbox`, and `/net` `listen`/`data`: when it runs out they raise `TimeoutError` and the job keeps running, so read it again in a later call. A `/mnt/mcp/<server>/<tool>` call waits for the external server until the timeout, then rio sends it `notifications/cancelled` (or `tasks/cancel` for a task) and raises `OSError`.
@@ -74,12 +74,12 @@ n = f.read().strip()
 print(open(f"/cmd/{n}/wait").read(), open(f"/cmd/{n}/data").read())
 ```
 
-Attempting a standard library import raises `ModuleNotFoundError` with an actionable hint:
+Attempting any other standard library import raises `ModuleNotFoundError` with an actionable hint:
 
 ```text
 File "<codemode>", line 1
-ModuleNotFoundError: No module named 'os'
-Small Python provides core Python 3 language features and builtins only (no stdlib imports). Use python to orchestrate files, /cmd, and /mnt services; for stdlib or full Python 3, write a script to /mnt/scratch/<name>.py and run `python3 "$RIO_SCRATCH/<name>.py"` via /cmd.
+ModuleNotFoundError: No module named 're'
+Small Python provides core Python 3 and only small `json`, `os`, `os.path`, and `sys` modules. Use python to orchestrate files, /cmd, and /mnt services; for other stdlib or full Python 3, write a script to /mnt/scratch/<name>.py and run `python3 "$RIO_SCRATCH/<name>.py"` via /cmd.
 [exit 1, 0.0s]
 ```
 
@@ -102,3 +102,14 @@ Every call streams its printed output to `~/.local/state/rio/runs/<RUN_ID>/out/N
 - Inside `rio run` and `rio acp`, live context size, token count, and cost are tracked in `~/.local/state/rio/runs/<RUN_ID>/meter.json` and attached as out-of-band metadata (`tool_call_update.rawOutput.meter` and `rio-web`'s live SSE stream) rather than injected into the model's tool output.
 
 The bounds of `timeout_ok` and `window` are checked by Tanny (`src/rio/tools.py`), the mount-before-exec cleanup, deadline-bounded blocking reads, and cancellation lifecycle in `specs/codemode_call.py`, and `/` VFS write gating and lazy connection in `specs/rio_vfs.py`.
+
+### Differences from CPython
+
+The four modules match CPython for the calls they provide, with these exceptions:
+
+- A path outside `cwd` and `/tmp`, or a symlink that leaves them, is denied instead of read (`exists` returns `False` where CPython returns `True`).
+- `/`, `/mnt`, and the other OAFS roots list Rio's virtual tree, not the host.
+- `os.listdir` and `os.walk` return names sorted; CPython's order is arbitrary.
+- `os.path.getsize` fails on directories, and a dangling symlink counts as existing.
+- `sys.stderr` writes to the same output as `sys.stdout`, and `sys.argv` is `['']`.
+- `json.dumps` and `json.loads` take only the keywords listed above; others raise `TypeError`.

@@ -531,6 +531,12 @@ def mountsHostWorkspace (hasWorkspaceBackend : Bool) : Bool := !hasWorkspaceBack
 theorem workspace_backend_disables_host_mount :
     mountsHostWorkspace true = false := rfl
 
+/-- The `os` and `os.path` modules list and test paths through the routing that `open()`
+    uses, so a path is reachable from them exactly when `open()` can reach it. -/
+def shimReaches (openReaches : Bool) : Bool := openReaches
+
+theorem shim_reaches_nothing_open_denies : shimReaches false = false := rfl
+
 /-- Replaceable built-in extensions yield to user extensions; two non-replaceable
     extensions claiming the same backend conflict. -/
 def canRegisterCapability (sameOwner existingReplaceable newReplaceable : Bool) : Bool :=

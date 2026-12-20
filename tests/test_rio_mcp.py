@@ -64,7 +64,7 @@ def test_call_runs_in_cwd_and_keeps_full_output(tmp_path: Path) -> None:
 
 
 def test_stdlib_imports_are_blocked_with_hint(tmp_path: Path) -> None:
-    text = tools.run_code("import json", 5, tmp_path, tmp_path / "o.txt")
+    text = tools.run_code("import re", 5, tmp_path, tmp_path / "o.txt")
     assert "ModuleNotFoundError" in text
     assert tools.IMPORT_HINT in text
     assert "$RIO_SCRATCH" in text

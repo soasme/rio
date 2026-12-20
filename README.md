@@ -126,7 +126,7 @@ Three Plan 9 rules cover the entire runtime:
 └── tmp/   per-call scratch (deleted on exit)
 ```
 
-Inside a `python` call, the model orchestrates files, commands, and MCP services using core Python 3 and builtins only; when full Python 3 or stdlib is needed, it writes a script to `/mnt/scratch/` and runs `python3 "$RIO_SCRATCH/..."` through `/cmd`:
+Inside a `python` call, the model orchestrates files, commands, and MCP services using core Python 3, builtins, and small `json`, `os`, `os.path`, and `sys` modules; when full Python 3 or other stdlib is needed, it writes a script to `/mnt/scratch/` and runs `python3 "$RIO_SCRATCH/..."` through `/cmd`:
 
 ```python
 # Read and edit workspace files with Python builtins
