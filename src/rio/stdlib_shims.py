@@ -17,8 +17,9 @@ _JSON = """
 class JSONDecodeError(ValueError):
     pass
 
-def dumps(obj, *, indent=None, sort_keys=False, ensure_ascii=True, separators=None, default=None):
-    return _dumps(obj, indent, sort_keys, ensure_ascii, separators)
+def dumps(obj, *, indent=None, sort_keys=False, ensure_ascii=True, separators=None,
+          allow_nan=True, default=None):
+    return _dumps(obj, indent, sort_keys, ensure_ascii, separators, allow_nan, default)
 
 def loads(s):
     try:
@@ -62,12 +63,19 @@ def basename(path):
 
 def splitext(path):
     start = path.rfind("/") + 1
+    while start < len(path) and path[start] == ".":
+        start += 1
     dot = path.rfind(".")
-    if dot <= start:
+    if dot < start:
         return path, ""
     return path[:dot], path[dot:]
 
+def islink(path):
+    return _islink(path)
+
 def isdir(path):
+    if path == "":
+        return False
     if path.strip("/") in ("", ".") or path.rstrip("/").endswith("/."):
         return True
     head, tail = split(path.rstrip("/"))
@@ -77,6 +85,8 @@ def isdir(path):
         return False
 
 def exists(path):
+    if path == "":
+        return False
     if isdir(path):
         return True
     head, tail = split(path)
@@ -89,11 +99,14 @@ def isfile(path):
     return exists(path) and not isdir(path)
 
 def getsize(path):
+    if path == "":
+        raise FileNotFoundError(path)
     return len(open(path, "rb").read())
 """
 
 _OS = """
 import os.path as path
+_path = path
 
 sep = "/"
 
@@ -101,16 +114,28 @@ def getcwd():
     return _cwd
 
 def listdir(path="."):
-    return [name.rstrip("/") for name in _entries(path)]
+    if path == "":
+        raise FileNotFoundError(path)
+    try:
+        return [name.rstrip("/") for name in _entries(path)]
+    except FileNotFoundError:
+        if path != "" and _path.isfile(path):
+            raise NotADirectoryError(path)
+        raise
 
 def walk(top):
-    isdir, join = path.isdir, path.join
-    names = listdir(top)
-    dirs = [name for name in names if isdir(join(top, name))]
+    # Like CPython's defaults: unreadable directories are skipped and symlinks are not followed.
+    try:
+        names = listdir(top)
+    except OSError:
+        return
+    dirs = [name for name in names if _path.isdir(_path.join(top, name))]
     yield top, dirs, [name for name in names if name not in dirs]
     for name in dirs:
-        for item in walk(join(top, name)):
-            yield item
+        child = _path.join(top, name)
+        if not _path.islink(child):
+            for item in walk(child):
+                yield item
 """
 
 _SYS = """
@@ -132,7 +157,7 @@ def exit(code=None):
 """
 
 
-def install_stdlib_shims(runtime: small_python.Runtime, write: Any, cwd: str) -> None:
+def install_stdlib_shims(runtime: small_python.Runtime, write: Any, cwd: str, islink: Any) -> None:
     """Register the modules on a runtime whose bootstrap defined ``open`` and ``__rio_entries__``.
 
     ``__rio_entries__(path)`` lists a directory, one ``name`` or ``name/`` per entry.
@@ -143,17 +168,23 @@ def install_stdlib_shims(runtime: small_python.Runtime, write: Any, cwd: str) ->
     runtime.register_module(
         "json",
         {
-            "_dumps": lambda obj, indent, sort_keys, ensure_ascii, separators: json.dumps(
-                obj,
-                indent=indent,
-                sort_keys=sort_keys,
-                ensure_ascii=ensure_ascii,
-                separators=tuple(separators) if separators else None,
+            "_dumps": lambda obj, indent, sort_keys, ensure_ascii, separators, allow_nan, default: (
+                json.dumps(
+                    obj,
+                    indent=indent,
+                    sort_keys=sort_keys,
+                    ensure_ascii=ensure_ascii,
+                    separators=tuple(separators) if separators else None,
+                    allow_nan=allow_nan,
+                    default=default,
+                )
             ),
             "_loads": json.loads,
         },
         _JSON,
     )
     runtime.register_module("os", {"__path__": [], "_entries": entries, "_cwd": cwd}, _OS)
-    runtime.register_module("os.path", {"_entries": entries, "open": rio_open}, _OS_PATH)
+    runtime.register_module(
+        "os.path", {"_entries": entries, "_islink": islink, "open": rio_open}, _OS_PATH
+    )
     runtime.register_module("sys", {"_write": write}, _SYS)

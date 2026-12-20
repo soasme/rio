@@ -125,6 +125,12 @@ def test_workspace_backend_isolates_host_fs_and_routes_text_binary_and_dirs(
             "        raise AssertionError('escape allowed!')\n"
             "    except PermissionError:\n"
             "        pass\n"
+            "import os\n"
+            "assert sorted(os.listdir('.')) == ['hello.txt', 'new.txt', 'sub']\n"
+            "assert not os.path.exists('host_secret.txt')\n"
+            "assert os.path.isdir('sub') and os.path.isfile('sub/data.bin')\n"
+            "assert not os.path.exists('/etc/passwd')\n"
+            "assert [r for r, _, _ in os.walk('.')] == ['.', './sub']\n"
             'print("isolated-ok")\n',
             timeout_s=10,
         )

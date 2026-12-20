@@ -1,8 +1,10 @@
-"""One codemode tool call: `rio.tools.run_code` runs Small Python with builtins only.
+"""One codemode tool call: `rio.tools.run_code` runs Small Python with four small modules.
 
 A fresh Small Python runtime starts with `std=False`, mounts `cwd` and a
 per-call `/tmp` scratch directory before executing code, advances until exit,
 timeout, cancellation, or worker error, and always closes the worker and deletes `/tmp`.
+The `json`, `os`, `os.path`, and `sys` modules reach files only through the same
+checked `open()` and listing functions, so they add no mount or host access.
 Blocking OAFS reads (`/cmd/n/wait`, `/mnt/inbox`, `/net`
 `listen`/`data`) share the call's deadline, so a blocked read never outlives `timeout_s`.
 

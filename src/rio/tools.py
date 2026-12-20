@@ -323,14 +323,24 @@ def resolve_workspace_rel(path: str, cwd: Path) -> str:
     return norm
 
 
-def list_dir(path: str, cwd: Path, scratch: Path) -> str:
-    """List a workspace or ``/tmp`` directory, one name per line, ``/`` after directories."""
+def _host_path(path: str, cwd: Path, scratch: Path) -> tuple[Path, Path]:
+    """Return ``path`` on the host and the root it must stay under (workspace or ``/tmp``)."""
     raw = Path(path)
     # The workspace wins when cwd itself sits under /tmp.
     if raw.parts[:2] == ("/", "tmp") and not raw.resolve().is_relative_to(cwd):
-        target, root = scratch.joinpath(*raw.parts[2:]), scratch
-    else:
-        target, root = cwd / raw, cwd
+        return scratch.joinpath(*raw.parts[2:]), scratch
+    return cwd / raw, cwd
+
+
+def is_link(path: str, cwd: Path, scratch: Path) -> bool:
+    """Return whether ``path`` is a symlink inside the workspace or ``/tmp``; else False."""
+    target, root = _host_path(path, cwd, scratch)
+    return target.parent.resolve().is_relative_to(root.resolve()) and target.is_symlink()
+
+
+def list_dir(path: str, cwd: Path, scratch: Path) -> str:
+    """List a workspace or ``/tmp`` directory, one name per line, ``/`` after directories."""
+    target, root = _host_path(path, cwd, scratch)
     target = target.resolve()
     if not target.is_relative_to(root.resolve()):
         raise PermissionError(f"Permission denied: {path!r}")
@@ -558,7 +568,14 @@ def exec_code(
                         runtime.define("__rio_ws_write__", lambda _p, _d, _a: None)
                         runtime.define("__rio_ws_list__", lambda _p: [])
                     runtime.exec(_OPEN_BOOTSTRAP, "<rio-bootstrap>")
-                    install_stdlib_shims(runtime, _write, str(cwd.resolve()))
+                    install_stdlib_shims(
+                        runtime,
+                        _write,
+                        str(cwd.resolve()),
+                        (lambda path: False)
+                        if ws_backend is not None
+                        else (lambda path: is_link(path, cwd.resolve(), Path(scratch))),
+                    )
                     watcher = threading.Thread(
                         target=_watch_cancel,
                         args=(runtime, scope.cancel, finished, stopped),
