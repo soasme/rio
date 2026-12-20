@@ -26,7 +26,7 @@ cd my-project
 rio run "Fix the rounding bug in calculator.py."
 ```
 
-The agent CLI prints its progress while calling Rio's `python` codemode tool (`small-python`, core Python 3 + builtins only). When it finishes, Rio prints the run directory (`~/.local/state/rio/runs/<RUN_ID>/`), which keeps the full output of every codemode call.
+The agent CLI prints its progress while calling Rio's `python` codemode tool (`small-python`, core Python 3 + builtins + small `json`, `os`, `sys` modules). When it finishes, Rio prints the run directory (`~/.local/state/rio/runs/<RUN_ID>/`), which keeps the full output of every codemode call.
 
 Pick another agent CLI with `--agent codex`, `--agent gemini`, or `--agent agy`, and optionally pass `-m MODEL`.
 

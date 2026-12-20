@@ -27,6 +27,7 @@ else:
         Ensures = Model = Requires = _ContractStub
 
 from rio._util import CallScope, ensure_private_dir
+from rio.stdlib_shims import install_stdlib_shims
 
 if TYPE_CHECKING:
     from rio.cmd import CmdManager
@@ -41,8 +42,9 @@ MAX_TIMEOUT_S = 86_400
 MAX_OUTPUT_BYTES = 40_000
 
 IMPORT_HINT = (
-    "Small Python provides core Python 3 language features and builtins only (no stdlib imports). "
-    "Use python to orchestrate files, /cmd, and /mnt services; for stdlib or full Python 3, "
+    "Small Python provides core Python 3 and only small `json`, `os`, `os.path`, and `sys` "
+    "modules. "
+    "Use python to orchestrate files, /cmd, and /mnt services; for other stdlib or full Python 3, "
     'write a script to /mnt/scratch/<name>.py and run `python3 "$RIO_SCRATCH/<name>.py"` via /cmd.'
 )
 NAME_ERROR_HINT = (
@@ -50,7 +52,8 @@ NAME_ERROR_HINT = (
     "do not persist. Redefine helpers inline, or store reusable scripts and state in /mnt/scratch/."
 )
 
-# Closure-wrapped `open()` bootstrap: leaves zero custom globals in the runtime.
+# Closure-wrapped `open()` bootstrap: leaves only `open` and `__rio_entries__` (removed by
+# `install_stdlib_shims`) in the runtime.
 _OPEN_BOOTSTRAP = """
 def __rio_make_open(
     _builtin_open, _read, _exec, _list, _cwd, _has_ws, _ws_read, _ws_write, _ws_list
@@ -274,9 +277,17 @@ def __rio_make_open(
             listing._data = data
             return listing
 
-    return open
+    def entries(path):
+        # Directory names, `/` after subdirectories; same routing as open().
+        if _is_vfs(path):
+            return open(path).read().splitlines()
+        if _has_ws and not _is_tmp(path):
+            return list(_ws_list(path))
+        return _list(path).splitlines()
 
-open = __rio_make_open(
+    return open, entries
+
+open, __rio_entries__ = __rio_make_open(
     open,
     __rio_read__,
     __rio_exec__,
@@ -333,9 +344,10 @@ PYTHON = {
     "name": "python",
     "description": (
         "Orchestrate files, /cmd commands, and /mnt MCP services with Small Python "
-        "(core Python 3 and builtins only, no imports). Each call starts a fresh "
-        "interpreter: variables and functions do not persist across calls. For full "
-        "Python 3 or stdlib (json, re, os, etc.), write a script to /mnt/scratch/<name>.py "
+        "(core Python 3, builtins, and small json, os, os.path, and sys modules). Each call "
+        "starts a fresh interpreter: variables and functions do not persist across calls. "
+        "For full Python 3 or other stdlib (re, csv, datetime, etc.), write a script to "
+        "/mnt/scratch/<name>.py "
         'and run `python3 "$RIO_SCRATCH/<name>.py"` via /cmd. '
         "Everything is a file, as in Plan 9: open() reaches the workspace, a per-call /tmp, "
         "and /dev (cons(3)), /env (env(3)), /cmd (Inferno cmd(3)), /net (ip(3)), and /mnt "
@@ -546,6 +558,7 @@ def exec_code(
                         runtime.define("__rio_ws_write__", lambda _p, _d, _a: None)
                         runtime.define("__rio_ws_list__", lambda _p: [])
                     runtime.exec(_OPEN_BOOTSTRAP, "<rio-bootstrap>")
+                    install_stdlib_shims(runtime, _write, str(cwd.resolve()))
                     watcher = threading.Thread(
                         target=_watch_cancel,
                         args=(runtime, scope.cancel, finished, stopped),
