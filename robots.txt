@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://soasme.github.io/rio/sitemap.xml
