@@ -1,6 +1,6 @@
 # Small Python Codemode
 
-Instead of giving the model a raw shell (`bash`), Rio exposes one MCP tool: **`python`**, backed by [Small Python](https://pypi.org/project/small-python/) (`small-python >= 0.11.0`).
+Instead of giving the model a raw shell (`bash`), Rio exposes one MCP tool: **`python`**, backed by [Small Python](https://pypi.org/project/small-python/) (`small-python >= 0.11.2`).
 
 ## Why Codemode with Only Builtins?
 

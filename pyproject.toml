@@ -11,7 +11,7 @@ license = "MIT"
 license-files = ["LICENSE"]
 dependencies = [
     "cryptography>=44",
-    "small-python>=0.11.0",
+    "small-python>=0.11.2",
 ]
 
 [project.scripts]
